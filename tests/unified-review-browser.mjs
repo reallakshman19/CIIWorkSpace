@@ -1,0 +1,54 @@
+import {createRequire} from 'node:module';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
+import {SAMPLE} from '../ports/xml-builder/builder.mjs';
+const require=createRequire(import.meta.url),{chromium}=require('playwright'),root=fileURLToPath(new URL('..',import.meta.url));
+const server=spawn('python3',['launch_preview.py','--no-open','--port','8131'],{cwd:root,stdio:['ignore','pipe','ignore']});
+let browser;
+try{
+ const [chunk]=await once(server.stdout,'data'),url=String(chunk).match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0];assert.ok(url);
+ browser=await chromium.launch({headless:true,args:['--no-sandbox']});const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true});
+ const errors=[],external=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(!r.url().startsWith(url)&&!r.url().startsWith('blob:')&&!r.url().startsWith('data:'))external.push(r.url())});
+ await page.goto(url);
+ assert.equal(await page.locator('#nav button').count(),8);
+ const original=root+'/benchmarks/private/F.CII';
+ async function waitValidation(){await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('Validation complete'),{},{timeout:60000});}
+ await page.locator('#fileA').setInputFiles(original);await waitValidation();
+ await page.locator('#prepareRadiusDefault').fill('2');await page.locator('#saveReviewProfile').click();await waitValidation();assert.equal(await page.locator('#prepareRadiusDefault').inputValue(),'2');
+ await page.locator('#fileB').setInputFiles(original);await waitValidation();
+ assert.equal(await page.locator('#prepareRadiusDefault').inputValue(),'1.5');await page.locator('#sideA').click();assert.equal(await page.locator('#prepareRadiusDefault').inputValue(),'2');
+ assert.ok(await page.locator('[data-review-scope="prepare:A"]').count());
+ await page.locator('#step1').click();await page.locator('#batchPreviewOpen').click();
+ for(const id of ['M11:460:465:466','M12:499:520:521','M14:460:465:466'])await page.locator('[data-batch-id="'+id+'"]').check();
+ await page.locator('#batchGenerate').click();await page.locator('#reviewed').waitFor({timeout:60000});assert.match(await page.locator('#dialogBody').innerText(),/2 compatible \/ 1 warnings/);
+ await page.locator('#reviewed').check();await page.locator('#apply').click();await waitValidation();
+ await page.locator('#undo').click();await waitValidation();
+ const d=page.waitForEvent('download');await page.locator('#export').click();assert.deepEqual(await fs.readFile(await(await d).path()),await fs.readFile(original));
+ await page.locator('#step3').click();await page.locator('#closurePreview').click();assert.match(await page.locator('#status').innerText(),/WARNING_TOPOFIX_FIRST/);
+ await page.locator('#nav [data-tab="compare"]').click();await page.locator('#rawDiagnosticCompare').click();assert.match(await page.locator('#dialogBody').innerText(),/No physical node match/);await page.locator('#dialog .close').click();
+ // Profile defaults are scoped to existing Pipeline and XML Builder views.
+ await page.locator('#nav [data-tab="pipeline"]').click();await page.locator('[data-p-tab="engineering"]').click();const p=k=>page.locator('[data-p="'+k+'"]');
+ assert.equal(await p('radius-default').inputValue(),'5');await p('radius-default').fill('6');
+ const positive={profileId:'normal-metallic',jobName:'SYNTHETIC-TEST',issueNo:'A',caesarVersion:'14.00',branchName:'B1',lineNo:'LINE-1',outsideDiameterMm:100,wallThickness:6,materialNumber:106,corrosionAllowance:0,insulationThickness:0,insulationDensity:0,fluidDensity:100,hydroPressure:15,pressure1:10,temperature1:120,bendScreeningEnabled:false,emitToInputXml:true,screeningOnlyAcknowledged:true,normalFittingPolicyId:'normal-standard-elbow'};
+ await page.evaluate(values=>{const set=(selector,value)=>{const e=document.querySelector(selector);if(!e)throw Error('Missing '+selector);e.value=String(value);e.dispatchEvent(new Event('input',{bubbles:true}));};set('[data-p="table1"]','START\t100\t200\t0\nEND\t110\t200\t0');set('[data-p="table2"]','0\t1\n10\t2');set('[data-p="table3"]','PM-001\t0\t0');set('[data-p="authority"]','Synthetic source review');for(const [k,v] of Object.entries(values))set('[data-eng="'+k+'"]',v);},positive);
+ await p('run').click();await page.waitForFunction(()=>document.querySelector('[data-p="status"]').textContent.includes('Source XML ready.'),{},{timeout:60000});await page.locator('[data-p-tab="export"]').click();await page.locator('[data-review-scope="pipeline"]').waitFor();assert.match(await page.locator('[data-review-scope="pipeline"]').innerText(),/6D/);
+ await p('use-xml').click();const receiptBtn=page.getByRole('button',{name:'Download handoff receipt'});await receiptBtn.waitFor();
+ const rd=page.waitForEvent('download');await receiptBtn.click();const receipt=JSON.parse(await fs.readFile(await(await rd).path(),'utf8'));
+ assert.equal(receipt.sourceScope,'pipeline');assert.equal(receipt.destinationScope,'converters');assert.match(receipt.revision.profileKey,/6/);
+ const od=page.waitForEvent('download');await page.getByRole('button',{name:'Download selected original'}).click();
+ assert.equal(createHash('sha256').update(await fs.readFile(await(await od).path())).digest('hex'),receipt.inputSha256);
+ await page.locator('#nav [data-tab="xml-builder"]').click();const xb=page.locator('.native-port[data-port="xml-builder"]');await xb.locator('[data-xb-sampleall]').click();await xb.locator('[data-tab="weightRows"]').click();
+ await xb.locator('[data-xb-table]').fill(SAMPLE.weightRows.replace('\t110\tPIPE\t','\t110\tBEND\t'));
+ await xb.locator('[data-tab="build"]').click();assert.equal(await xb.locator('[data-xb-radius]').inputValue(),'1.5');await xb.locator('[data-xb-build]').click();
+ await xb.locator('[data-review-scope="xml-builder"]').waitFor();assert.match(await xb.locator('[data-review-scope="xml-builder"]').innerText(),/1.5D/);
+ assert.equal(await xb.locator('[data-xb-dl="xml"]').isEnabled(),true);assert.equal(await xb.locator('[data-xb-dl="inputxml"]').isDisabled(),true);
+ const sd=page.waitForEvent('download');await xb.locator('[data-xb-source]').click();const draft=JSON.parse(await fs.readFile(await(await sd).path(),'utf8'));assert.match(draft.tables.weightRows,/BEND/);
+ await page.locator('#nav [data-tab="pipeline"]').click();await page.locator('[data-p-tab="engineering"]').click();assert.equal(await p('radius-default').inputValue(),'6');
+ await page.locator('#nav [data-tab="transfer"]').click();assert.match(await page.locator('#main').innerText(),/locked/i);
+ assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
+ console.log(JSON.stringify({status:'PASS',journeys:['actual eight tabs','Prepare A/B independent defaults','real F batch preview/apply/undo byte exact','closure warning without scan','raw diagnostic comparison','Pipeline 6D scoped fallback warning','typed handoff exact byte SHA','XML Builder 1.5D proposal, raw source available and InputXML unavailable','Pipeline profile retained on tab return','Transfer locked; zero network/page errors']},null,2));
+}finally{if(browser)await browser.close();server.kill()}

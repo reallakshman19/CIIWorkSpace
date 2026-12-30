@@ -1,3 +1,5 @@
+import {pipelineRadiusSettings,profileKey} from '../../core/scoped-review-profile.mjs';
+import {adaptReview} from '../../core/review-adapters.mjs';
 import {requireLoopbackRuntime} from '../../core/runtime-mode.mjs';
 /* Native Pipeline 3D Workbench adapter; exact upstream engineering algorithms
  * are vendored beneath source/ from pinned XML_Compare_Utilities. */
@@ -117,7 +119,8 @@ export function buildPipelineReview(input={}) {
     const grade=parseTable2ARows(profileRaw.table2a);
     if(grade.length<2||grade.some(row=>!Number.isFinite(row.stationValue)||!Number.isFinite(row.elevationValue))) throw new Error('Table 2A requires at least two explicit finite grade station/elevation rows');
   }else extraWarnings=validateLegacy(table1Text,table2Text,table3Text);
-  const config=input.configurationDraft || createConfiguration(input.engineeringValues,input.sourceReference,input.engineeringExtra);
+  const configured=pipelineRadiusSettings(input.configurationDraft?{}:input.engineeringValues,input.scopedProfile,input.engineeringExtra);
+  const config=input.configurationDraft || createConfiguration(configured.values,input.sourceReference,input.engineeringExtra);
   const sections=input.analysisSections || config.sections;
   const catalogue=input.catalogueBundle;
   if(catalogue&&Object.keys(catalogue).length){
@@ -127,7 +130,7 @@ export function buildPipelineReview(input={}) {
   const sourceInput=withPipelineApprovedCatalogProductionInputs({table1Text,table2Text,table3Text,profileRaw,configurationDraft:config,analysisSections:sections,propertySections:input.propertySections||input.engineeringExtra?.propertySections||[]},catalogue||{});
   const output=buildPipelineProjectOutputs(sourceInput);
   const blockers=resolvePipelineInputXmlBlockerProvenance(output);
-  const allWarnings=[...(output.warnings||[]),...extraWarnings,...(input.listWarnings||[]).map(message=>({code:'PORT_LIST_PARSE_REVIEW',message}))];
+  const allWarnings=[...(output.warnings||[]),...extraWarnings,...configured.issues,...(input.listWarnings||[]).map(message=>({code:'PORT_LIST_PARSE_REVIEW',message}))];
   if(!output.coordinateRows.length || output.coordinateRows.some(r=>[r.x,r.y,r.z].some(v=>!Number.isFinite(v)))) throw new Error('Generated coordinate rows are missing or nonfinite');
   const sourceApproved=output.exportQualification?.inputXmlAllowed===true &&
     output.orchestration?.ready===true && output.inputXmlDocumentPlan?.ready===true &&
@@ -135,7 +138,8 @@ export function buildPipelineReview(input={}) {
   if(!input.sourceReference && !input.configurationDraft) allWarnings.push({code:'PORT_ENGINEERING_AUTHORITY_HOLD',message:'Engineering source reference required before export.'});
   const localBlockers=allWarnings.filter(w=>/OUTSIDE_ROUTE_HOLD|GRADE_COVERAGE_HOLD|ENGINEERING_AUTHORITY_HOLD|MARKER_STATION_CONFLICT_HOLD|grade_profile_extrapolated|table3_h_clamped/.test(w.code||''));
   const exportAllowed=sourceApproved && blockers.length===0 && localBlockers.length===0;
-  return {output, warnings:allWarnings, blockers, localBlockers, exportAllowed, sourceInput:{...sourceInput, listSourceEvidence:input.listSourceEvidence||null,ocrSourceEvidence:input.ocrSourceEvidence||null,catalogueWitness:input.catalogueWitness||null}};
+  const result={output, warnings:allWarnings, blockers, localBlockers, exportAllowed, profileIssues:configured.issues, scopedProfile:configured.profile, sourceInput:{...sourceInput, listSourceEvidence:input.listSourceEvidence||null,ocrSourceEvidence:input.ocrSourceEvidence||null,catalogueWitness:input.catalogueWitness||null,scopedProfile:configured.profile,scopedProfileKey:profileKey(configured.profile)}};
+  return result;
 }
 
 export function getReviewedXml(review){
@@ -165,7 +169,7 @@ export function reviewEvidence(review){
     input:review.sourceInput, sourceDiagnostics:review.output.diagnostics, engineeringBlockers:review.blockers,
     localBlockers:review.localBlockers,warnings:review.warnings,exportAllowed:review.exportAllowed,
     coordinateRows:review.output.coordinateRows, inputXmlCoordinateRows:review.output.inputXmlCoordinateRows,
-    sourceDocumentPlan:review.output.inputXmlDocumentPlan};
+    sourceDocumentPlan:review.output.inputXmlDocumentPlan,reviewEnvelope:adaptReview('pipeline',review,{profile:review.scopedProfile})};
 }
 
 /** Source custody handed to the shared InputXML→UXML converter. The native
@@ -174,7 +178,7 @@ export function reviewEvidence(review){
 export function pipelineConverterInput(review,{exportUxml=true}={}){
   const xml=getReviewedXml(review),out=review.output;
   return {text:xml,filename:'pipeline-3d-model.xml',options:{
-    exportUxml,coordinateRows:out.inputXmlCoordinateRows,
+    exportUxml,reviewMetadata:{profileKey:review.sourceInput.scopedProfileKey,sourceModelRevision:SOURCE_REVISION},coordinateRows:out.inputXmlCoordinateRows,
     reviewCoordinateRows:out.coordinateRows,
     identityLedgerText:out.identityText,coordinateLedgerText:out.coordinateText,
     verticalAxis:'+Z',analysisRelease:'BLOCKED',

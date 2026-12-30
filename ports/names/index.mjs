@@ -1,3 +1,5 @@
+import {adaptReview} from '../../core/review-adapters.mjs';
+import {renderReviewPanel} from '../../ui/review-panel.mjs';
 /* Native DOM panel; no iframe, no external resources. */
 import * as core from './core.mjs';
 import {sourceBranchLabels,sourceEvidenceForClaim} from './vendor/ui/source-provenance.js';
@@ -58,7 +60,7 @@ export function mount(root,{onUseCii,download,status,workerFactory}={}){
  <p>Paste Node and Replace columns (or Find, Node, Replace) into a Node cell. Edits revoke previous approvals.</p>
  ${table('Editable node assignment and preview',['#','Find (information)','Node','Replace','Status','Occurrences','TARGET0 names','New records','Reason / audit','Approval','Remove'],'nodes')}
  <span data-names-nodal-count></span></section>
- <div class="names-card"><h3>Diagnostics &amp; structural changes</h3><pre data-names-diagnostics></pre></div>
+ <div class="names-card"><h3>Diagnostics &amp; structural changes</h3><div data-names-common-review></div><details><summary>Raw diagnostics</summary><pre data-names-diagnostics></pre></details></div>
  <div class="names-card"><h3>Validate → Apply New Copy → Export</h3>
  <p>Unapproved, rejected and stale claims never enter TARGET1. Existing names and file bytes remain immutable.</p>
  <div class="names-row">${btn('validate','1 · Validate TARGET1','disabled')}${btn('apply','2 · Apply to New Copy','disabled')}${btn('export','3 · Export TARGET1.CII','disabled')}${btn('audit','Export audit JSON','disabled')}${onUseCii?btn('uxml','Export approved TARGET1 as UXML','disabled'):''}</div>
@@ -119,6 +121,7 @@ export function mount(root,{onUseCii,download,status,workerFactory}={}){
   const logs=[...(s.plan?.diagnostics??[]),...s.diagnostics];
   if(active==='nodal')for(const r of recs){if(r.infoMismatch)logs.push({code:'FIND_INFO_ONLY',node:r.node,detail:r.originalNames});if(r.status==='READY'&&r.createRecords)logs.push({code:'CREATE_NODENAME_RECORD',node:r.node,detail:r.audit.filter(a=>a.operation==='CREATE_NAME_RECORD_AND_POINTER')});}
   $('[data-names-diagnostics]').textContent=logs.length?JSON.stringify(logs,null,2):'No diagnostics recorded.';
+  renderReviewPanel($('[data-names-common-review]'),adaptReview('names',{diagnostics:logs},{sha:target?.hash??null}));
   const busyFlag=busy(),approved=[...s.approved.values()].includes('APPROVED');
   disable('cancel',!busyFlag);disable('demo',busyFlag);disable('generate',!target||busyFlag);disable('cleanup',!target||busyFlag||!n.rows.some(r=>r.find&&r.replace));
   disable('approve-all',!s.plan||busyFlag);disable('approve-safe',!s.plan||busyFlag);

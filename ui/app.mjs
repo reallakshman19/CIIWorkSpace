@@ -1,5 +1,10 @@
+import {batchEligible} from '../core/batch-topology-preview.mjs';
+import {diagnosticCompare} from '../core/diagnostic-compare.mjs';
+import {adaptReview} from '../core/review-adapters.mjs';
+import {renderReviewPanel} from './review-panel.mjs';
+import {nativeBendProposals} from '../core/scoped-review-profile.mjs';
 import {loopbackRuntime,requireLoopbackRuntime} from '../core/runtime-mode.mjs';
-import {PORTS,convertedArtifact,toDownloadBlob,artifactPayload,artifactName} from '../core/port-host.mjs';
+import {PORTS,convertedArtifact,toDownloadBlob,artifactPayload,artifactName,handoffReceipt} from '../core/port-host.mjs';
 import {workbenchBasis} from '../core/workbench-basis.mjs';
 import {mappingCsv,intervalCsv,differenceCsv} from '../core/csv-export.mjs';
 import {WorkbenchSession,DEFAULT_OPTIONS} from '../core/session.mjs';
@@ -104,6 +109,7 @@ function invalidate(){session.invalidateMethods();pending={A:null,B:null};pairs=
 
 async function validate(d=doc()){
  const ticket=await d.ticket(),r=await invoke('validate',{text:d.current.text,options:d.options});
+ r.bendProposals=nativeBendProposals(r.native,d.reviewProfile);
  await d.acceptValidation(ticket,r);
  const gate=humanGateLabel(r.topologyGate).label;
  status('Validation complete · '+gate+(d.validation.report.revisionReviewHold?' · provisional mass HOLD':''),d.validation.report.engineeringHold?'hold':'good',r.topologyGate);
@@ -140,34 +146,35 @@ async function showPort(key){
   try{
    const module=await port.load();if(typeof module.mount!=='function')throw Error('Native module entry point missing');
    slot.module=module;panel.innerHTML='';
-   slot.lifecycle=await module.mount(panel,{download,status,onUseXml:(data,name,options)=>usePortArtifact('xml',data,name,options),onUseCii:(data,name,options)=>usePortArtifact('cii',data,name,options),onUseUxml:(data,name,options)=>usePortArtifact('uxml',data,name,options)});
+   slot.lifecycle=await module.mount(panel,{download,status,onUseXml:(data,name,options)=>usePortArtifact('xml',data,name,options,key),onUseCii:(data,name,options)=>usePortArtifact('cii',data,name,options,key),onUseUxml:(data,name,options)=>usePortArtifact('uxml',data,name,options,key)});
    slot.lifecycle?.setVisible?.(tab===key);
    return slot;
   }catch(e){panel.innerHTML='<h2>'+esc(port.label)+'</h2><p class="callout">Could not mount this native module: '+esc(e.message??String(e))+'</p>';portInstances.delete(key);throw e;}
  })();
  return slot.ready;
 }
-async function usePortArtifact(kind,data,filename,options={}){
+async function usePortArtifact(kind,data,filename,options={},sourceScope='converters'){
  if(busy)throw Error('Finish or cancel the active Prepare/Compare operation first');
  const payload=artifactPayload(data),name=artifactName({filename},'review.'+kind);
+ const {reviewMetadata,...conversionOptions}=options;const receipt=await handoffReceipt(sourceScope,kind,name,payload,reviewMetadata??{});
  // Explicit direct UXML export; other requests stage the input only, never overwrite A/B.
  if(options?.exportUxml===true){
   if(kind==='uxml'){download(name,payload,'application/octet-stream');return {filename:name};}
   const converter=await PORTS.converters.load();
   const helper=kind==='xml'?converter.convertXmlToUxml:converter.convertCiiToUxml;
   if(typeof helper!=='function')throw Error('Native UXML export route unavailable');
-  const output=await helper(payload,name,options);
+  const output=await helper(payload,name,conversionOptions);
   const a=convertedArtifact(output,name.replace(/\.[^.]+$/,'')+'.uxml');
   download(a.name,a.data,a.mime);
   status(a.reviewOnly?'UXML review artifact downloaded; engineering authority HOLD':'UXML downloaded',a.reviewOnly?'hold':'good');
-  return output;
+  return {...output,handoffReceipt:receipt};
  }
  tab='converters';render();
  const slot=await showPort('converters');
  if(typeof slot.module.setInput!=='function')throw Error('Converter staging entry point unavailable');
- await slot.module.setInput(payload,name,{...options,kind});
+ await slot.module.setInput(payload,name,{...conversionOptions,kind,handoffReceipt:receipt});
  status('Staged '+name+' in Converters; Prepare A/B unchanged');
- return {filename:name,staged:true};
+ return {filename:name,staged:true,handoffReceipt:receipt};
 }
 function render(){
  document.querySelectorAll('#main canvas').forEach(x=>{
@@ -303,7 +310,7 @@ function prepare(){
   '<div class="layout">'+
    '<section class="panel"><h2>'+(step===2?'Fitting findings':'Issue explorer')+'</h2><input id="filter" value="'+esc(filter)+'" placeholder="Search node / issue" style="width:100%"><p class="muted">'+list.length+' findings · showing up to 250</p><div class="scroll">'+list.slice(0,250).map((q,i)=>issueRowHtml(q,i,q===selected)).join('')+'</div></section>'+
    '<section class="panel canvasbox">'+canvasTools()+'<div class="canvas-stage"><canvas id="model"></canvas></div></section>'+
-   '<section class="panel inspector"><h2>Review &amp; actions</h2>'+renderPrepareOverview({doc:d,native:n,report:v})+(v?.engineeringHold?'<p class="callout">Engineering HOLD. Review only; no claim of native acceptance.</p>':'')+inspector(step,selected,d,n,v)+'</section>'+
+   '<section class="panel inspector"><h2>Review &amp; actions</h2>'+renderPrepareOverview({doc:d,native:n,report:v})+(v?.engineeringHold?'<p class="callout">Engineering HOLD. Review only; no claim of native acceptance.</p>':'')+inspector(step,selected,d,n,v)+'<div id="commonPrepareReview"></div></section>'+
   '</div>';
 
  for(let i=0;i<5;i++)connect('step'+i,()=>{step=i;issueId=null;filter='';render()});
@@ -322,6 +329,9 @@ function prepare(){
   highlighted:hl
  });
  wireCanvas([modelCanvas]);
+ if(v)renderReviewPanel($('commonPrepareReview'),adaptReview('prepare:'+side,v,{sha:d.current.sha,revision:d.cursor,profile:d.reviewProfile}),{onSelect:(ref,issue)=>{
+   const raw=issue.raw;issueId=raw.id??null;selection={side,kind:ref.kind,id:ref.kind==='element'?Number(ref.id):ref.id};render();modelCanvas?.focusSelection();
+ }});
  const gw=modelCanvas?.scenes.flatMap(s=>s.graphicWarnings??[])??[];
  if(gw.length) document.querySelector('.canvasbox .cad-toolbar')?.insertAdjacentHTML('afterend','<div class="graphic-review-note" title="'+esc(gw.map(w=>'El '+w.elementIndex+': '+w.reason).join(' | '))+'">'+gw.length+' schematic geometry warnings · raw source retained</div>');
  wireInspectorInteractions(document.querySelector('.inspector'),q=>{
@@ -341,12 +351,14 @@ function prepare(){
  connect('promote',()=>{modal('<h2>Promote this exact revision</h2><div class="table-wrap"><table class="eng-table eng-kv"><tbody>'+row('Side / File',side+' · '+(d.name||'—'))+row('Revision','Rev '+d.cursor)+row('Working SHA',d.current.sha)+row('Profile',n?.profile)+'</tbody></table></div><p class="callout">Unresolved checks remain diagnostic-only. Promotion is not native engineering approval.</p><label><input type="checkbox" id="ack"> I acknowledge the current review limitations</label><div class="row">'+btn('confirmPromote','Promote reviewed copy',false,'primary')+'</div>');connect('confirmPromote',async()=>{await d.promote({acknowledgeHold:$('ack').checked});closeModal();status('Revision promoted for read-only comparison');render()})});
  connect('convert',async()=>{requireLoopbackRuntime();const ticket=await d.ticket();const r=await fetch('/api/convert',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:d.current.text,sourceSha:ticket.sha,target:11})}).then(r=>r.json());if(r.error)throw Error(r.error);showPreview(d,ticket,r,'Explicit native V14 → V11 conversion')});
 
+ connect('batchPreviewOpen',()=>openBatch(d,v));
  if(step===1&&selected)connect('protectedPreview',async()=>{if(!$('massPolicy').checked)throw Error('Explicit provisional weight allocation acknowledgement required');const t=await d.ticket(),r=await invoke('protected_rigid_preview',{text:d.current.text,sourceSha:t.sha,candidateId:selected.id,options:d.options,explicit:true,massPolicy:'PROVISIONAL_UNIFORM_LENGTH_ALLOCATION_REVIEW_ONLY'});showPreview(d,t,r,'Protected rigid split / pointer rebind — review only')});
  if(step===1&&selected)connect('topoPreview',async()=>{const t=await d.ticket(),r=await invoke('topology_preview',{text:d.current.text,sourceSha:t.sha,candidateId:selected.id,options:d.options,explicit:true});showPreview(d,t,r,'Reviewed topology proposal')});
  connect('deletePreview',async()=>{const actionId=$('deleteAction').value,t=await d.ticket(),p=await invoke('delete_preview',{text:d.current.text,options:d.options,actionId});if(!p.preview_sha256||!p.post_sha256)throw Error(p.reason??'Deletion gated');modal('<h2>Native deletion preview</h2>'+renderObjectTable(p,{title:'Proposed deletion evidence',open:true,rawLabel:'Raw deletion preview JSON'})+'<label><input id="deleteAck" type="checkbox"> Review and confirm this exact deletion</label><div class="row">'+btn('deleteApply','Apply reviewed deletion',false,'primary')+'</div>');connect('deleteApply',async()=>{if(!$('deleteAck').checked)throw Error('Explicit confirmation required');if(!await d.currentTicket(t))throw Error('Stale deletion preview');const r=await invoke('delete_apply',{text:d.current.text,options:d.options,actionId,previewSha:p.preview_sha256,explicit:true});if(!r.export_reviewed_copy)throw Error(r.reason??'Deletion refused');await d.commit(t,r,{confirmed:true,reason:'Reviewed native deletion'});invalidate();closeModal();render();await validate(d)})});
  connect('teePreview',()=>fitting(d,'tee',selected));
  connect('reducerPreview',()=>fitting(d,'reducer',selected));
- connect('closurePreview',async()=>{const t=await d.ticket();closure=await invoke('closure',{text:d.current.text,options:d.options,closureOptions:{tolerance_mm:Number($('closureTolerance').value)},explicit:true});if(!await d.currentTicket(t))throw Error('Stale closure');render();status(closure.status,'hold')});
+ connect('closurePreview',async()=>{const t=await d.ticket();if(v?.topologyGate!=='TOPOFIX_CHECKS_PASS'){closure={status:'WARNING_TOPOFIX_FIRST',scan_ran:false,reason:'Closure scan remains separate and requires a complete TopoFix pass. Continue reviewing the existing findings; no geometry modified.',topologyGate:v?.topologyGate??'NOT_EVALUATED'};render();status(closure.status,'hold');return;}closure=await invoke('closure',{text:d.current.text,options:d.options,closureOptions:{tolerance_mm:Number($('closureTolerance').value)},explicit:true});if(!await d.currentTicket(t))throw Error('Stale closure');render();status(closure.status,'hold')});
+ connect('saveReviewProfile',async()=>{const value=$('prepareRadiusDefault').value;d.setReviewProfile(value==='1.5'?{}:{bendRadiusD:value});invalidate();render();await validate(d);});
  connect('saveOptions',async()=>{const opts={...d.options};for(const k of ['probe_length_mm','carrier_perp_mm','frame_tolerance_mm','max_pair_checks']){const val=Number($('opt_'+k).value);if(!Number.isFinite(val)||val<=0)throw Error('Invalid option '+k);opts[k]=val}d.setOptions(opts);invalidate();render();await validate(d)});
 }
 
@@ -356,17 +368,23 @@ function inspector(s,q,d,n,v){
  out+=renderFindingDetails(q);
  if(s===0){
   out+=renderValidationSettings(d.options,!!d.current);
+  out+='<details open class="inspector-card"><summary>Prepare '+esc(d.side)+' · optional bend proposal profile</summary><label>Missing native bend review radius (D)<input type="number" id="prepareRadiusDefault" min=".001" max="1000" step="any" value="'+esc(d.reviewProfile.bendRadiusD)+'"></label>'+btn('saveReviewProfile','Apply profile',!d.current)+'<p class="muted">Source BEND record always wins. Proposal only; no native bend writer or drawing substitution.</p>'+(v?.bendProposals?.length?renderObjectTable(v.bendProposals,{title:'Missing bend radius review proposals',open:true,rawLabel:'Raw review proposals'}):'')+'</details>';
   out+=renderComponentsTable(n,{open:!selection&&!q});
   if(v?.legacyValidation)out+=renderObjectTable({validation:v.legacyValidation,adapter:v.internalAdapter},{title:'Frozen diff diagnostic',open:false,rawLabel:'Raw diff diagnostic JSON'});
  }
- if(s===1){out+=btn('topoPreview','Preview selected repair',!q||!['SAME_CLASS_SPATIAL_ORDER_REVIEW','MIXED_CLASS_SPATIAL_ORDER_REVIEW','COMPONENT_SUPERPOSITION_OVERLAP_REVIEW','REDUCER_DIAMETER_OUTLIER_REVIEW'].includes(q.kind));out+='<p class="muted">Bounded component allocation is previewable. Exact physical coordinates and raw owner custody are checked.</p>';if(q?.kind==='COMPONENT_SUPERPOSITION_OVERLAP_REVIEW')out+='<details open class="inspector-card"><summary>Protected rigid split / provisional weight</summary><p class="callout">Only one retained interior station and exact original mass custody. Uniform length allocation and retained shortened weight are assumptions; actual mass/COG and native engineering approval remain HOLD.</p><label><input type="checkbox" id="massPolicy"> Review uniform-length weight allocation and retained shortened weight</label><div class="row">'+btn('protectedPreview','Preview protected rigid transaction')+'</div></details>'}
+ if(s===1){out+=btn('batchPreviewOpen','Review batch repairs',!v?.topo?.issues?.some(batchEligible))+' '+btn('topoPreview','Preview selected repair',!q||!['SAME_CLASS_SPATIAL_ORDER_REVIEW','MIXED_CLASS_SPATIAL_ORDER_REVIEW','COMPONENT_SUPERPOSITION_OVERLAP_REVIEW','REDUCER_DIAMETER_OUTLIER_REVIEW'].includes(q.kind));out+='<p class="muted">Bounded component allocation is previewable. Exact physical coordinates and raw owner custody are checked.</p>';if(q?.kind==='COMPONENT_SUPERPOSITION_OVERLAP_REVIEW')out+='<details open class="inspector-card"><summary>Protected rigid split / provisional weight</summary><p class="callout">Only one retained interior station and exact original mass custody. Uniform length allocation and retained shortened weight are assumptions; actual mass/COG and native engineering approval remain HOLD.</p><label><input type="checkbox" id="massPolicy"> Review uniform-length weight allocation and retained shortened weight</label><div class="row">'+btn('protectedPreview','Preview protected rigid transaction')+'</div></details>'}
  if(s===1&&v?.topo?.eligible_actions?.length){out+='<details open class="inspector-card"><summary>Eligible native deletion transactions</summary><div class="table-wrap"><table class="eng-table eng-settings"><tbody><tr><th>Candidate action</th><td><select id="deleteAction">'+v.topo.eligible_actions.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.id)+'</option>').join('')+'</select></td></tr></tbody></table></div><div class="row">'+btn('deletePreview','Preview selected deletion')+'</div></details>'}
  if(s===2){out+=btn('teePreview','Review tee / SIF owner',!v?.topo)+ ' '+btn('reducerPreview','Review reducer',!v?.topo)+'<p class="muted">Choose native owner index, exact node, reviewed fitting type and authority. No default SIF or guessed geometry.</p>'}
- if(s===3){out+='<p class="muted">Independent add-on. Scan only after strict topology pass; no automatic closure writer.</p><div class="table-wrap"><table class="eng-table eng-settings"><thead><tr><th>Parameter</th><th>Value</th><th>Unit</th></tr></thead><tbody><tr><th><label for="closureTolerance">Gap tolerance</label></th><td><input id="closureTolerance" type="number" value="150" min="0.01" max="500"></td><td class="unit">mm</td></tr></tbody></table></div><div class="row">'+btn('closurePreview','Preview closure',v?.topologyGate!=='TOPOFIX_CHECKS_PASS')+'</div>'+(closure?renderObjectTable(closure,{title:'Closure preview',open:true,rawLabel:'Raw closure JSON'}):'')}
+ if(s===3){out+='<p class="muted">Independent add-on. Scan only after strict topology pass; no automatic closure writer.</p><div class="table-wrap"><table class="eng-table eng-settings"><thead><tr><th>Parameter</th><th>Value</th><th>Unit</th></tr></thead><tbody><tr><th><label for="closureTolerance">Gap tolerance</label></th><td><input id="closureTolerance" type="number" value="150" min="0.01" max="500"></td><td class="unit">mm</td></tr></tbody></table></div><div class="row">'+btn('closurePreview',v?.topologyGate==='TOPOFIX_CHECKS_PASS'?'Preview closure':'Review closure eligibility',!v)+'</div>'+(closure?renderObjectTable(closure,{title:'Closure preview',open:true,rawLabel:'Raw closure JSON'}):'')}
  if(s===4)out+='<p class="muted">Revalidate, inspect every HOLD, export reviewed CII and evidence; promote explicitly.</p>'+renderRevisionHistoryTable(d.summary());
  return out;
 }
 
+function openBatch(d,v){
+ const candidates=(v?.topo?.issues??[]).filter(batchEligible);
+ modal('<h2>Review compatible topology proposals</h2><p>Choose up to 10 exact current proposals. Each is independently rechecked after preceding candidates. Changed or unsupported findings are warnings and remain unchanged.</p><div class="scroll">'+candidates.slice(0,250).map(q=>'<label style="display:block"><input type="checkbox" data-batch-id="'+esc(q.id)+'"> '+esc(q.id+' · '+q.kind+' · '+(q.detail??q.reason??''))+'</label>').join('')+'</div><p>'+candidates.length+' bounded proposals · first 250 shown</p>'+btn('batchGenerate','Generate batch preview',false,'primary'));
+ connect('batchGenerate',async()=>{const ids=[...document.querySelectorAll('[data-batch-id]:checked')].map(b=>b.dataset.batchId);if(!ids.length||ids.length>10)throw Error('Select 1–10 current proposals');const t=await d.ticket();const r=await invoke('batch_topology_preview',{text:d.current.text,sourceSha:t.sha,candidateIds:ids,options:d.options,explicit:true});if(!await d.currentTicket(t))throw Error('Stale batch receipt');if(!r.output_text){modal('<h2>No compatible batch changes</h2><p>Continue reviewing individual warnings or choose other candidates.</p>'+renderObjectTable(r,{title:'Batch diagnostic receipt',open:true})+btn('batchReceipt','Download receipt'));connect('batchReceipt',()=>download('topology-batch-warning.json',r));return;}showPreview(d,t,r,'Batch topology preview · '+r.applied.length+' compatible / '+r.skipped.length+' warnings');});
+}
 function showPreview(d,t,r,reason){
  if(!r.output_text)throw Error('No bounded postimage: '+r.status);
  preview={d,t,r,reason};
@@ -381,12 +399,12 @@ function showPreview(d,t,r,reason){
    '<button type="button" id="pOrb" class="cad-btn">Orbit</button>'+
    '<button type="button" id="pFit" class="cad-btn">Fit</button>'+
   '</div><canvas id="previewCanvas"></canvas></div>':'')+
-  (r.engineeringHold?'<p class="callout">PROVISIONAL MASS / COG HOLD. This review persists in revision history and cannot become engineering approval.</p>':'')+
+  (r.engineeringHold?'<p class="callout">Engineering warning in preview. This review persists in revision history and cannot become engineering approval.</p>':'')+
   renderObjectTable({...r,output_text:undefined},{title:'Review receipt',open:true,rawLabel:'Raw preview receipt JSON'})+
   '<label><input id="reviewed" type="checkbox"> I reviewed the proposed changes</label><div class="row">'+btn('apply','Apply to working revision',false,'primary')+'</div>');
 
  if($('previewCanvas')){
-  const pc=new ModelCanvas($('previewCanvas'));
+  const pc=new ModelCanvas($('previewCanvas'));$('previewCanvas')._workbenchCanvas=pc;
   pc.set([{side:'A',native:before,elementIds:ids,nodeIds:nids,color:'#ecad55',dashed:true},{side:'B',native:after,elementIds:ids,nodeIds:nids,color:'#3daed6'}],{projection,labels:true,showSupports:true,showComponents:true,showGrid:true,showLegend:true});
   document.querySelectorAll('.seg-btn[data-pproj]').forEach(b=>{b.onclick=()=>{document.querySelectorAll('.seg-btn[data-pproj]').forEach(x=>x.classList.toggle('active',x===b));pc.camera=null;pc.projection=b.dataset.pproj;pc.fit()}});
   if($('pSup'))$('pSup').onchange=e=>{pc.showSupports=e.target.checked;pc.draw()};
@@ -423,11 +441,13 @@ function fitting(d,kind,finding){
 function compare(){
  let pair=null;try{pair=session.pair()}catch{}
  const a=session.currentMethod('A'),c=session.currentMethod('C'),rec=session.currentMethod('RECONCILE');
- $('main').innerHTML='<div class="titleline"><h1>Compare prepared revisions</h1><span class="pill">Read-only mapping evidence</span></div><div class="steps">'+btn('methodA','Method A · Spatial / topology',false,method==='A'?'active':'')+btn('methodB','Method B · TBA',true)+btn('methodC','Method C · Geometry Overlay',false,method==='C'?'active':'')+btn('methodR','Reconcile',false,method==='R'?'active':'')+'</div>'+(pair?'':'<p class="callout">Prepare and explicitly promote both files before running any comparison.</p>')+(method==='A'?renderA(pair,a):method==='C'?renderC(pair,c):renderR(pair,a,c,rec));
+ $('main').innerHTML='<div class="titleline"><h1>Compare prepared revisions</h1><span class="pill">Read-only mapping evidence</span></div><div class="steps">'+btn('methodA','Method A · Spatial / topology',false,method==='A'?'active':'')+btn('methodB','Method B · TBA',true)+btn('methodC','Method C · Geometry Overlay',false,method==='C'?'active':'')+btn('methodR','Reconcile',false,method==='R'?'active':'')+'</div>'+(pair?'':'<p class="callout">Prepare and explicitly promote both files before running any comparison.</p>')+(method==='A'?renderA(pair,a):method==='C'?renderC(pair,c):renderR(pair,a,c,rec))+'<div class="row">'+btn('rawDiagnosticCompare','Compare current source diagnostics (no physical mapping)',!session.A.current||!session.B.current)+'</div><div id="commonCompareReview"></div>';
+ connect('rawDiagnosticCompare',async()=>{const A=session.A.current,B=session.B.current;if(!A||!B)throw Error('Load both original/working files');const r=await diagnosticCompare(A.text,B.text);if(session.A.current?.sha!==A.sha||session.B.current?.sha!==B.sha)throw Error('Current source changed');modal('<h2>Source diagnostic comparison</h2><p class="callout">'+esc(r.warning)+'</p>'+renderObjectTable(r,{title:'Exact source receipts',open:true})+btn('exportRawCompare','Download diagnostic comparison'));connect('exportRawCompare',()=>download('compare-source-diagnostics.json',r));});
  for(const m of ['A','C','R'])connect('method'+m,()=>{method=m;render()});
  if(method==='A')wireA(pair,a);
  if(method==='C')wireC(pair,c);
  if(method==='R')wireR(pair,a,c,rec);
+ const current=method==='A'?a:method==='C'?c:rec;if(current)renderReviewPanel($('commonCompareReview'),adaptReview('compare',current),{onSelect:ref=>{const canvas=$('overlay')?._workbenchCanvas;if(canvas&&ref.side){canvas.selected=[{side:ref.side,kind:ref.kind,id:ref.id}];canvas.focusSelection();}}});
 }
 
 function table(headers,rows,opts={}){return renderTable(headers,rows,opts)}

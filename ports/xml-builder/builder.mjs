@@ -1,3 +1,4 @@
+import {validateScopedProfile,radiusProposal} from '../../core/scoped-review-profile.mjs';
 import {parseCustomInputTable} from './vendor/converters/xml-cii2019-core/custom-input-table-parser.js';
 import {buildCustomInputModel,summarizeCustomInputModel} from './vendor/converters/xml-cii2019-core/custom-input-model.js';
 import {buildCustomInputXml,recalcCustomInputElementLengths} from './vendor/converters/xml-cii2019-core/custom-input-xml-builder.js';
@@ -192,6 +193,7 @@ export function buildXmlBuilder(tables,options={}){
  const applied=[];
  if(options.applyDrop){for(const b of model.branches){const eligible=new Set(plan.filter(p=>p.branch===b.branchName&&p.eligible).map(p=>p.node));b.nodes=b.nodes.filter(n=>{if(!eligible.has(n.nodeNumber))return true;applied.push({branch:b.branchName,node:n.nodeNumber,original:n});return false;});}}
  const summary=summarizeCustomInputModel(model),warnings=[];
+ const scopedProfile=validateScopedProfile("xml-builder",options.scopedProfile),bendProposals=[];
  const hold=[],uxmlHold=[];
  for(const b of model.branches){
    for(const [i,n] of b.nodes.entries()){
@@ -203,7 +205,11 @@ export function buildXmlBuilder(tables,options={}){
       if(i&&d(point(n),point(b.nodes[i-1]))<=0.5){hold.push(label+': adjacent distance <=0.5 mm; original node retained, source InputXML writer would skip it');uxmlHold.push(label+': unresolved coincident/microspan');}
       if(/^(GASK|TEE|OLET|BRAN|BEND|ELBO)$/i.test(n.componentType))uxmlHold.push(label+': source has no complete explicit PSI fitting port group; raw XML retained');
       if(/^(REDU|REDUCER|GASK|TEE|OLET|BRAN)$/i.test(n.componentType))hold.push(label+': legacy InputXML source cannot losslessly encode this fitting without reviewed reducer/SIF/helper native authority');
-      if(/^(BEND|ELBO)$/i.test(n.componentType)&&!(Number(n.bendRadius)>0))hold.push(label+': explicit bend radius missing');
+      if(/^(BEND|ELBO)$/i.test(n.componentType)&&!(Number(n.bendRadius)>0)){
+         hold.push(label+': explicit bend radius missing');
+         const r=radiusProposal(scopedProfile,{sourceRadiusMm:n.bendRadius,odMm:n.outsideDiameter});
+         bendProposals.push({...r,branch:b.branchName,node:n.nodeNumber,sourceRow:n.nodeNumber,componentType:n.componentType,warning:label+': '+(r.warning??'Inspect bend radius')});
+       }
       if(i===0&&n.componentType!=='PIPE')hold.push(label+': first-station component cannot be represented by incoming-element writer');
       if((n.restraints||[]).some(r=>r.inputCode===undefined))hold.push(label+': unsupported InputXML restraint code; raw source retained');
       if((n.restraints||[]).some(r=>!r.psiType))uxmlHold.push(label+': unsupported PSI restraint type; native raw source retained');
@@ -224,7 +230,7 @@ export function buildXmlBuilder(tables,options={}){
    if(supportCount!==summary.restraints)hold.push('Output support count mismatch: '+supportCount+' vs '+summary.restraints);
    if(!hold.length){inputXmlText=source.finalInputXmlText;inputDiagnostics={...source.diagnostics.summary,supportSlots:supportCount,restraintNodeCount:model.branches.reduce((a,b)=>a+b.nodes.filter(n=>n.restraints?.length).length,0),expectedMembers:expected};}
  }
- return {xmlText,psiXmlText,inputXmlText,summary,inputDiagnostics,hold:unique(hold),uxmlHold:unique(uxmlHold),warnings,shortPlan:plan,applied,
+ return {scopedProfile,bendProposals,xmlText,psiXmlText,inputXmlText,summary,inputDiagnostics,hold:unique(hold),uxmlHold:unique(uxmlHold),warnings,shortPlan:plan,applied,
   detections:{bends:detectCustomInputBends(model),tees:detectCustomInputTees(model),reducers:detectCustomInputReducers(model)},
   source:'XML_Compare_Utilities @ 01a6ce57a36b97d1c7be60628d7eebf5b931c268',authority:'REVIEW_ONLY'};
 }
