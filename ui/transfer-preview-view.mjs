@@ -44,6 +44,6 @@ export class TransferPreviewView{
    if(!current()||snapshot!==JSON.stringify({...opts,mappingReceipt:undefined,confirmedPairs:[...s.pairs.values()],confirmedMembers:[...s.members.values()],properties:[...s.properties],direction:s.direction,acknowledged:s.ack}))throw Error('Stale transfer preview selection');s.result=r;s.ticket=pair;rerender();status('Read-only transfer preview · '+r.counts.rows+' rows','hold')});
   const checked=()=>{if(!s.result||!current())throw Error('Stale transfer preview; regenerate');return s.result};
   on('trJSON',()=>download('reviewed-transfer-preview.json',checked()));
-  on('trCSV',()=>{const r=checked();download('reviewed-transfer-preview.csv',csv(['source_sha','target_sha','direction','mapping_method','source','target','property','before','proposed','status','warnings','write_authority'],r.rows.map(q=>[r.sourceSha,r.targetSha,r.direction,r.mappingMethod,q.source,q.target,q.property,q.before,q.proposed,q.status,q.warnings,'NONE'])),'text/csv')});
+  on('trCSV',()=>{const r=checked();download('reviewed-transfer-preview.csv',csv(['a_sha','b_sha','from_sha','to_sha','receipt_sha256','mapping_receipt_sha256','direction','mapping_method','source','target','property','before','proposed','source_owner','target_owner','basis','status','warnings','write_authority'],r.rows.map(q=>[r.sourceSha,r.targetSha,r.fromSha,r.toSha,r.receiptSha256,r.mappingReceiptSha,r.direction,r.mappingMethod,q.source,q.target,q.property,q.before,q.proposed,q.sourceOwner,q.targetOwner,q.basis,q.status,q.warnings,'NONE'])),'text/csv')});
  }
 }

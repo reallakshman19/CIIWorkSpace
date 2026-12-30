@@ -27,6 +27,7 @@ jobs:
       - run: node tests/native-v14-topofix-browser.mjs
       - run: node tests/component-compare-browser.mjs
       - run: node tests/transfer-preview-browser.mjs
+      - run: node tests/reducer-authority-browser.mjs --v14
       - name: Compare cold and warm tabs against exact deployed baseline
         run: |
           set -o pipefail

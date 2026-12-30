@@ -38,7 +38,7 @@ test('Native V14 fitting pointers preserve extended layouts, original owner byte
  const text=raw.lines.join(raw.eol),v=await call('validate',text),actions=[];
  for(const node of [2400,4460]){
   const p=v.topo.issues.find(q=>q.id==='M15:TRANSITION:'+node).selected_review,n=v.native.elements.find(e=>e.index===p.element);
-  actions.push({kind:'set_reducer',element:p.element,expected_old:[n.rawOd,n.rawWt],inlet:[p.inlet.od_mm,p.inlet.wt_mm],outlet:[p.outlet.od_mm,p.outlet.wt_mm],profile:p.proposed_raw_reducer.slice(2),authority:'Benchmark only'});
+  actions.push({kind:'set_reducer',candidateId:'M15:TRANSITION:'+node,element:p.element,expected_old:[n.rawOd,n.rawWt],inlet:[p.inlet.od_mm,p.inlet.wt_mm],outlet:[p.outlet.od_mm,p.outlet.wt_mm],profile:p.proposed_raw_reducer.slice(2),authority:'Benchmark only'});
  }
  const tee=v.topo.issues.find(q=>q.id==='M19:370'),slot=tee.raw_sif_slots[0],owner=v.topo.owners.find(o=>o.family==='SIF&TEES'&&o.pointer===slot.pointer);
  actions.push({kind:'set_tee',element:owner.element_index,node:370,type_code:tee.type_code,expected_old_type:slot.raw_type,authority:'Benchmark only'});

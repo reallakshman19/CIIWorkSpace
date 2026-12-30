@@ -1,4 +1,5 @@
-import {buildTransferPreview} from '../core/transfer-preview.mjs';
+import {guardNewReducerPostimage} from '../core/reducer-write-guard.mjs';
+import {buildTransferPreview,invalidateMappingAuthority,mappingEpoch,rememberComparisonReceipt,requireCurrentMapping} from '../core/transfer-preview.mjs';
 import {batchTopologyPreview} from '../core/batch-topology-preview.mjs';
 import {routeUniqueness} from '../core/route-review.mjs';
 import {snapshotMethodCAutoEvidence,methodCAutoEvidence} from '../vendor/method-c/cii-workspace-method-c-auto-registration.js';
@@ -93,20 +94,20 @@ async function compareC(textA,textB,parameters){
  const manualGeometry=geometryFromConfirmedPairs(a,b,reviewed);const sem=compareSemantic(a,b,manualGeometry,{manualPairs:reviewed,rotationIdentity:!!transform?.rotation&&reviewed.every(p=>p.registrationScope==='ACTIVE_COMPONENT_REVIEW')&&JSON.stringify(transform.rotation)===JSON.stringify([[1,0,0],[0,1,0],[0,0,1]])});
  return {method:'C',sourceSha,targetSha,pairs:reviewed,anchors,componentGroups:groupList.map(g=>({key:g.key,sourceComponent:g.sourceComponent,targetComponent:g.targetComponent,anchorCount:g.anchors.length,active:g===active})),activeComponent:active?.key??null,transform,candidates,scene,exports,routeReview,autoEvidence,manualGeometry,semantic:sem,error,parameters,status:'MANUAL_MAPPING_REVIEW_ONLY',write_authority:'NONE'};
 }
-self.onmessage=async({data:m})=>{try{if(['batch_topology_preview','topology_preview','protected_rigid_preview','fitting_preview','delete_preview','delete_apply','closure'].includes(m.kind))await needTopo();let receipt;const options=m.options??{};
+self.onmessage=async({data:m})=>{try{if(m.kind==='invalidate_mapping'){invalidateMappingAuthority(m.method??'ALL');return;}if(['batch_topology_preview','topology_preview','protected_rigid_preview','fitting_preview','delete_preview','delete_apply','closure'].includes(m.kind))await needTopo();let receipt;const options=m.options??{};
  switch(m.kind){
  case 'validate':receipt=await validate(m.text,options);break;
  case 'batch_topology_preview':receipt=await batchTopologyPreview(m.text,{sourceSha:m.sourceSha,candidateIds:m.candidateIds,explicit:m.explicit===true,inspect:t=>topoInspection(t,options),preview:(t,base,candidate,sha)=>topologyPreview(t,base,candidate,{sourceSha:sha,diagnose:x=>diagnose(x,options),reviewed:true,options})});break;
  case 'topology_preview':{const base=topoInspection(m.text,options),candidate=base.issues.find(x=>x.id===m.candidateId);if(!candidate)throw Error('Proposal missing/stale');receipt=await topologyPreview(m.text,base,candidate,{sourceSha:m.sourceSha,diagnose:t=>diagnose(t,options),reviewed:m.explicit===true,options});break}
  case 'protected_rigid_preview':{const base=topoInspection(m.text,options),candidate=base.issues.find(x=>x.id===m.candidateId);if(!candidate)throw Error('Proposal missing/stale');receipt=await protectedRigidPreview(m.text,base,candidate,{sourceSha:m.sourceSha,diagnose:t=>diagnose(t,options),reviewed:m.explicit===true,options,massPolicy:m.massPolicy});break}
- case 'fitting_preview':if(m.explicit!==true)throw Error('Explicit reviewed fitting selection required');receipt=await previewNativeFittings(m.text,diagnose(m.text,options),m.actions,{sourceSha256:m.sourceSha,diagnose:t=>diagnose(t,options)});break;
+ case 'fitting_preview':if(m.explicit!==true)throw Error('Explicit reviewed fitting selection required');receipt=await previewNativeFittings(m.text,diagnose(m.text,options),m.actions,{sourceSha256:m.sourceSha,diagnose:t=>diagnose(t,options)});guardNewReducerPostimage(m.text,receipt.output_text,receipt);break;
  case 'delete_preview':{const base=diagnose(m.text,options),t=topologyReview(base,m.text,options);if(!permittedNativeActions(base,t).some(a=>a.id===m.actionId))throw Error('Deletion gated');const p=preview_cii_action(m.text,JSON.stringify(options),m.actionId);receipt=p;break}
  case 'delete_apply':{const base=diagnose(m.text,options),t=topologyReview(base,m.text,options);if(!permittedNativeActions(base,t).some(a=>a.id===m.actionId))throw Error('Deletion gated');receipt=apply_cii_action(m.text,JSON.stringify(options),m.actionId,m.previewSha,m.explicit===true);break};
  case 'closure':receipt=previewLoopClosure(diagnose(m.text,options),m.text,options,m.closureOptions,m.explicit===true);break;
  case 'transfer_preview':receipt=await buildTransferPreview(m.a,m.b,options);break;
- case 'compareA':receipt=await compareA(m.a,m.b,options);break;
- case 'compareC':receipt=await compareC(m.a,m.b,options);break;
- case 'reconcile':{const sourceSha=await shaText(m.a),targetSha=await shaText(m.b);if(m.methodA.sourceSha!==sourceSha||m.methodC.sourceSha!==sourceSha||m.methodA.targetSha!==targetSha||m.methodC.targetSha!==targetSha)throw Error('Stale method receipt');receipt=reconcileMethods(m.methodA,m.methodC,m.decisions??{});const a=inspectNativeProfile(m.a),b=inspectNativeProfile(m.b);receipt.geometry=geometryFromConfirmedPairs(a,b,receipt.selected);receipt.semantic=compareSemantic(a,b,receipt.geometry,{manualPairs:receipt.selected,rotationIdentity:false});break}
+ case 'compareA':{invalidateMappingAuthority('A');const epoch=mappingEpoch('A');receipt=await compareA(m.a,m.b,options);await rememberComparisonReceipt(receipt,epoch);break;}
+ case 'compareC':{invalidateMappingAuthority('C');const epoch=mappingEpoch('C');receipt=await compareC(m.a,m.b,options);await rememberComparisonReceipt(receipt,epoch);break;}
+ case 'reconcile':{invalidateMappingAuthority('RECONCILE');const epoch=mappingEpoch('RECONCILE');await requireCurrentMapping(m.methodA);await requireCurrentMapping(m.methodC);const sourceSha=await shaText(m.a),targetSha=await shaText(m.b);if(m.methodA.sourceSha!==sourceSha||m.methodC.sourceSha!==sourceSha||m.methodA.targetSha!==targetSha||m.methodC.targetSha!==targetSha)throw Error('Stale method receipt');receipt=reconcileMethods(m.methodA,m.methodC,m.decisions??{});const a=inspectNativeProfile(m.a),b=inspectNativeProfile(m.b);receipt.geometry=geometryFromConfirmedPairs(a,b,receipt.selected);receipt.semantic=compareSemantic(a,b,receipt.geometry,{manualPairs:receipt.selected,rotationIdentity:false});await requireCurrentMapping(m.methodA);await requireCurrentMapping(m.methodC);await rememberComparisonReceipt(receipt,epoch);break}
  
  default:throw Error('Unknown workbench operation')
  }self.postMessage({request:m.request,kind:m.kind,receipt})}catch(e){self.postMessage({request:m.request,kind:m.kind,error:String(e)})}};

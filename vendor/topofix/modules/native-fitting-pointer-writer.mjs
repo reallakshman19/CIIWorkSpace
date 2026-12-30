@@ -1,3 +1,5 @@
+import {inventory} from './topology-resolver.mjs';
+import {reducerResolution} from './reducer-resolution.mjs';
 import {admittedProfile,dialectFromText,layoutFor} from './native-dialect.mjs';
 // M18 explicit source-bound CII V11/V14 fitting transaction preview.
 // Separate from geometry classification and closure: no inferred type or SIF.
@@ -29,6 +31,8 @@ export async function previewNativeFittings(text,report,actions,{sourceSha256,di
  const ctl=sections.get('CONTROL'),el=sections.get('ELEMENTS'),sif=sections.get('SIF&TEES'),red=sections.get('REDUCERS');
  invariant(ctl&&el&&sif&&red&&el.length===report.header.elements*15,'Invalid source section inventory');
  const segs=new Map(report.segments.map(e=>[e.index,e])),out=[],seen=new Set();
+ const fresh=actions.some(a=>a.kind==='set_reducer')?reducerResolution(inventory(report,text),report,text):null;
+ const near=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>Number.isFinite(v)&&Math.abs(v-b[i])<=1e-8);
  function iel(i){const st=i*15;const a=[ints(el[st+12],6),ints(el[st+13],6),ints(el[st+14],3)],b=[ints(el[st+9],6),ints(el[st+10],6),ints(el[st+11],3)];const aa=a.every(Boolean),bb=b.every(Boolean);invariant(aa!==bb,'Ambiguous IEL row');return {start:st+(aa?12:9),values:(aa?a:b).flat()}}
  function setIel(i,k,v){const x=iel(i),row=x.start+Math.floor(k/6);el[row]=patchField(el[row],k%6,fInt(v));invariant(iel(i).values[k]===v,'IEL field round-trip failed')}
  function setCount(row,k,v){ctl[row]=patchField(ctl[row],k,fInt(v));}
@@ -61,6 +65,9 @@ export async function previewNativeFittings(text,report,actions,{sourceSha256,di
    sif[row]=patchField(patchField(sif[row],0,fnum(a.node)),1,fnum(a.type_code));
    out.push({kind:a.kind,node:a.node,element:a.element,pointer:ptr,slot:slot+1,type_code:a.type_code,old_type:old[1],new_record:newRecord,authority:a.authority});
   }else if(a.kind==='set_reducer'){
+   const candidate=fresh?.transition_reviews?.find(q=>q.id===a.candidateId),p=candidate?.selected_review;
+   invariant(fresh?.complete&&p&&p.element===a.element&&p.from===e.from&&p.to===e.to,'WARNING_REDUCER_AUTHORITY: require exact fresh uniquely diagnosed transition candidate');
+   invariant(near(a.inlet,[p.inlet.od_mm,p.inlet.wt_mm])&&near(a.outlet,[p.outlet.od_mm,p.outlet.wt_mm])&&near(a.profile,p.proposed_raw_reducer.slice(2)),'WARNING_REDUCER_AUTHORITY: inlet/outlet/profile must match current adjacent port/template evidence');
    invariant(!seen.has('reducer:'+a.element),'Duplicate reducer operation');seen.add('reducer:'+a.element);
    invariant(x.values[0]===0&&x.values[1]===0&&x.values[2]===0&&x.values[8]===0&&x.values[12]===0,'Cannot overlay reducer on protected or already defined element');
    invariant(Array.isArray(a.inlet)&&a.inlet.length===2&&Array.isArray(a.outlet)&&a.outlet.length===2&&Array.isArray(a.profile)&&a.profile.length===3,'Explicit inlet/outlet and three native profile fields required');
@@ -72,7 +79,7 @@ export async function previewNativeFittings(text,report,actions,{sourceSha256,di
    el[st]=patchField(el[st],5,fnum(a.inlet[0]));el[st+1]=patchField(el[st+1],0,fnum(a.inlet[1]));
    invariant(red.length%layout.reducerRows===0,'Reducer raw record count');red.push(realrow([...a.outlet,...a.profile]));if(layout.reducerRows===2)red.push(realrow([0,0,0,0,0]));const ptr=red.length/layout.reducerRows;
    setIel(a.element,12,ptr);setCount(0,4,ptr);
-   out.push({kind:a.kind,element:a.element,from:e.from,to:e.to,pointer:ptr,inlet:a.inlet,outlet:a.outlet,profile:a.profile,authority:a.authority});
+   out.push({kind:a.kind,element:a.element,from:e.from,to:e.to,pointer:ptr,inlet:a.inlet,outlet:a.outlet,profile:a.profile,candidate_id:candidate.id,adjacent_evidence:p,authority:a.authority});
   }else throw Error('Unknown fitting action');
  }
  const rebuilt=[];for(const h of headers){rebuilt.push(lines[h.i],...sections.get(h.name))}
