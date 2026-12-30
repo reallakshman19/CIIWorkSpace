@@ -1,0 +1,46 @@
+name: CIIWorkSpace Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python3 fixtures/restore.py
+      - run: npm test
+      - run: npm install --no-save --package-lock=false playwright
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/static-browser-smoke.mjs
+      - name: Stage browser-only app; exclude all model archives and test fixtures
+        run: |
+          mkdir -p _site
+          cp index.html .nojekyll _site/
+          cp -R core ui workers ports vendor _site/
+          find _site -type d -name __pycache__ -prune -exec rm -rf {} +
+          rm -rf _site/vendor/diff/pkg-node _site/vendor/topofix/pkg-node
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
