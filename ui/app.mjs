@@ -1,3 +1,4 @@
+import {TransferPreviewView} from './transfer-preview-view.mjs';
 import {batchEligible} from '../core/batch-topology-preview.mjs';
 import {diagnosticCompare} from '../core/diagnostic-compare.mjs';
 import {adaptReview} from '../core/review-adapters.mjs';
@@ -44,6 +45,7 @@ const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const json=v=>esc(JSON.stringify(v,null,2));
 const session=new WorkbenchSession();
+const transferView=new TransferPreviewView();
 
 let tab='prepare',step=0,side='A',method='A',issueId=null,selection=null;
 let projection='ISO',labels=false,showSupports=true,showComponents=true,showNodes=true,showGrid=true,showLegend=true,interactionMode='pan';
@@ -193,7 +195,7 @@ function render(){
  if(tab==='prepare')prepare();
  else if(tab==='compare')compare();
  else if(tab==='info')info();
- else $('main').innerHTML=renderTransferLockedView();
+ else transferView.render($('main'),{session,native,invoke,status,download,rerender:render,guard});
 }
 
 document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});

@@ -1,0 +1,78 @@
+// Read-only reviewed property proposals. Deliberately NO native writer,
+// patch/postimage, IEL allocation, or apply authority.
+import {inspectNativeProfile,shaText} from './native-profile.mjs';
+import {FIELD_INDEX,NATIVE_FIELD_BASIS} from './engineering-fields.mjs';
+import {hangerInventory} from './hanger-inventory.mjs';
+export const TRANSFER_PROPERTIES=Object.freeze([
+ {id:'nodeName',scope:'node',label:'Node name'},
+ {id:'nodeAttachments',scope:'node',label:'Raw incident restraint / fitting / hanger evidence'},
+ ...Object.keys(FIELD_INDEX).map(id=>({id,scope:'member',label:id.replaceAll('_',' ')})),
+ {id:'materialId',scope:'member',label:'Material number (catalogue review)'},
+ {id:'lineName',scope:'member',label:'Line label'},
+ {id:'memberAttachments',scope:'member',label:'Raw element pointer evidence'}
+]);
+const keyed=new Map(TRANSFER_PROPERTIES.map(x=>[x.id,x])),key=(a,b)=>JSON.stringify([String(a),String(b)]),edgeKey=(a,b)=>key(...[String(a),String(b)].sort()),same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const need=(ok,msg)=>{if(!ok)throw Error(msg)};
+const physicalFields=new Set(['diameter','wall_thickness','corrosion_allowance']);
+const protectedIndices=[0,1,2,8,12,13,14];
+const rawEqual=(a,b)=>typeof a==='number'&&typeof b==='number'?Math.abs(a-b)<=1e-4:a===b;
+export function transferMappingCandidates(receipt){
+ if(!receipt||receipt.write_authority!=='NONE')return [];
+ const p=receipt.method==='A'?receipt.geometry?.pairs:receipt.method==='C'?receipt.pairs:receipt.method==='RECONCILE'?receipt.selected:null;
+ if(!Array.isArray(p))return [];
+ return p.map(q=>({nodeA:String(q.nodeA),nodeB:String(q.nodeB),origin:receipt.method,reviewStatus:q.status??'REVIEW_ONLY'}));
+}
+function byEdges(model){const m=new Map();for(const e of model.elements){const k=edgeKey(e.from,e.to);if(!m.has(k))m.set(k,[]);m.get(k).push(e)}return m}
+export function transferMemberCandidates(a,b,pairs){
+ const map=new Map(pairs.map(p=>[String(p.nodeA),String(p.nodeB)])),ai=byEdges(a),bi=byEdges(b),out=[];
+ for(const e of a.elements){const x=map.get(e.from),y=map.get(e.to);if(x==null||y==null)continue;const hit=bi.get(edgeKey(x,y))??[],src=ai.get(edgeKey(e.from,e.to))??[];const q=hit.length===1&&src.length===1?hit[0]:null;
+  out.push({elementA:e.index,elementB:q?.index??null,fromA:e.from,toA:e.to,fromB:q?.from??x,toB:q?.to??y,status:q?'UNIQUE_ENDPOINT_MEMBER_REVIEW':src.length>1||hit.length>1?'AMBIGUOUS_MEMBER_HOLD':'NO_WHOLE_MEMBER_HOLD',targetAlternatives:hit.map(z=>z.index),lengthA:Math.hypot(...e.delta),lengthB:q?Math.hypot(...q.delta):null});
+ }
+ const targetCounts=new Map();for(const q of out)if(q.elementB!=null)targetCounts.set(q.elementB,(targetCounts.get(q.elementB)??0)+1);
+ for(const q of out)if(q.elementB!=null&&targetCounts.get(q.elementB)>1)q.status='TARGET_MEMBER_REUSE_HOLD';
+ return out;
+}
+function ownersBy(model){const element=new Map(),node=new Map();for(const o of model.owners){const witness={family:o.family,pointer:o.pointer,element:o.element,from:o.from,to:o.to,rawRows:o.rawRows};if(!element.has(o.element))element.set(o.element,[]);element.get(o.element).push(witness);for(const id of new Set([o.from,o.to])){if(!node.has(id))node.set(id,[]);node.get(id).push(witness)}}const h=hangerInventory(model);for(const r of h.records){if(!node.has(r.node))node.set(r.node,[]);node.get(r.node).push({family:'HANGER',rawOnly:true,record:r})}return {element,node,hangerAuthority:h.authority}}
+const rawWitness=(n)=>({value:n?.value??null,status:n?.status??'MISSING',raw:n?.raw??null,unit:n?.unit??null,sourceUnit:n?.sourceUnit??null,index:n?.index??null});
+function scalarRow(id,src,tgt,from,to,sourceOwner,targetOwner,geometryWarnings){
+ const f=from.engineeringProperties?.[id],g=to.engineeringProperties?.[id],after=rawWitness(f),before=rawWitness(g),warnings=[...geometryWarnings];let status='PROPOSED_REVIEW_ONLY';
+ if(!f||!g||f.value==null||g.value==null||['UNSET_UNRESOLVED','UNIT_UNASSESSED','NATIVE_ZERO_UNSET'].includes(f.status)||['UNSET_UNRESOLVED','UNIT_UNASSESSED','NATIVE_ZERO_UNSET'].includes(g.status)){status='UNASSESSED';warnings.push('Source or target value is unset, missing, or unit authority unresolved. Do not substitute zero.');}
+ else if(f.unit!==g.unit){status='UNASSESSED';warnings.push('Canonical unit mismatch.');}
+ else if(rawEqual(f.value,g.value)){status='UNCHANGED';}
+ if(physicalFields.has(id)){warnings.push('Physical section change requires independent geometry, catalogue and engineering validation.');}
+ if(id==='materialId')warnings.push('Material number only; catalogue and allowable-stress equivalence unverified.');
+ if(id==='lineName')warnings.push('Native source label only; review line naming authority.');
+ if(f?.status==='CARRY_FORWARD'||g?.status==='CARRY_FORWARD')warnings.push('Resolved inherited field; raw carry-forward sentinel is never a proposed value.');
+ if(warnings.length&&status==='PROPOSED_REVIEW_ONLY')status='WARNING_REVIEW_ONLY';
+ return {kind:'MEMBER_PROPERTY',property:id,source:src,target:tgt,before,proposed:after,sourceOwner:sourceOwner??[],targetOwner:targetOwner??[],status,warnings,basis:NATIVE_FIELD_BASIS,writeAuthority:'NONE'};
+}
+export async function buildTransferPreview(textA,textB,{sourceSha,targetSha,mappingReceipt,confirmedPairs=[],confirmedMembers=[],properties=[],direction='A_TO_B',acknowledged=false,reviewAuthority=[]}={}){
+ const aHash=await shaText(textA),bHash=await shaText(textB);need(aHash===sourceSha&&bHash===targetSha,'Stale source or target revision');
+ need(mappingReceipt?.sourceSha===aHash&&mappingReceipt?.targetSha===bHash&&mappingReceipt.write_authority==='NONE','Current source-bound read-only mapping receipt required');
+ need(acknowledged===true,'Explicit physical correspondence review acknowledgement required');need(['A_TO_B','B_TO_A'].includes(direction),'Invalid transfer preview direction');
+ need(Array.isArray(confirmedPairs)&&confirmedPairs.length>0&&confirmedPairs.length<=60000,'Explicit node mapping selection required (maximum 60,000)');
+ need(Array.isArray(confirmedMembers)&&confirmedMembers.length<=60000,'Invalid member selection');
+ need(Array.isArray(properties)&&properties.length&&properties.every(id=>keyed.has(id))&&new Set(properties).size===properties.length,'Explicit unique supported property selection required');
+ const a=inspectNativeProfile(textA),b=inspectNativeProfile(textB);need(a.ok&&b.ok&&a.geometryOk&&b.geometryOk,'Native source geometry not admitted');
+ const nodeA=new Map(a.nodes.map(n=>[n.id,n])),nodeB=new Map(b.nodes.map(n=>[n.id,n])),available=new Map(transferMappingCandidates(mappingReceipt).map(q=>[key(q.nodeA,q.nodeB),q])),usedA=new Set(),usedB=new Set();
+ const pairs=confirmedPairs.map(q=>{const x=String(q.nodeA),y=String(q.nodeB),candidate=available.get(key(x,y));need(q.confirmed===true&&candidate&&nodeA.has(x)&&nodeB.has(y)&&!usedA.has(x)&&!usedB.has(y),'Unconfirmed, stale, nonphysical, competing or reused node mapping');usedA.add(x);usedB.add(y);return {...candidate,confirmed:true}});
+ const possible=transferMemberCandidates(a,b,pairs),candidates=new Map(possible.filter(q=>q.status==='UNIQUE_ENDPOINT_MEMBER_REVIEW').map(q=>[key(q.elementA,q.elementB),q])),ma=new Set(),mb=new Set(),members=confirmedMembers.map(q=>{const c=candidates.get(key(q.elementA,q.elementB));need(q.confirmed===true&&c&&!ma.has(c.elementA)&&!mb.has(c.elementB),'Unconfirmed, ambiguous or reused whole-member mapping');ma.add(c.elementA);mb.add(c.elementB);return {...c,confirmed:true}});
+ const nodesSelected=properties.filter(id=>keyed.get(id).scope==='node'),memberSelected=properties.filter(id=>keyed.get(id).scope==='member');need(nodesSelected.length||members.length,'Select confirmed whole-member mappings for member properties');
+ need(pairs.length*nodesSelected.length+members.length*memberSelected.length<=100000,'Proposal row budget exceeded; select fewer properties or mappings');
+ const names=(model)=>{const r=new Map();for(const n of model.nodes)if(n.nodeName){if(!r.has(n.nodeName))r.set(n.nodeName,[]);r.get(n.nodeName).push(n.id)}return r};
+ const ea=new Map(a.elements.map(x=>[x.index,x])),eb=new Map(b.elements.map(x=>[x.index,x])),oa=ownersBy(a),ob=ownersBy(b),forward=direction==='A_TO_B',rows=[],warnings=[],targetNames=names(forward?b:a);
+ if(reviewAuthority.length!==2||reviewAuthority.some(x=>x!=='VALIDATED_GEOMETRY_REVIEW_ONLY'))warnings.push('One or both prepared revisions have diagnostic-only or unverified validation authority. Proposals remain review-only.');
+ if(a.profile!==b.profile)warnings.push('Different CII dialects: semantic values only; raw pointer/record equivalence is unqualified.');
+ for(const p of pairs){const x=nodeA.get(p.nodeA),y=nodeB.get(p.nodeB),src=forward?x:y,tgt=forward?y:x,source={side:forward?'A':'B',node:src.id},target={side:forward?'B':'A',node:tgt.id};
+  for(const id of nodesSelected)if(id==='nodeName'){const nameSource=src.nodeName||null,nameTarget=tgt.nodeName||null,conflicts=[...(src.nameConflicts??[]),...(tgt.nameConflicts??[])],otherNames=(targetNames.get(nameSource)??[]).filter(id=>id!==tgt.id);let status=conflicts.length||!nameSource?'UNASSESSED':nameSource===nameTarget?'UNCHANGED':otherNames.length?'WARNING_REVIEW_ONLY':'PROPOSED_REVIEW_ONLY';rows.push({kind:'NODE_PROPERTY',property:id,source,target,before:{value:nameTarget},proposed:{value:nameSource},status,warnings:[...(conflicts.length?['Conflicting native name witnesses.']:[]),...(!nameSource?['Source name absent; no inferred deletion.']:[]),...(otherNames.length?['Name also used by target nodes '+otherNames.join(', ')+'.']:[])],basis:'Native NODENAME ownership, exact reviewed physical pair.',writeAuthority:'NONE'});}
+  else {const so=forward?oa:ob,to=forward?ob:oa;rows.push({kind:'NODE_RAW_EVIDENCE',property:id,source,target,before:{owners:to.node.get(tgt.id)??[],hangerAuthority:to.hangerAuthority},proposed:{owners:so.node.get(src.id)??[],hangerAuthority:so.hangerAuthority},status:'UNASSESSED',warnings:['Incident owner witnesses only, not guaranteed node attachment identity. Native pointer rebinding, directions, CNODE and hanger laws require independent qualification.'],basis:'Native raw owner records; no cross-file pointer meaning.',writeAuthority:'NONE'});}
+ }
+ for(const m of members){const x=ea.get(m.elementA),y=eb.get(m.elementB),src=forward?x:y,tgt=forward?y:x,source={side:forward?'A':'B',element:src.index,nodes:[src.from,src.to]},target={side:forward?'B':'A',element:tgt.index,nodes:[tgt.from,tgt.to]},so=forward?oa:ob,to=forward?ob:oa,sw=so.element.get(src.index)??[],tw=to.element.get(tgt.index)??[],geomWarnings=[];
+  if(Math.abs(m.lengthA-m.lengthB)>1)geomWarnings.push('Mapped member centerline lengths differ by '+Math.abs(m.lengthA-m.lengthB).toFixed(3)+' mm.');
+  if(protectedIndices.some(i=>src.pointers[i]||tgt.pointers[i]))geomWarnings.push('Fitting/rigid/offset or equipment owner present; whole-component engineering equivalence not qualified.');
+  for(const id of memberSelected)if(id==='memberAttachments')rows.push({kind:'MEMBER_RAW_EVIDENCE',property:id,source,target,before:{owners:tw},proposed:{owners:sw},status:'UNASSESSED',warnings:['Raw element pointer blocks only. No cross-model pointer allocation, rebinding, orientation or property write.'],basis:'Native raw owner records preserved independently.',writeAuthority:'NONE'});else rows.push(scalarRow(id,source,target,src,tgt,sw.map(({family,pointer})=>({family,pointer})),tw.map(({family,pointer})=>({family,pointer})),geomWarnings));
+ }
+ if(memberSelected.length&&!members.length)warnings.push('Member properties selected but no confirmed whole-member rows; no member proposals generated.');
+ const receipt={schema:'cii-reviewed-transfer-preview-v1',status:'READ_ONLY_PROPOSAL_LEDGER',sourceSha:aHash,targetSha:bHash,direction,fromSha:forward?aHash:bHash,toSha:forward?bHash:aHash,sourceProfile:forward?a.profile:b.profile,targetProfile:forward?b.profile:a.profile,mappingMethod:mappingReceipt.method,mappingReceiptSha:await shaText(JSON.stringify(mappingReceipt)),confirmedPairs:pairs,confirmedMembers:members,memberCandidates:possible,properties,reviewAuthority,warnings,rows,counts:{pairs:pairs.length,members:members.length,rows:rows.length,byStatus:Object.fromEntries([...new Set(rows.map(q=>q.status))].map(s=>[s,rows.filter(q=>q.status===s).length]))},write_authority:'NONE',sourceUnchanged:true,targetUnchanged:true};
+ return {...receipt,receiptSha256:await shaText(JSON.stringify(receipt))};
+}

@@ -594,7 +594,7 @@ export function renderTransferLockedView(){
     ['Native round-trip qualification','HOLD','hold','Licensed solver acceptance and vendor native round-trip verification remain outside app scope.'],
   ].map(([gate,state,tone,detail])=>'<tr><td><strong>'+esc(gate)+'</strong></td><td>'+badge(state,tone)+'</td><td>'+esc(detail)+'</td></tr>').join('');
   return '<section class="panel"><div class="titleline"><h2>Transfer locked</h2>'+badge('Read-only review build','hold')+'</div>'+
-    '<p class="callout">No comparison result has writer authority. Export review evidence only from Compare or a reviewed revision from Prepare. No merge or property transfer is performed.</p>'+
+    '<p class="callout">No comparison result has writer authority. Read-only transfer proposal evidence may be reviewed and exported below. No merge or property transfer is performed.</p>'+
     wrapTable(['Qualification gate','State','Requirement / boundary'],gates,'eng-compact')+
   '</section>';
 }

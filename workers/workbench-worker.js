@@ -1,3 +1,4 @@
+import {buildTransferPreview} from '../core/transfer-preview.mjs';
 import {batchTopologyPreview} from '../core/batch-topology-preview.mjs';
 import {routeUniqueness} from '../core/route-review.mjs';
 import {snapshotMethodCAutoEvidence,methodCAutoEvidence} from '../vendor/method-c/cii-workspace-method-c-auto-registration.js';
@@ -102,6 +103,7 @@ self.onmessage=async({data:m})=>{try{if(['batch_topology_preview','topology_prev
  case 'delete_preview':{const base=diagnose(m.text,options),t=topologyReview(base,m.text,options);if(!permittedNativeActions(base,t).some(a=>a.id===m.actionId))throw Error('Deletion gated');const p=preview_cii_action(m.text,JSON.stringify(options),m.actionId);receipt=p;break}
  case 'delete_apply':{const base=diagnose(m.text,options),t=topologyReview(base,m.text,options);if(!permittedNativeActions(base,t).some(a=>a.id===m.actionId))throw Error('Deletion gated');receipt=apply_cii_action(m.text,JSON.stringify(options),m.actionId,m.previewSha,m.explicit===true);break};
  case 'closure':receipt=previewLoopClosure(diagnose(m.text,options),m.text,options,m.closureOptions,m.explicit===true);break;
+ case 'transfer_preview':receipt=await buildTransferPreview(m.a,m.b,options);break;
  case 'compareA':receipt=await compareA(m.a,m.b,options);break;
  case 'compareC':receipt=await compareC(m.a,m.b,options);break;
  case 'reconcile':{const sourceSha=await shaText(m.a),targetSha=await shaText(m.b);if(m.methodA.sourceSha!==sourceSha||m.methodC.sourceSha!==sourceSha||m.methodA.targetSha!==targetSha||m.methodC.targetSha!==targetSha)throw Error('Stale method receipt');receipt=reconcileMethods(m.methodA,m.methodC,m.decisions??{});const a=inspectNativeProfile(m.a),b=inspectNativeProfile(m.b);receipt.geometry=geometryFromConfirmedPairs(a,b,receipt.selected);receipt.semantic=compareSemantic(a,b,receipt.geometry,{manualPairs:receipt.selected,rotationIdentity:false});break}
