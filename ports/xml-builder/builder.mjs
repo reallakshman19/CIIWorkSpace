@@ -1,3 +1,4 @@
+import {generatedXmlTree} from './generated-xml-tree.mjs';
 import {validateScopedProfile,radiusProposal} from '../../core/scoped-review-profile.mjs';
 import {parseCustomInputTable} from './vendor/converters/xml-cii2019-core/custom-input-table-parser.js';
 import {buildCustomInputModel,summarizeCustomInputModel} from './vendor/converters/xml-cii2019-core/custom-input-model.js';
@@ -24,13 +25,26 @@ export const SAMPLE=Object.freeze({
 const t=v=>String(v??'').trim();
 const unique=(a)=>[...new Set(a)];
 const key=(b,n)=>JSON.stringify([b,n]);
-const finite=v=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(t(v))&&Number.isFinite(Number(v));
+const finite=v=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(t(v))&&Number.isFinite(Number(v))&&(Number(v)!==0||!/[1-9]/.test(t(v).split(/[eE]/)[0]));
 const numericFields=new Set(['x','y','z','boreMm','outsideDiameter','wallThickness','p1','t1','t2','t3','hydroPressure','fluidDensity','insulationThickness','corrosionAllowance','rigid','endpoint','weight','elementLengthMm','bendRadius','sif','gap','stiffness','friction','materialCode']);
 const nonnegative=new Set(['boreMm','outsideDiameter','wallThickness','fluidDensity','insulationThickness','corrosionAllowance','weight','elementLengthMm','bendRadius','sif','gap','stiffness','friction']);
 const context=['p1','hydroPressure','t1','t2','t3','fluidDensity','lineKey'];
 const section=['boreMm','outsideDiameter','wallThickness','pipingClass','rating','insulationThickness','materialName','materialCode','corrosionAllowance'];
 const point=n=>n.position.split(/\s+/).map(Number);
 const d=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
+// The output writer uses six decimal places and reserves -1.010100 for unset.
+// A finite value that rounds to this sentinel, zero from nonzero, or exponent
+// notation outside the fixed-decimal writer's range is not representable.
+const representable=v=>Number.isFinite(v)&&Math.abs(v)<1e21&&Number(v.toFixed(6))!==-1.0101&&(v===0||Number(v.toFixed(6))!==0);
+const rigidType=n=>/^(RIGID|FLAN|FLANGE|VALV|VALVE|INST|COUP|PCOM)$/.test(n.componentType);
+const dot=(a,b)=>a.reduce((sum,v,i)=>sum+v*b[i],0);
+const sub=(a,b)=>a.map((v,i)=>v-b[i]);
+function straightInterior(a,m,z){
+ const v=sub(z,a),w=sub(m,a),length=Math.hypot(...v);
+ if(!Number.isFinite(length)||length<=0)return false;
+ const unit=v.map(x=>x/length),along=dot(w,unit);
+ return along>0&&along<length&&Math.hypot(...w.map((x,i)=>x-along*unit[i]))<=1e-6;
+}
 const neg=['-X','-Y','-Z'];
 const axes=['X','Y','Z'];
 const typeCodes={ANC:1,ANCHOR:1,GUI:8,GUIDE:8,LIM:9,LIMIT:9,LINESTOP:9,XSNB:10,YSNB:11,ZSNB:12,'+X':13,'+Y':14,'+Z':15,'-X':16,'-Y':17,'-Z':18,'+RX':19,'+RY':20,'+RZ':21,'-RX':22,'-RY':23,'-RZ':24,X:2,Y:3,Z:4,RX:5,RY:6,RZ:7};
@@ -66,7 +80,7 @@ function readTables(tables) {
         if(!allowed.has(field)&&t(value))throw Error(label+': unsupported field '+field+'; no data was discarded');
         if(numericFields.has(field)&&t(value)&&!finite(value))throw Error(label+': invalid number in '+field);
         if(nonnegative.has(field)&&t(value)&&Number(value)<0)throw Error(label+': negative '+field);
-        if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(t(value)))throw Error(label+': illegal XML control character');
+        if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(String(value??'')))throw Error(label+': illegal XML control character');
       }
       row.branchName=t(row.branchName);if(!row.branchName)throw Error(label+': BranchName required');
       const station=t(row.nodeNumber);
@@ -124,6 +138,7 @@ export function createBuilderModel(tables){
       if(support.length>6)throw Error('More than six support slots at node '+n.nodeNumber);
       n.restraints=(n.restraints||[]).map((x,i)=>({...x,...supportType(support[i])}));
       n.componentRefExplicit=!!t(c.componentRefNo);
+      n.sectionConflict=t(r.outsideDiameter)&&t(c.outsideDiameter)&&Number(r.outsideDiameter)!==Number(c.outsideDiameter);
       n.componentType=t(n.componentType).toUpperCase();
       n.explicitElementLength=t(c.elementLengthMm);
       n.sourceCoordinateRow=order.get(n.nodeNumber)+1;
@@ -178,7 +193,7 @@ function psiMemberProjection(model) {
 
 function recalcSequential(model){
  for(const b of model.branches)for(let i=0;i<b.nodes.length;i++){
-   const n=b.nodes[i];n.elementLengthMm=i?d(point(b.nodes[i-1]),point(n)).toFixed(6):'';
+   const n=b.nodes[i];const length=i?d(point(b.nodes[i-1]),point(n)):0;if(!Number.isFinite(length))throw Error(b.branchName+' node '+n.nodeNumber+': nonfinite derived coordinate distance; source draft retained');n.elementLengthMm=i?length.toFixed(6):'';
  }
 }
 function exactTopology(model){
@@ -224,9 +239,9 @@ function dropPlan(model,threshold) {
    else if(counts.get(n.nodeNumber)>1||positionCount.get(n.position)>1)reason='Shared station';
    else if(section.some(f=>n[f]!==left[f]||n[f]!==right[f]))reason='Property change';
    else {
-     const a=point(left),m=point(n),z=point(right),sum=d(a,m)+d(m,z);
+     const a=point(left),m=point(n),z=point(right);
      if(d(a,m)>threshold+1e-6)reason='Actual preceding geometry exceeds threshold';
-     else if(Math.abs(sum-d(a,z))>1e-6)reason='Non-collinear or reversal';
+     else if(!straightInterior(a,m,z))reason='Non-collinear or reversal';
    }
    plan.push({branch:b.branchName,node:n.nodeNumber,elementLengthMm:len,eligible:!reason,reason:reason||'Reviewed plain collinear interior node; no attached data'});
  }
@@ -240,11 +255,48 @@ export function buildXmlBuilder(tables,options={}){
  const plan=options.dropShort?dropPlan(model,threshold):[];
  if(options.applyDrop&&!options.dropShort)throw Error('Enable short-element review first');
  const applied=[];
+ // Re-evaluate the complete proposed postimage. Adjacent candidates can be
+ // individually straight yet violate the same perpendicular budget together.
+ if(options.dropShort)for(const b of model.branches){
+   const candidates=new Map(plan.filter(x=>x.branch===b.branchName&&x.eligible).map(x=>[x.node,x]));
+   let left=0;
+   for(let i=1;i<b.nodes.length;i++)if(!candidates.has(b.nodes[i].nodeNumber)){
+     const run=b.nodes.slice(left+1,i);
+     if(run.some(n=>!straightInterior(point(b.nodes[left]),point(n),point(b.nodes[i]))))for(const n of run){const item=candidates.get(n.nodeNumber);if(item){item.eligible=false;item.reason='Combined removal violates collinearity budget';}}
+     left=i;
+   }
+ }
  if(options.applyDrop){for(const b of model.branches){const eligible=new Set(plan.filter(p=>p.branch===b.branchName&&p.eligible).map(p=>p.node));b.nodes=b.nodes.filter(n=>{if(!eligible.has(n.nodeNumber))return true;applied.push({branch:b.branchName,node:n.nodeNumber,original:n});return false;});}}
  recalcSequential(model);
  const summary=summarizeCustomInputModel(model),warnings=[];
  const scopedProfile=validateScopedProfile("xml-builder",options.scopedProfile),bendProposals=[];
  const hold=[],uxmlHold=[],topology=exactTopology(model);
+ const both=msg=>{hold.push(msg);uxmlHold.push(msg);};
+ const global=new Map();
+ for(const b of model.branches)for(let i=0;i<b.nodes.length;i++){
+   const n=b.nodes[i],entry=global.get(n.nodeNumber)||{stations:[],members:[]};
+   entry.stations.push({b,n});
+   if(i)entry.members.push({b,n,section:n,other:b.nodes[i-1]});
+   if(i+1<b.nodes.length)entry.members.push({b,n,section:b.nodes[i+1],other:b.nodes[i+1]});
+   global.set(n.nodeNumber,entry);
+ }
+ for(const [id,e] of global){
+   const terms=e.stations.flatMap(({b,n})=>(n.restraints||[]).map(r=>({b,n,r})));
+   const slots=new Set();
+   for(const {b,r} of terms){
+     const k=JSON.stringify([r.nativeCode,r.cosines??null]);
+     if(slots.has(k))both(b.branchName+' node '+id+': duplicate or contradictory restraint direction/slot; explicit ownership review required');
+     slots.add(k);
+     if([1,8,9].includes(r.nativeCode)&&t(r.direction))both(b.branchName+' node '+id+': anchor/guide/limit global axis conflicts with pipe-local semantics');
+   }
+   if(e.stations.length>1&&terms.length&&new Set(terms.map(t=>t.b.branchName)).size>1)both('Shared node '+id+': restraint ownership declared by multiple branches');
+   if(e.stations.length>1&&e.members.length===2){
+     const [a,z]=e.members;
+     if(['outsideDiameter','wallThickness'].some(f=>Number(a.section[f])!==Number(z.section[f])))both('Shared node '+id+': section transition requires explicit fitting authority');
+     const u=sub(point(a.other),point(a.n)),v=sub(point(z.other),point(z.n)),ul=Math.hypot(...u),vl=Math.hypot(...v);
+     if(ul&&vl&&Math.acos(Math.max(-1,Math.min(1,-dot(u.map(x=>x/ul),v.map(x=>x/vl)))))*180/Math.PI>3)both('Shared node '+id+': direction change lacks explicit bend authority');
+   }
+ }
  const known=new Set(['PIPE','TUBE','RIGID','FLAN','FLANGE','VALV','VALVE','INST','COUP','PCOM','REDU','REDUCER','GASK','TEE','OLET','BRAN','BEND','ELBO']);
  for(const hit of topology.bends.filter(h=>!h.defined)){const msg=hit.branchName+' node '+hit.nodeNumber+': direction change '+hit.angleDeg.toFixed(2)+'° lacks explicit bend authority';hold.push(msg);uxmlHold.push(msg);}
  for(const hit of topology.tees.filter(h=>!h.defined)){const msg='Junction '+hit.position+' has '+hit.degree+' incident members and no explicit tee/olet definition';hold.push(msg);uxmlHold.push(msg);}
@@ -254,6 +306,21 @@ export function buildXmlBuilder(tables,options={}){
  for(const b of model.branches){
    for(const [i,n] of b.nodes.entries()){
       const label=b.branchName+' node '+n.nodeNumber;
+      if(point(n).some(v=>!representable(v)))both(label+': coordinate not representable in six-decimal native fields');
+      if(i){const delta=sub(point(n),point(b.nodes[i-1]));if(delta.some(v=>!representable(v)))both(label+': coordinate delta not representable in native fields');}
+      for(const f of ['outsideDiameter','wallThickness','corrosionAllowance','insulationThickness','bendRadius','sif'])if(t(n[f])&&!representable(Number(n[f])))both(label+': '+f+' not representable');
+      for(const f of ['p1','hydroPressure','t1','t2','t3'])if(t(b[f])&&(!representable(Number(b[f]))||Number(b[f])===-100000))both(label+': '+f+' collides with unset or is not representable');
+      if(t(b.fluidDensity)&&!representable(Number(b.fluidDensity)/1e6))both(label+': converted fluid density not representable');
+      if(t(n.materialCode)&&(!Number.isSafeInteger(Number(n.materialCode))||Number(n.materialCode)<=0))both(label+': material code must be a positive explicit integer; zero/unset ambiguous');
+      if(n.sectionConflict)both(label+': contradictory section declarations');
+      if(Number(n.bendRadius)>0||Number(n.sif)>0||t(n.connectionType))both(label+': explicit radius/SIF/connection evidence requires reviewed fitting authority; no helper invented');
+      if(![0,1,2].includes(Number(n.rigid)))both(label+': ambiguous rigid flag');
+      if(!rigidType(n)&&Number(n.rigid)>0)both(label+': rigid flag conflicts with component classification');
+      if(!rigidType(n)&&Number(n.weight)>0)both(label+': non-rigid component weight would be omitted');
+      if(rigidType(n)&&(!(Number(n.rigid)>0)||!finite(n.weight)||!representable(Number(n.weight)*9.80665)))both(label+': explicit representable rigid flag and weight required');
+      if(i===0&&n.dtxr)both(label+': first-station DTXR has no incoming member authority; retained in raw XML');
+      if(t(b.lineKey)&&b.lineKey!==b.branchName)warnings.push(label+': explicit LineNo '+b.lineKey+' preserved in raw/PSI; native LINE_ID uses branch name.');
+      for(const r of n.restraints||[])for(const f of ['gap','stiffness','friction'])if(t(r[f])&&!representable(Number(r[f])))both(label+': restraint '+f+' is not representable');
       if(!known.has(n.componentType)){hold.push(label+': unknown component '+n.componentType);uxmlHold.push(label+': unsupported component '+n.componentType);}
       if(n.explicitElementLength&&i&&Math.abs(Number(n.explicitElementLength)-Number(n.elementLengthMm))>.01)warnings.push(label+': declared element length differs from coordinate length; generated length uses exact coordinates.');
       if(/^(FLAN|FLANGE|VALV|VALVE|INST|COUP|PCOM)$/.test(n.componentType)&&(!(Number(n.rigid)>0)||!finite(n.weight)))hold.push(label+': explicit rigid/weight required for native fitting.');
@@ -283,15 +350,41 @@ export function buildXmlBuilder(tables,options={}){
  }
  if(plan.length)warnings.push(options.applyDrop?'Explicit drop applied to '+applied.length+' of '+plan.length+' candidate stations; protected rows retained.':'Short-element review only; no rows dropped until exact preview approval.');
  warnings.push('Native InputXML is a review candidate. Source axes X,Y,Z → CAESAR X,Z,-Y. Unknown material law/modulus uses unset sentinel, not a default steel law. InputXML converts explicit source mass kg to N using standard gravity 9.80665 m/s²; PSI retains original kg. Native rigid subtype is not engineering-qualified. No automatic coalescing, ray filler or closure. PSI export expands sequential TO-member records into same-coordinate explicit endpoint pairs; use raw XML receipt for original station rows.');
- const xmlText=serialized(model,false),psiXmlText=serialized(psiMemberProjection(model),true);
+ const xmlText=serialized(model,false),psiXmlText=uxmlHold.length?'':serialized(psiMemberProjection(model),true);
  let inputXmlText='',inputDiagnostics=null;
  if(options.buildInputXml!==false&&!hold.length){
-   const source=buildInputXmlFromNodeXml(serialized(model,true,true),{applyEnrichment:false,buildProfile:'xml-builder-reviewed',jobName:'XML_BUILDER',sourceName:'xml-builder-generated.xml',repeatContextOnEveryElement:true,enableDuplicateCoordinateCoalescing:false,enableShortFillers:false,enableSecondPassFillers:false,enableRayFillers:false});
+   const generated=serialized(model,true,true);
+   const source=buildInputXmlFromNodeXml(generated,{generatedTree:generatedXmlTree(generated),applyEnrichment:false,buildProfile:'xml-builder-reviewed',jobName:'XML_BUILDER',sourceName:'xml-builder-generated.xml',repeatContextOnEveryElement:true,enableDuplicateCoordinateCoalescing:false,enableShortFillers:false,enableSecondPassFillers:false,enableRayFillers:false});
    const expected=model.branches.reduce((a,b)=>a+b.nodes.length-1,0);
    const elements=source.elements;const supportCount=(source.finalInputXmlText.match(/<RESTRAINT\b[^>]*\bNODE="(?!-1\.010100)[^"]+"/g)||[]).length;
    const expectedPairs=model.branches.flatMap(b=>b.nodes.slice(1).map((n,i)=>[Number(b.nodes[i].nodeNumber),Number(n.nodeNumber)]));
    if(JSON.stringify(elements.map(e=>[e.from,e.to]))!==JSON.stringify(expectedPairs))hold.push('Output member order/identity differs from explicit coordinate rows');
    if(elements.length!==expected)hold.push('Output member count mismatch: '+elements.length+' vs '+expected);
+   const native=source.finalInputXmlText;
+   // Check serialized per-member fields rather than count-only validation.
+   const attrs=text=>Object.fromEntries([...text.matchAll(/([A-Z_][A-Z_0-9]*)="([^"]*)"/g)].map(m=>[m[1],m[2]]));
+   const elementRows=[...native.matchAll(/<PIPINGELEMENT\b([^>]*)>([\s\S]*?)<\/PIPINGELEMENT>/g)];
+   const records=model.branches.flatMap(b=>b.nodes.slice(1).map((n,i)=>({b,n,a:b.nodes[i],i})));
+   const unset=-1.0101,num=v=>t(v)?Number(v):unset;
+   const caesar=n=>{const [x,y,z]=point(n);return [x,z,-y];};
+   const same=(v,w)=>Number.isFinite(Number(v))&&Math.abs(Number(v)-w)<=5.000001e-7;
+   if(elementRows.length!==records.length)hold.push('Serialized native member count mismatch');
+   for(let i=0;i<Math.min(elementRows.length,records.length);i++){
+     const {b,n,a,i:local}=records[i],f=attrs(elementRows[i][1]),from=caesar(a),to=caesar(n),expected={FROM_NODE:Number(a.nodeNumber),TO_NODE:Number(n.nodeNumber),DIAMETER:Number(n.outsideDiameter),WALL_THICK:Number(n.wallThickness),CORR_ALLOW:num(n.corrosionAllowance),INSUL_THICK:num(n.insulationThickness),MATERIAL_NUM:num(n.materialCode),PRESSURE1:num(b.p1),HYDRO_PRESSURE:num(b.hydroPressure),TEMP_EXP_C1:num(b.t1),TEMP_EXP_C2:num(b.t2),TEMP_EXP_C3:num(b.t3),FLUID_DENSITY:t(b.fluidDensity)?Number(b.fluidDensity)/1e6:unset};
+     for(let j=0;j<3;j++){expected['FROM_'+axes[j]]=from[j];expected['TO_'+axes[j]]=to[j];expected['DELTA_'+axes[j]]=to[j]-from[j]||unset;}
+     if(Object.entries(expected).some(([k,v])=>!same(f[k],v)))hold.push(b.branchName+' node '+n.nodeNumber+': serialized native geometry/property mismatch');
+     const expectedSlots=[...(local===0?(a.restraints||[]).map(r=>({r,node:Number(a.nodeNumber)})):[]),...(n.restraints||[]).map(r=>({r,node:Number(n.nodeNumber)}))];
+     const actualSlots=[...elementRows[i][2].matchAll(/<RESTRAINT\b([^>]*)\/>/g)].map(m=>attrs(m[1])).filter(r=>Number(r.NODE)!==unset);
+     if(expectedSlots.length!==actualSlots.length||expectedSlots.some(({r,node},j)=>{
+       const expected={NODE:node,TYPE:r.inputCode,STIFFNESS:Number(r.stiffness),GAP:Number(r.gap),FRIC_COEF:Number(r.friction),XCOSINE:r.cosines?.[0]??unset,YCOSINE:r.cosines?.[1]??unset,ZCOSINE:r.cosines?.[2]??unset};
+       return Object.entries(expected).some(([k,v])=>!same(actualSlots[j]?.[k],v));
+     }))hold.push(b.branchName+' node '+n.nodeNumber+': serialized native restraint owner/slot mismatch');
+   }
+
+   if(/<(?:BEND|SIF|REDUCER)\b/.test(native))hold.push('Unexpected native fitting/helper emitted without authority');
+   const rigidExpected=model.branches.flatMap(b=>b.nodes.slice(1).filter(rigidType).map(n=>Number(n.weight)*9.80665));
+   const rigidActual=[...native.matchAll(/<RIGID\b[^>]*\bWEIGHT="([^"]+)"/g)].map(m=>Number(m[1]));
+   if(rigidExpected.length!==rigidActual.length||rigidExpected.some((v,i)=>Math.abs(v-rigidActual[i])>5.000001e-7))hold.push('Native rigid mass postimage mismatch');
    if(supportCount!==summary.restraints)hold.push('Output support count mismatch: '+supportCount+' vs '+summary.restraints);
    if(!hold.length){inputXmlText=source.finalInputXmlText;inputDiagnostics={...source.diagnostics.summary,supportSlots:supportCount,restraintNodeCount:model.branches.reduce((a,b)=>a+b.nodes.filter(n=>n.restraints?.length).length,0),expectedMembers:expected};}
  }

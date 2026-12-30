@@ -32,7 +32,8 @@ export const convertCiiToUxml=(data,filename,options={})=>helper('cii-to-uxml',d
 /** Staging never replaces Workbench Prepare A/B. */
 export async function setInput(data,filename,options={}){
   const bytes=await bytesOf(data);
-  const {handoffReceipt,...converterOptions}=options;if(handoffReceipt&&await hash(bytes)!==handoffReceipt.inputSha256)throw Error('Staged artifact hash mismatch');
+  const {handoffReceipt,isCurrent,...converterOptions}=options;if(handoffReceipt&&await hash(bytes)!==handoffReceipt.inputSha256)throw Error('Staged artifact hash mismatch');
+  if(typeof isCurrent==='function'&&!isCurrent())throw Error('Source handoff was superseded; not staged.');
   staged={bytes,name:String(filename||'model.xml'),route:options.route||fileRoute(filename||'model.xml',options.kind),options:converterOptions,handoffReceipt:handoffReceipt??null};
   controller?.stage(staged);
   return {filename:staged.name,staged:true};

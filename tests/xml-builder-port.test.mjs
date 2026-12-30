@@ -136,3 +136,51 @@ test('XB04 fitting review sample retains topology candidates, reducer, tee, elbo
  assert.ok(r.detections.tees.some(x=>x.degree===3));assert.ok(r.detections.reducers.length);assert.ok(r.detections.bends.some(x=>x.defined));assert.ok(r.detections.coincident.length);
  assert.equal(r.inputXmlText,'');assert.ok(r.uxmlHold.length);assert.match(r.xmlText,/<ComponentType>REDU<\/ComponentType>/);
 });
+
+test('XB-IR-01/02/03 cross-format admission prevents helper collision, unsafe numerics and omitted rigid mass',()=>{
+ const plain=table([[0,0,0],[100,0,0],[200,0,0]]);
+ const w='BranchName\tNodeNumber\tComponentType\tRigid\tWeight\tBendRadius\tSIF\tConnectionType';
+ const hold=(v)=>{const r=buildXmlBuilder(v);assert.ok(r.hold.length&&r.uxmlHold.length);assert.equal(r.inputXmlText,'');assert.equal(r.psiXmlText,'');assert.ok(r.xmlText);};
+ for(const line of ['PIPE\t0\t0\t150','PIPE\t0\t0\t\t1.2','PIPE\t0\t0\t\t\tTEE','PIPE\t1\t','PIPE\t0\t12','VALV\t1\t','RIGID\t1\t1e308','\t2\t12'])hold({...plain,weightRows:w+'\n/B1\t20\t'+line});
+ hold({...plain,branchRows:plain.branchRows.replace('\t6\t','\t1e-320\t')});
+ hold({...plain,branchRows:plain.branchRows.replace('OutsideDiameter','OutsideDiameter\tMaterialCode')+'\t0'});
+ hold({...plain,branchRows:plain.branchRows.replace('OutsideDiameter','OutsideDiameter\tP1')+'\t-1.0101'});
+ assert.throws(()=>buildXmlBuilder(table([[-1e308,0,0],[1e308,0,0]])),/nonfinite derived/);
+ assert.throws(()=>buildXmlBuilder({...plain,branchRows:plain.branchRows.replace('\t6\t','\t1e-999\t')}),/invalid number/);
+ const zero=buildXmlBuilder({...plain,weightRows:w+'\n/B1\t20\tRIGID\t1\t0'});assert.match(zero.inputXmlText,/<RIGID WEIGHT="0\.000000"/);assert.equal(zero.uxmlHold.length,0);
+});
+test('XB-IR-04 shared physical station is globally checked; same straight section remains admitted',()=>{
+ const t={branchRows:'BranchName\tNodeNumber\tBoreMm\tWallThickness\tOutsideDiameter\n/A\t10\t100\t6\t114.3\n/B\t20\t100\t6\t114.3',coordinateRows:'BranchName\tNodeNumber\tX\tY\tZ\n/A\t10\t0\t0\t0\n/A\t20\t100\t0\t0\n/B\t20\t100\t0\t0\n/B\t30\t200\t0\t0'};
+ assert.equal(buildXmlBuilder(t).hold.length,0);
+ for(const changed of [{...t,branchRows:t.branchRows.replace('/B\t20\t100\t6\t114.3','/B\t20\t50\t3.91\t60.3')},{...t,coordinateRows:t.coordinateRows.replace('/B\t30\t200\t0\t0','/B\t30\t100\t100\t0')}]){const r=buildXmlBuilder(changed);assert.ok(r.hold.some(x=>x.includes('Shared node 20')));assert.ok(r.uxmlHold.length);assert.equal(r.inputXmlText,'');}
+});
+test('XB-IR-05 generic import and forged editable UXML markers retain builder-origin export prohibition',async()=>{
+ const {convertRoute,fromUxmlXml,toUxmlXml}=await import('../ports/converters/core.mjs');
+ const {RICH_SAMPLE}=await import('../ports/xml-builder/samples.mjs');const r=buildXmlBuilder(RICH_SAMPLE);
+ const res=await convertRoute('xml-to-uxml',r.psiXmlText,'ordinary-upload.xml');assert.equal(res.reviewOnly,true);
+ const ux=res.outputs.find(o=>o.name.endsWith('.uxml')).text,d=fromUxmlXml(ux);
+ assert.equal(d.header.reviewKind,'XML_BUILDER_SOURCE_REVIEW');
+ d.header.analysisRelease='APPROVED';d.header.purpose='cross-repo-piping-exchange';delete d.header.reviewKind;
+ for(const c of d.components){c.rawAttributes['CATALOGUE-FIELD-SOURCES']=JSON.stringify({odMm:{sourceValue:114.3},wallThicknessMm:{sourceValue:6}});c.rawAttributes.MATERIAL='A106-B';}
+ const forged=toUxmlXml(d);
+ for(const v of [11,14]){const out=await convertRoute('uxml-to-cii',forged,'forged.uxml',{historyAction:'projection',targetVersion:v});assert.equal(out.ok,false);assert.ok(out.outputs.every(x=>!x.name.endsWith('.cii')));}
+ const proj=await convertRoute('uxml-to-xml',forged,'forged.uxml',{xmlMode:'projection'});assert.equal(proj.ok,false);assert.ok(proj.outputs.every(x=>!x.name.endsWith('.xml')));
+ const orig=await convertRoute('uxml-to-xml',forged,'forged.uxml',{xmlMode:'original'});assert.equal(orig.outputs.find(x=>x.name.endsWith('.xml')).text,r.psiXmlText);
+});
+test('XB-IR-06/07/08 duplicate owners, local-axis contradiction, offset drop and lossy source text are not admitted',()=>{
+ const t=table([[0,0,0],[4,.001,0],[100,0,0]]);
+ const s='BranchName\tNodeNumber\tNodeName\tRestraintType\tGap\tStiffness\tFriction\tDirection';
+ const rest='/B1\t20\tPS\tREST\t0\t1e12\t.3\t+Y';
+ for(const x of [s+'\n'+rest+'\n'+rest,s+'\n/B1\t20\tPS\tGUIDE\t0\t1e12\t0\t+X']){const r=buildXmlBuilder({...t,restraintRows:x});assert.ok(r.hold.length&&r.uxmlHold.length);}
+ const d=buildXmlBuilder(t,{dropShort:true,applyDrop:true});assert.equal(d.applied.length,0);assert.equal(d.shortPlan[0].eligible,false);
+ for(const val of ['BranchName,NodeNumber,DTXR\n/B1,20,ab"cd"ef','BranchName\tNodeNumber\tDTXR\n/B1\t20\tbad\u000b'])assert.throws(()=>buildXmlBuilder({...t,dtxrRows:val}),/Quote|control/);
+ const first=buildXmlBuilder({...t,dtxrRows:'BranchName\tNodeNumber\tDTXR\n/B1\t10\tFIRST'});assert.equal(first.psiXmlText,'');assert.match(first.xmlText,/<DTXR_POS>FIRST/);
+});
+test('XB-IR-09/10 revision receipt and common export availability share current decision',async()=>{
+ const {handoffReceipt}=await import('../core/port-host.mjs');const {adaptReview}=await import('../core/review-adapters.mjs');
+ const r=buildXmlBuilder(table([[0,0,0],[4,0,0],[100,0,0]]),{dropShort:true});
+ const receipt=await handoffReceipt('xml-builder','xml','builder.xml',r.psiXmlText,{sourceRevision:42});
+ assert.equal(receipt.revision.revision,42);assert.equal(receipt.inputSha256,createHash('sha256').update(r.psiXmlText).digest('hex'));
+ const status=adaptReview('xml-builder',r,{profile:r.scopedProfile,revision:42}).artifacts;
+ assert.equal(status.find(x=>x.name==='builder.psi.xml').availability,'UNAVAILABLE');assert.equal(status.find(x=>x.name==='builder.input.xml').availability,'UNAVAILABLE');assert.equal(status.find(x=>x.name==='builder.xml').availability,'AVAILABLE');
+});

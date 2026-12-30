@@ -33,6 +33,13 @@ def convert_psi_request(q):
     root=ET.fromstring(raw)
     if root.tag not in NAMESPACES:
         raise ValueError('Expected verified PSI116 PipeStressExport envelope')
+    # Builder review sources are not qualified for native generation. Enforce
+    # the same source-origin boundary at the actual loopback writer.
+    for elem in root.iter():
+        tag=elem.tag.rsplit('}',1)[-1].lower()
+        value=(elem.text or '').strip().lower()
+        if (tag=='source' and value=='xml builder') or (tag=='fullname' and value=='/custom/xml_builder'):
+            raise ValueError('XML Builder source review cannot generate native CII')
     # Writer uses the same explicit profile as the pinned app round-trip tests:
     # first coordinate point and original XML-generated rigid weight authority.
     with tempfile.TemporaryDirectory(prefix='cii-workbench-psi-') as tmp:

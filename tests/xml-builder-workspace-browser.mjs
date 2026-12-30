@@ -12,12 +12,12 @@ const require=createRequire(import.meta.url),{chromium}=require('playwright');in
 const root=fileURLToPath(new URL('..',import.meta.url)),server=spawn('python3',['launch_preview.py','--no-open','--port','8131'],{cwd:root,stdio:['ignore','pipe','ignore']});
 let browser;try{
  const [chunk]=await once(server.stdout,'data'),url=String(chunk).match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0];assert.ok(url);
- browser=await chromium.launch({headless:true,args:['--no-sandbox']});const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true});
+ browser=await chromium.launch({headless:true,executablePath:process.env.XB_CHROMIUM_PATH||undefined,args:['--no-sandbox']});const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true});
  const errors=[],external=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(!r.url().startsWith(url)&&!r.url().startsWith('blob:')&&!r.url().startsWith('data:'))external.push(r.url())});
  await page.goto(url);await page.locator('[data-tab="xml-builder"]').click();const xb=page.locator('.native-port[data-port="xml-builder"]'),q=k=>xb.locator('[data-xb-'+k+']'),pane=k=>xb.locator('[data-xb-pane="'+k+'"]'),input=k=>xb.locator('[data-tab="'+k+'"]');
  await q('rich').click();await q('build').click();await page.waitForFunction(()=>document.querySelector('[data-xb-count]')?.textContent.includes('18 unique nodes'));
  await pane('canvas').click();await q('canvas').waitFor();await page.waitForFunction(()=>document.querySelector('[data-xb-canvas]')?._workbenchCanvas?.points.length===18);
- const sample=buildXmlBuilder(RICH_SAMPLE);
+ const sample=buildXmlBuilder(RICH_SAMPLE);assert.match(await q('inspector').innerText(),/Select a node or member/);
  const layout=await q('canvas').evaluate(cv=>({y:cv.getBoundingClientRect().top,w:cv.clientWidth,h:cv.clientHeight,left:cv.previousElementSibling.clientWidth,right:cv.nextElementSibling.clientWidth}));assert.ok(layout.y<520&&layout.h>=430&&layout.left>=300&&layout.right>=280,JSON.stringify(layout));if(process.env.XB_EVIDENCE_DIR){await fs.mkdir(process.env.XB_EVIDENCE_DIR,{recursive:true});await page.screenshot({path:process.env.XB_EVIDENCE_DIR+'/rich-canvas.png'});}
  await q('left').evaluate(e=>{e.value='420';e.dispatchEvent(new Event('input',{bubbles:true}))});assert.ok(await q('canvas').evaluate(e=>e.previousElementSibling.clientWidth)>390);
  await q('focus').click();assert.equal(await q('canvas').evaluate(e=>getComputedStyle(e.previousElementSibling).display),'none');await q('focus').click();
@@ -37,6 +37,22 @@ let browser;try{
  assert.equal(await dl(xb.locator('[data-xb-dl="xml"]')),sample.xmlText);assert.equal(await dl(xb.locator('[data-xb-dl="psi"]')),sample.psiXmlText);assert.equal(await dl(xb.locator('[data-xb-dl="inputxml"]')),sample.inputXmlText);
  const uxml=await dl(q('uxml'));const doc=fromUxmlXml(uxml);assert.equal(doc.header.analysisRelease,'BLOCKED');assert.equal(doc.segments.length,16);assert.equal(doc.supports.length,9);assert.equal(doc.supports.flatMap(s=>[s.restraint,...(s.restraint.additionalRestraints||[])]).length,10);assert.equal(doc.sources.find(s=>s.id==='PSI116').sourceText,sample.psiXmlText);
  const restore=await convertRoute('uxml-to-xml',uxml,'builder.uxml');assert.equal(restore.outputs.find(o=>o.name.endsWith('.xml')).text,sample.psiXmlText);
+ // Delay the actual converter worker, cancel the input revision, then release it:
+ await page.evaluate(()=>{
+   const NativeWorker=window.Worker;
+   window.Worker=class extends NativeWorker{
+     constructor(url,options){super(url,options);this.isConverter=String(url).includes('/ports/converters/worker.mjs');}
+     postMessage(message,...rest){
+       if(!this.isConverter)return super.postMessage(message,...rest);
+       window.__xbRelease=()=>{this.addEventListener('message',()=>window.__xbWorkerCompleted=true,{once:true});super.postMessage(message,...rest);};
+       window.Worker=NativeWorker;
+     }
+   };
+ });
+ let staleDownloads=0;const staleListener=()=>staleDownloads++;page.on('download',staleListener);
+ await q('uxml').click();await page.waitForFunction(()=>typeof window.__xbRelease==='function');await q('cancel').click();await page.evaluate(()=>window.__xbRelease());await page.waitForFunction(()=>window.__xbWorkerCompleted===true);await page.waitForTimeout(400);
+ assert.equal(staleDownloads,0);page.off('download',staleListener);assert.equal(await q('uxml').isDisabled(),true);
+ await q('rich').click();await q('build').click();await page.waitForFunction(()=>document.querySelector('[data-xb-count]')?.textContent.includes('18 unique nodes'));await pane('review').click();
  const draftPending=page.waitForEvent('download');await q('source').click();const draft=await draftPending,path=await draft.path();assert.deepEqual(JSON.parse(await fs.readFile(path,'utf8')).tables,RICH_SAMPLE);
  await q('fitting').click();await q('build').click();await page.waitForFunction(()=>document.querySelector('[data-xb-count]')?.textContent.includes('24 unique nodes'));await pane('review').click();assert.equal(await q('uxml').isDisabled(),true);assert.equal(await xb.locator('[data-xb-dl="inputxml"]').isDisabled(),true);assert.equal(await dl(xb.locator('[data-xb-dl="xml"]')),buildXmlBuilder(FITTING_REVIEW_SAMPLE).xmlText);
  assert.match(await q('results').innerText(),/PSI\/UXML: HOLD/);await xb.locator('[data-issue-ref="530"]').first().click();await pane('canvas').click();await page.waitForFunction(()=>document.querySelector('[data-xb-inspector]').textContent.includes('530'));
@@ -54,6 +70,13 @@ let browser;try{
  await q('apply').click();assert.match(await q('status').innerText(),/approval/);await q('approve').check();await q('apply').click();await q('undo-drop').waitFor();
  const after=await dl(xb.locator('[data-xb-dl="xml"]'));assert.equal((after.match(/<Node>/g)||[]).length,2);assert.match(after,/<ElementLengthMm>100\.000000<\/ElementLengthMm>/);
  await q('undo-drop').click();await page.waitForFunction(()=>document.querySelector('[data-xb-results]').textContent.includes('3 source stations'));assert.equal(await dl(xb.locator('[data-xb-dl="xml"]')),original);
+ // Large user draft via actual file input: cancel after the worker starts, not
+ // before the main-thread build starts. Source remains available for fresh build.
+ const large={...short,drop:false,tables:{branchRows:short.tables.branchRows,coordinateRows:'BranchName\tNodeNumber\tX\tY\tZ\n'+Array.from({length:10000},(_,i)=>'/B1\t'+(10+i*10)+'\t'+i*100+'\t0\t0').join('\n'),weightRows:'',restraintRows:'',dtxrRows:''}};
+ await q('load-draft').setInputFiles({name:'large.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(large))});await page.waitForFunction(()=>document.querySelector('[data-xb-status]').textContent.includes('Draft restored'));
+ const workerReady=page.waitForEvent('worker',w=>w.url().includes('build-worker.mjs'));await q('build').click();await workerReady;await page.waitForFunction(()=>document.querySelector('[data-xb-status]').dataset.xbBuildPhase==='computing');await q('cancel').click();await page.waitForTimeout(400);
+ assert.match(await q('status').innerText(),/cancelled/);assert.equal(await xb.locator('[data-xb-dl="xml"]').isDisabled(),true);
+ await input('coordinateRows').click();assert.equal(await q('table').inputValue(),large.tables.coordinateRows);
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
  const dpi=await browser.newPage({viewport:{width:1280,height:900},deviceScaleFactor:1.5});await dpi.goto(url);await dpi.locator('[data-tab="xml-builder"]').click();await dpi.locator('[data-xb-rich]').click();await dpi.locator('[data-xb-build]').click();await dpi.waitForFunction(()=>document.querySelector('[data-xb-canvas]')?._workbenchCanvas?.points.length===18);
  const ratio=await dpi.locator('[data-xb-canvas]').evaluate(c=>c.width/c.getBoundingClientRect().width);assert.ok(Math.abs(ratio-1.5)<.02);await dpi.close();
