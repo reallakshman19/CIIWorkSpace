@@ -3,9 +3,11 @@
 import {inspectNativeProfile,shaText,parseSections} from './native-profile.mjs';
 import {FIELD_INDEX,NATIVE_FIELD_BASIS} from './engineering-fields.mjs';
 import {hangerInventory} from './hanger-inventory.mjs';
+import {restraintIndex,reviewRestraints} from './restraint-transfer-review.mjs';
 export const TRANSFER_PROPERTIES=Object.freeze([
  {id:'nodeName',scope:'node',label:'Node name'},
  {id:'nodeAttachments',scope:'node',label:'Raw incident restraint / fitting / hanger evidence'},
+ {id:'nodeRestraints',scope:'node',label:'Native restraint fields (review only)'},
  ...Object.keys(FIELD_INDEX).map(id=>({id,scope:'member',label:id.replaceAll('_',' ')})),
  {id:'materialId',scope:'member',label:'Material number (catalogue review)'},
  {id:'lineName',scope:'member',label:'Line label'},
@@ -117,6 +119,7 @@ async function buildPreview(textA,textB,{sourceSha,targetSha,mappingReceipt,conf
  need(pairs.length*nodesSelected.length+members.length*memberSelected.length<=100000,'Proposal row budget exceeded; select fewer properties or mappings');
  await authorize();const mappingHold=transferMappingHold(mappingReceipt);need(!mappingHold,mappingHold);
  const ea=new Map(a.elements.map(x=>[x.index,x])),eb=new Map(b.elements.map(x=>[x.index,x])),oa=ownersBy(a),ob=ownersBy(b),forward=direction==='A_TO_B',rows=[],warnings=[],wa=nativeWitnessIndex(a,textA,memberSelected),wb=nativeWitnessIndex(b,textB,memberSelected);
+ let restraints=null,restraintWarning=null;if(nodesSelected.includes('nodeRestraints'))try{restraints={a:restraintIndex(a),b:restraintIndex(b)}}catch(e){restraintWarning=e.message;}
  // Project the whole selected batch; a genuine swap is not a new collision.
  const projected=new Map((forward?b:a).nodes.map(n=>[n.id,n.nodeName||null]));
  if(nodesSelected.includes('nodeName'))for(const p of pairs){const src=(forward?nodeA:nodeB).get(forward?p.nodeA:p.nodeB),tgt=(forward?nodeB:nodeA).get(forward?p.nodeB:p.nodeA);if(src.nodeName&&!src.nameConflicts?.length&&!tgt.nameConflicts?.length)projected.set(tgt.id,src.nodeName);}
@@ -126,6 +129,8 @@ async function buildPreview(textA,textB,{sourceSha,targetSha,mappingReceipt,conf
  if(a.profile!==b.profile)warnings.push('Different CII dialects: semantic values only; raw pointer/record equivalence is unqualified.');
  for(const p of pairs){const x=nodeA.get(p.nodeA),y=nodeB.get(p.nodeB),src=forward?x:y,tgt=forward?y:x,source={side:forward?'A':'B',node:src.id},target={side:forward?'B':'A',node:tgt.id};
   for(const id of nodesSelected)if(id==='nodeName'){const nameSource=src.nodeName||null,nameTarget=tgt.nodeName||null,conflicts=[...(src.nameConflicts??[]),...(tgt.nameConflicts??[])],otherNames=(projectedNames.get(nameSource)??[]).filter(id=>id!==tgt.id);let status=conflicts.length||!nameSource?'UNASSESSED':nameSource===nameTarget?'UNCHANGED':otherNames.length?'WARNING_REVIEW_ONLY':'PROPOSED_REVIEW_ONLY';rows.push({kind:'NODE_PROPERTY',property:id,source,target,before:{value:nameTarget,aliases:(forward?wb:wa).names.get(tgt.id)??[]},proposed:{value:nameSource,aliases:(forward?wa:wb).names.get(src.id)??[]},status,warnings:[...(conflicts.length?['Conflicting native name witnesses.']:[]),...(!nameSource?['Source name absent; no inferred deletion.']:[]),...(otherNames.length?['Projected name also used by target nodes '+otherNames.join(', ')+'. Review intentional duplicates and shared owner slots.']:[])],basis:'Native NODENAME ownership, exact reviewed physical pair.',writeAuthority:'NONE'});}
+  else if(id==='nodeRestraints'&&!restraints){rows.push({kind:'NODE_RESTRAINT_REVIEW',property:id,source,target,before:{value:null},proposed:{value:null},status:'UNASSESSED',warnings:['Native restraint decode unavailable: '+restraintWarning],writeAuthority:'NONE'});}
+  else if(id==='nodeRestraints'){rows.push({kind:'NODE_RESTRAINT_REVIEW',property:id,source,target,...reviewRestraints({sourceModel:forward?a:b,targetModel:forward?b:a,sourceIndex:forward?restraints.a:restraints.b,targetIndex:forward?restraints.b:restraints.a,sourceNode:src.id,targetNode:tgt.id,frameStatus:mappingReceipt.transform?.status??'UNQUALIFIED'})})}
   else {const so=forward?oa:ob,to=forward?ob:oa;rows.push({kind:'NODE_RAW_EVIDENCE',property:id,source,target,before:{owners:to.node.get(tgt.id)??[],hangerAuthority:to.hangerAuthority},proposed:{owners:so.node.get(src.id)??[],hangerAuthority:so.hangerAuthority},status:'UNASSESSED',warnings:['Incident owner witnesses only, not guaranteed node attachment identity. Native pointer rebinding, directions, CNODE and hanger laws require independent qualification.'],basis:'Native raw owner records; no cross-file pointer meaning.',writeAuthority:'NONE'});}
  }
  for(const m of members){const x=ea.get(m.elementA),y=eb.get(m.elementB),src=forward?x:y,tgt=forward?y:x,source={side:forward?'A':'B',element:src.index,nodes:[src.from,src.to]},target={side:forward?'B':'A',element:tgt.index,nodes:[tgt.from,tgt.to]},so=forward?oa:ob,to=forward?ob:oa,sw=so.element.get(src.index)??[],tw=to.element.get(tgt.index)??[],geomWarnings=[];
