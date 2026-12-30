@@ -1,3 +1,5 @@
+import {adaptReview} from '../../core/review-adapters.mjs';
+import {renderReviewPanel} from '../../ui/review-panel.mjs';
 import {loopbackRuntime} from '../../core/runtime-mode.mjs';
 import {bytesOf,outputBytes,outputText,ROUTES,SOURCE_COMMIT} from './shared.mjs';
 import {hash} from '../../vendor/converters/tabs/model-converters/history/archive.js';
@@ -30,7 +32,8 @@ export const convertCiiToUxml=(data,filename,options={})=>helper('cii-to-uxml',d
 /** Staging never replaces Workbench Prepare A/B. */
 export async function setInput(data,filename,options={}){
   const bytes=await bytesOf(data);
-  staged={bytes,name:String(filename||'model.xml'),route:options.route||fileRoute(filename||'model.xml',options.kind),options};
+  const {handoffReceipt,...converterOptions}=options;if(handoffReceipt&&await hash(bytes)!==handoffReceipt.inputSha256)throw Error('Staged artifact hash mismatch');
+  staged={bytes,name:String(filename||'model.xml'),route:options.route||fileRoute(filename||'model.xml',options.kind),options:converterOptions,handoffReceipt:handoffReceipt??null};
   controller?.stage(staged);
   return {filename:staged.name,staged:true};
 }
@@ -105,10 +108,12 @@ export function mount(root,{download=localDownload,status=()=>{}}={}){
   const actions=make('div',null,{class:'cv-actions'}),run=make('button','Run selected converter',{type:'button'}),clear=make('button','Clear input/output',{type:'button'});
   actions.append(run,clear);form.append(actions);
   const outputTitle=make('h3','Output and audit'),summary=make('p','Awaiting input.',{'aria-live':'polite'}),artifacts=make('div',null,{class:'cv-artifacts'}),details=make('div');
-  output.append(outputTitle,summary,artifacts,details);
+  const commonReview=make('div'),originalButton=make('button','Download selected original',{type:'button'}),receiptButton=make('button','Download handoff receipt',{type:'button'});originalButton.disabled=true;receiptButton.disabled=true;output.append(originalButton,receiptButton);output.append(outputTitle,summary,artifacts,commonReview,details);
   let current=null,ticket=0,running=false,preview=null;
+  originalButton.onclick=()=>{if(current)download(current.name,current.bytes,'application/octet-stream')};
+  receiptButton.onclick=()=>{if(current?.handoffReceipt)download('artifact-handoff.json',JSON.stringify(current.handoffReceipt,null,2),'application/json')};
   function dropOutputs(message='Input changed; run a fresh conversion.'){
-    ticket++;preview=null;artifacts.replaceChildren();details.replaceChildren();summary.textContent=message;
+    ticket++;preview=null;artifacts.replaceChildren();commonReview.replaceChildren();details.replaceChildren();summary.textContent=message;
   }
   function visibility(){
     const r=fields.route.value;
@@ -123,25 +128,25 @@ export function mount(root,{download=localDownload,status=()=>{}}={}){
     fields.external.parentElement.hidden=!['cii-to-uxml','uxml-to-cii'].includes(r);
   }
   function stage(v){
-    current=v;fields.route.value=v.route;fields.primary.value='';fields.history.value='';fields.trace.value='';
+    current=v;originalButton.disabled=false;receiptButton.disabled=!v.handoffReceipt;fields.route.value=v.route;fields.primary.value='';fields.history.value='';fields.trace.value='';
     fields.missingUnit.value=v.options?.missingLengthUnit||'';
     fields.target.value=String(v.options?.targetVersion||'');
     fields.inputXmlLengthUnit.value=v.options?.inputXmlLengthUnit||((v.options?.coordinateRows?.length)?'mm':'');fields.verticalAxis.value=v.options?.verticalAxis||'';
     fields.historyAction.value='unchanged';fields.xmlMode.value='exact';fields.external.checked=false;
-    inputMeta.textContent=v.name+' · '+v.bytes.byteLength.toLocaleString()+' bytes · immutable input';
+    inputMeta.textContent=v.name+' · '+v.bytes.byteLength.toLocaleString()+' bytes · immutable input'+(v.handoffReceipt?' · From '+v.handoffReceipt.sourceScope+' · '+v.handoffReceipt.inputSha256.slice(0,12):'');
     dropOutputs();visibility();
   }
   controller={stage};
   if(staged)stage(staged);else visibility();
   fields.primary.onchange=async()=>{
     const f=fields.primary.files?.[0];if(!f)return;
-    try{const bytes=await bytesOf(f);current={name:f.name,bytes,route:fields.route.value,options:{}};inputMeta.textContent=f.name+' · '+bytes.byteLength.toLocaleString()+' bytes · immutable input';dropOutputs();}
-    catch(e){current=null;dropOutputs(e.message);status(e.message,'error');}
+    try{const bytes=await bytesOf(f);current={name:f.name,bytes,route:fields.route.value,options:{}};originalButton.disabled=false;receiptButton.disabled=true;inputMeta.textContent=f.name+' · '+bytes.byteLength.toLocaleString()+' bytes · immutable input';dropOutputs();}
+    catch(e){current=null;originalButton.disabled=true;receiptButton.disabled=true;dropOutputs(e.message);status(e.message,'error');}
   };
   for(const key of Object.keys(fields).filter(k=>k!=='primary')){
     fields[key].onchange=()=>{dropOutputs();visibility();};
   }
-  clear.onclick=()=>{current=null;staged=null;fields.primary.value='';fields.history.value='';fields.trace.value='';inputMeta.textContent='No file selected.';dropOutputs('Awaiting input.');};
+  clear.onclick=()=>{current=null;staged=null;originalButton.disabled=true;receiptButton.disabled=true;fields.primary.value='';fields.history.value='';fields.trace.value='';inputMeta.textContent='No file selected.';dropOutputs('Awaiting input.');};
   async function opts(){
     const extra={...(current?.options||{}),targetVersion:fields.target.value||undefined,missingLengthUnit:fields.missingUnit.value,
       inputXmlLengthUnit:fields.inputXmlLengthUnit.value||undefined,verticalAxis:fields.verticalAxis.value||undefined,
@@ -164,6 +169,7 @@ export function mount(root,{download=localDownload,status=()=>{}}={}){
     artifacts.replaceChildren();details.replaceChildren();
     summary.textContent=(result.blocked?'HOLD — ':result.reviewOnly?'REVIEW — ':result.ok?'Completed — ':'HOLD — ')+
       (result.reason||result.blockedMessage||result.reviewMessage||result.logs?.stdout?.[0]||'Download outputs and inspect audit. Engineering release not asserted.');
+    renderReviewPanel(commonReview,adaptReview('converters',result));
     for(const o of result.outputs||[])addArtifact(o);
     for(const o of (result.outputs||[]).filter(o=>/\.audit\.json$/i.test(o.name))){
       const panel=make('details'),raw=outputText(o);

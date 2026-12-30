@@ -537,3 +537,11 @@ header{gap:12px}
 #nav{gap:5px;flex-wrap:wrap}
 #nav button{font-size:12px;white-space:nowrap;padding:7px 9px}
 @media(max-width:1200px){header{align-items:flex-start;flex-wrap:wrap}.pill{font-size:10px}#nav{min-width:70%;order:2}.brand small{letter-spacing:.6px}}
+
+/* Shared review panel (existing tab hosts; no new top-level workspace). */
+.common-review-panel{min-width:0;border:1px solid var(--border,#334155);border-radius:7px;padding:8px;margin:8px 0;background:var(--panel,#101a2b)}
+.common-review-panel summary{font-weight:650;cursor:pointer}
+.common-review-panel input{min-width:0;max-width:100%}
+.common-review-list{max-height:320px;overflow:auto}
+.common-review-issue{border-top:1px solid var(--border,#334155);padding:7px 0;overflow-wrap:anywhere}
+.common-review-issue p{margin:3px 0}.common-review-issue small{color:var(--muted,#94a3b8)}

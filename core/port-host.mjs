@@ -28,3 +28,15 @@ export function convertedArtifact(value,fallback){
  const data=artifactPayload(value);
  return {data,name:artifactName(value,fallback),mime:value?.mime??value?.type??'application/octet-stream',reviewOnly:value?.reviewOnly===true};
 }
+
+// Receipt binds the actual handed-off bytes, not an inferred global model.
+// No original source ownership is changed and receipt metadata never drives a writer.
+export async function handoffReceipt(scope,kind,name,data,meta={}){
+ const {scopeOf,revisionRef,artifactDescriptor}=await import('./review-contract.mjs');
+ scopeOf(scope);if(!['xml','cii','uxml'].includes(kind))throw Error('Unsupported handoff artifact type');
+ const payload=artifactPayload(data),blob=toDownloadBlob(payload),bytes=new Uint8Array(await blob.arrayBuffer());
+ const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+ const revision=revisionRef(scope,{sha,revision:meta.revision??null,profileKey:meta.profileKey??null});
+ return Object.freeze({schema:'CIIWorkSpace.Handoff/1',sourceScope:scope,destinationScope:'converters',inputSha256:sha,byteLength:bytes.length,sourceName:artifactName({filename:name},'review.'+kind),kind,revision,
+  authority:'REVIEW_ONLY',artifact:artifactDescriptor(scope,{name,format:kind.toUpperCase(),revision}),sourceModelRevision:meta.sourceModelRevision??null});
+}

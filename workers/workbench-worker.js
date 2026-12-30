@@ -1,3 +1,4 @@
+import {batchTopologyPreview} from '../core/batch-topology-preview.mjs';
 import {routeUniqueness} from '../core/route-review.mjs';
 import {snapshotMethodCAutoEvidence,methodCAutoEvidence} from '../vendor/method-c/cii-workspace-method-c-auto-registration.js';
 import {geometryFromConfirmedPairs} from '../core/confirmed-pair-geometry.mjs';
@@ -80,9 +81,10 @@ async function compareC(textA,textB,parameters){
  const manualGeometry=geometryFromConfirmedPairs(a,b,reviewed);const sem=compareSemantic(a,b,manualGeometry,{manualPairs:reviewed,rotationIdentity:!transform||JSON.stringify(transform.rotation)===JSON.stringify([[1,0,0],[0,1,0],[0,0,1]])});
  return {method:'C',sourceSha,targetSha,pairs:reviewed,anchors,transform,candidates,scene,exports,routeReview,autoEvidence,manualGeometry,semantic:sem,error,parameters,status:'MANUAL_MAPPING_REVIEW_ONLY',write_authority:'NONE'};
 }
-self.onmessage=async({data:m})=>{try{if(['topology_preview','protected_rigid_preview','fitting_preview','delete_preview','delete_apply','closure'].includes(m.kind))await needTopo();let receipt;const options=m.options??{};
+self.onmessage=async({data:m})=>{try{if(['batch_topology_preview','topology_preview','protected_rigid_preview','fitting_preview','delete_preview','delete_apply','closure'].includes(m.kind))await needTopo();let receipt;const options=m.options??{};
  switch(m.kind){
  case 'validate':receipt=await validate(m.text,options);break;
+ case 'batch_topology_preview':receipt=await batchTopologyPreview(m.text,{sourceSha:m.sourceSha,candidateIds:m.candidateIds,explicit:m.explicit===true,inspect:t=>topoInspection(t,options),preview:(t,base,candidate,sha)=>topologyPreview(t,base,candidate,{sourceSha:sha,diagnose:x=>diagnose(x,options),reviewed:true,options})});break;
  case 'topology_preview':{const base=topoInspection(m.text,options),candidate=base.issues.find(x=>x.id===m.candidateId);if(!candidate)throw Error('Proposal missing/stale');receipt=await topologyPreview(m.text,base,candidate,{sourceSha:m.sourceSha,diagnose:t=>diagnose(t,options),reviewed:m.explicit===true,options});break}
  case 'protected_rigid_preview':{const base=topoInspection(m.text,options),candidate=base.issues.find(x=>x.id===m.candidateId);if(!candidate)throw Error('Proposal missing/stale');receipt=await protectedRigidPreview(m.text,base,candidate,{sourceSha:m.sourceSha,diagnose:t=>diagnose(t,options),reviewed:m.explicit===true,options,massPolicy:m.massPolicy});break}
  case 'fitting_preview':if(m.explicit!==true)throw Error('Explicit reviewed fitting selection required');receipt=await previewNativeFittings(m.text,diagnose(m.text,options),m.actions,{sourceSha256:m.sourceSha,diagnose:t=>diagnose(t,options)});break;

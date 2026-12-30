@@ -1,3 +1,6 @@
+import {adaptReview} from '../../core/review-adapters.mjs';
+import {renderReviewPanel} from '../../ui/review-panel.mjs';
+import {createScopedProfile,profileKey} from '../../core/scoped-review-profile.mjs';
 import {TABLES,SAMPLE,buildXmlBuilder} from './builder.mjs';
 import {renderBuilderTopology,disposeBuilderTopology} from './vendor/tabs/model-converters/xml-cii-topology-5b-panel.js';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -26,14 +29,14 @@ const style=`
 @media(max-width:950px){.xml-builder-port .xb-grid{grid-template-columns:1fr}.xml-builder-port section[style*="420px"]{display:block!important}}
 `;
 function fallbackDownload(name,text,mime){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:mime}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500)}
-const memory={tables:empty(),active:'branchRows',drop:false,threshold:'6',result:null};
+const memory={tables:empty(),active:'branchRows',drop:false,threshold:'6',radiusDefault:'1.5',result:null};
 export function mount(root,{onUseXml,download=fallbackDownload,status=()=>{}}={}){
  const state=memory;
  let disposed=false,building=false,error='',topologyInitialized=false;
  root.innerHTML=`<section class="xml-builder-port"><style>${style}</style>
  <div class="xb-head"><div><h2>XML Builder</h2><div class="xb-caption">Native table builder · generated node XML / PSI XML / Caesar InputXML · independent topology review</div></div><span>Review only</span></div>
  <section class="xb-card"><h3>Custom input</h3><div class="xb-caption">Paste Excel TSV or CSV tables. Source units: XYZ (Z up), OD/WT/gaps mm; pressure kPa, temperature °C, weight kg, stiffness N/cm, fluid density kg/m³. Support axes explicitly use CAESAR frame (+Y up). Enter actual outside diameter separately from nominal bore.</div><div class="xb-actions" data-xb-tabs></div><div data-xb-editor></div></section>
- <section class="xb-card"><h3>Build output</h3><div class="xb-caption">Generated XML, InputXML and geometry derive from the same reviewed table snapshot. No implicit source file or working-copy mutation.</div><div class="xb-actions"><button data-xb-build>Build XML + InputXML + Geometry</button><button data-xb-dl="xml">Download XML</button><button data-xb-dl="psi">Download PSI XML</button><button data-xb-dl="inputxml">Download InputXML</button><button data-xb-use>Use as XML input</button><button data-xb-uxml>Export UXML</button><button data-xb-dl="receipt">Export review receipt</button></div><div data-xb-results></div></section>
+ <section class="xb-card"><h3>Build output</h3><div class="xb-caption">Generated XML, InputXML and geometry derive from the same reviewed table snapshot. No implicit source file or working-copy mutation.</div><div class="xb-actions"><button data-xb-source>Download source tables</button><button data-xb-build>Build XML + InputXML + Geometry</button><button data-xb-dl="xml">Download XML</button><button data-xb-dl="psi">Download PSI XML</button><button data-xb-dl="inputxml">Download InputXML</button><button data-xb-use>Use as XML input</button><button data-xb-uxml>Export UXML</button><button data-xb-dl="receipt">Export review receipt</button></div><div data-xb-results></div></section>
  <section class="xb-card"><h3>Topology canvas</h3><div class="xb-caption">Upstream 5B topology calculation, visual review only. Proposed port connections are not certified physical connections and never write to CSV/XML.</div><div data-xb-topology></div></section>
  </section>`;
  const $=sel=>root.querySelector(sel);const host=$('[data-xb-topology]');
@@ -47,9 +50,10 @@ export function mount(root,{onUseXml,download=fallbackDownload,status=()=>{}}={}
  }
  function renderEditor(){
    if(state.active==='build'){
-     editor.innerHTML=`<div class="xb-actions"><label><input type="checkbox" data-xb-drop ${state.drop?'checked':''}> Review short-element deletion</label><label>Threshold mm <input type="number" min=".001" max="1000" step="any" value="${esc(state.threshold)}" data-xb-threshold></label><button data-xb-gen>Generate XML</button><button data-xb-sampleall>Load complete sample</button><button data-xb-clearall>Clear all tables</button></div><p class="xb-caption">Drop policy is off by default. Explicit preview and confirmation are required; endpoints, named/support/fitting and shared stations remain protected.</p><textarea readonly data-xb-raw class="xb-output">${esc(state.result?.xmlText||'')}</textarea>`;
+     editor.innerHTML=`<div class="xb-actions"><label><input type="checkbox" data-xb-drop ${state.drop?'checked':''}> Review short-element deletion</label><label>Threshold mm <input type="number" min=".001" max="1000" step="any" value="${esc(state.threshold)}" data-xb-threshold></label><label>Missing piping bend proposal (D)<input data-xb-radius type="number" min=".001" max="1000" step="any" value="${esc(state.radiusDefault)}"></label><button data-xb-gen>Generate XML</button><button data-xb-sampleall>Load complete sample</button><button data-xb-clearall>Clear all tables</button></div><p class="xb-caption">Drop policy is off by default. Explicit preview and confirmation are required; endpoints, named/support/fitting and shared stations remain protected.</p><textarea readonly data-xb-raw class="xb-output">${esc(state.result?.xmlText||'')}</textarea>`;
      editor.querySelector('[data-xb-drop]').onchange=e=>{state.drop=e.target.checked;invalidate()};
      editor.querySelector('[data-xb-threshold]').oninput=e=>{state.threshold=e.target.value;invalidate()};
+     editor.querySelector('[data-xb-radius]').oninput=e=>{state.radiusDefault=e.target.value;invalidate()};
      editor.querySelector('[data-xb-gen]').onclick=()=>run(false,false);
      editor.querySelector('[data-xb-sampleall]').onclick=()=>{state.tables={...SAMPLE};invalidate();notice('Complete demonstration sample loaded. Review values before Build.')};
      editor.querySelector('[data-xb-clearall]').onclick=()=>{state.tables=empty();invalidate()};
@@ -67,15 +71,17 @@ export function mount(root,{onUseXml,download=fallbackDownload,status=()=>{}}={}
    const r=state.result;
    const previewDrop=!!r?.shortPlan?.length&&!r?.applied?.length&&state.drop&&r.shortPlan.some(x=>x.eligible);
    const pending=previewDrop&&!r?.dropDecision;
-   button('[data-xb-dl="xml"]',r&&!pending);button('[data-xb-dl="psi"]',r&&!pending&&!r.uxmlHold.length);button('[data-xb-dl="inputxml"]',r?.inputXmlText&&!pending);
+   button('[data-xb-dl="xml"]',!!r);button('[data-xb-dl="psi"]',r&&!pending&&!r.uxmlHold.length);button('[data-xb-dl="inputxml"]',r?.inputXmlText&&!pending);
    button('[data-xb-use]',r&&!pending&&!r.uxmlHold.length&&typeof onUseXml==='function');
    button('[data-xb-uxml]',r&&!pending&&!r.uxmlHold.length&&typeof onUseXml==='function');button('[data-xb-dl="receipt"]',!!r);
    results.innerHTML=`<div role="status" class="${error?'xb-error':'xb-caption'}">${esc(error||'Ready')}</div>`+
    (r?`<p class="xb-count">Branches ${r.summary.branches} · Nodes ${r.summary.nodes} · Restraints ${r.summary.restraints} · DTXR ${r.summary.dtxr}</p>
      <div class="xb-warnings">${esc([...r.warnings,...(r.hold.length?['InputXML HOLD:',...r.hold]:[]),...(r.uxmlHold.length?['PSI/UXML export HOLD:',...r.uxmlHold]:[])].join('\n'))}</div>
+     ${r.bendProposals?.length?`<details open><summary>Missing bend radius proposals (${r.bendProposals.length})</summary><p>Review only. To accept a proposed radius, enter the exact value in bendRadius in Nodes/components and rebuild. No source row changed automatically.</p><pre class="xb-list">${esc(JSON.stringify(r.bendProposals,null,2))}</pre></details>`:''}
      ${r.shortPlan.length?`<details open><summary>Short-element candidate review (${r.shortPlan.length})</summary><table class="xb-table"><thead><tr><th>Branch</th><th>Node</th><th>Length mm</th><th>Decision</th></tr></thead><tbody>${r.shortPlan.map(x=>`<tr><td>${esc(x.branch)}</td><td>${esc(x.node)}</td><td>${x.elementLengthMm}</td><td>${esc(x.reason)}</td></tr>`).join('')}</tbody></table>${pending?'<div class="xb-actions"><label><input type="checkbox" data-xb-approve> I reviewed all eligible drops in this exact preview</label><button data-xb-apply>Apply eligible drops</button><button data-xb-keep>Keep all original stations</button></div>':''}</details>`:''}
      <details><summary>Geometry detections (review only; source proposals not applied)</summary><pre class="xb-list">${esc(JSON.stringify(r.detections,null,2))}</pre></details>
      <div class="xb-grid"><div><h3>Generated XML</h3><textarea readonly class="xb-output">${esc(r.xmlText)}</textarea></div><div><h3>CAESAR InputXML</h3><div class="xb-caption">${esc(r.inputDiagnostics?JSON.stringify(r.inputDiagnostics):'Not generated / hold. Native export requires a separate complete-build review.')}</div><textarea readonly class="xb-output">${esc(r.inputXmlText)}</textarea></div></div>`: '');
+   if(r){const reviewHost=document.createElement('div');results.append(reviewHost);renderReviewPanel(reviewHost,adaptReview('xml-builder',r,{profile:r.scopedProfile}));}
    const approve=results.querySelector('[data-xb-apply]');
    if(approve)approve.onclick=()=>{if(!results.querySelector('[data-xb-approve]').checked){notice('Check the exact drop-preview approval first.','hold');return;}run(true,true)};
    const keep=results.querySelector('[data-xb-keep]');if(keep)keep.onclick=()=>{run(true,false,true)};
@@ -88,7 +94,7 @@ export function mount(root,{onUseXml,download=fallbackDownload,status=()=>{}}={}
    if(disposed||building)return;
    cleanupTopo();state.result=null;error='';
    try{
-     const r=buildXmlBuilder(state.tables,{dropShort:state.drop,thresholdMm:state.threshold,applyDrop:apply,buildInputXml:full});
+     const r=buildXmlBuilder(state.tables,{scopedProfile:createScopedProfile('xml-builder',state.radiusDefault==='1.5'?{}:{bendRadiusD:state.radiusDefault}),dropShort:state.drop,thresholdMm:state.threshold,applyDrop:apply,buildInputXml:full});
      r.dropDecision=apply?'APPLY_EXPLICIT':keep?'KEEP_ALL':null;
      state.result=r;status(full?'Build complete; review diagnostics':'XML generated','');
    }catch(e){error=e.message;status(error,'hold');}
@@ -96,10 +102,11 @@ export function mount(root,{onUseXml,download=fallbackDownload,status=()=>{}}={}
  }
  function resultReady(kind){
    const r=state.result;if(!r)throw Error('Build again before export');
-   if(kind!=='receipt'&&state.drop&&r.shortPlan.some(x=>x.eligible)&&!r.dropDecision)throw Error('Review short-element candidates first');
+   if(!['receipt','xml'].includes(kind)&&state.drop&&r.shortPlan.some(x=>x.eligible)&&!r.dropDecision)throw Error('Review short-element candidates first');
    return r;
  }
  $('[data-xb-build]').onclick=()=>run();
+ $('[data-xb-source]').onclick=()=>download('xml-builder-source-tables.json',JSON.stringify({tables:state.tables,radiusDefault:state.radiusDefault,authority:'DRAFT_ONLY'},null,2),'application/json');
  root.querySelectorAll('[data-xb-dl]').forEach(b=>b.onclick=()=>{
    try{const kind=b.dataset.xbDl,r=resultReady(kind);
     if(kind==='xml')download('xml-builder-generated.xml',r.xmlText,'application/xml');
@@ -111,7 +118,7 @@ export function mount(root,{onUseXml,download=fallbackDownload,status=()=>{}}={}
  async function handoff(exportUxml){
    try{const r=resultReady('psi');if(r.uxmlHold.length)throw Error('PSI/UXML admission held: '+r.uxmlHold[0]);if(typeof onUseXml!=='function')throw Error('Shared converters unavailable');
      building=true;showResults(false);status(exportUxml?'Converting current XML to UXML…':'Staging XML');
-     await onUseXml(r.psiXmlText,'xml-builder-psi.xml',{exportUxml});
+     await onUseXml(r.psiXmlText,'xml-builder-psi.xml',{exportUxml,reviewMetadata:{profileKey:profileKey(r.scopedProfile),sourceModelRevision:r.source}});
    }catch(e){if(!disposed)notice(e.message,'hold')}finally{building=false;if(!disposed)showResults(false)}
  }
  $('[data-xb-use]').onclick=()=>handoff(false);$('[data-xb-uxml]').onclick=()=>handoff(true);

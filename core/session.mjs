@@ -1,16 +1,18 @@
+import {createScopedProfile,profileKey} from './scoped-review-profile.mjs';
 import {shaText,inspectNativeProfile} from './native-profile.mjs';
 export const DEFAULT_OPTIONS=Object.freeze({probe_length_mm:25,probe_lateral_mm:1,port_angle_deg:2,gap_mm:7,carrier_perp_mm:1,overlap_mm:1,angle_deg:.5,frame_tolerance_mm:.1,max_pair_checks:500000,dry_run:true});
 const copy=v=>structuredClone(v);const must=(v,m)=>{if(!v)throw Error(m)};
 export class DocumentSession{
- constructor(side){must(side==='A'||side==='B','Invalid side');this.side=side;this.generation=0;this.name='';this.history=[];this.cursor=-1;this.validation=null;this.promoted=null;this.options=copy(DEFAULT_OPTIONS)}
+ constructor(side){must(side==='A'||side==='B','Invalid side');this.side=side;this.generation=0;this.name='';this.history=[];this.cursor=-1;this.validation=null;this.promoted=null;this.options=copy(DEFAULT_OPTIONS);this.reviewProfile=createScopedProfile('prepare:'+side)}
  get current(){return this.history[this.cursor]??null}get original(){return this.history[0]??null}get canUndo(){return this.cursor>0}get canRedo(){return this.cursor+1<this.history.length}
  async load(name,bytes){const rev=++this.generation;must(bytes instanceof Uint8Array,'Original bytes required');must(bytes.byteLength>0&&bytes.byteLength<=128*1024*1024,'Invalid file size');
   const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes),round=new TextEncoder().encode(text);must(round.length===bytes.length&&round.every((x,i)=>x===bytes[i]),'Non-byte-preserving input encoding');
   const sha=await shaText(text);if(rev!==this.generation)return false;this.name=String(name);this.history=[Object.freeze({text,sha,reason:'ORIGINAL',parent:null,kind:'original',at:new Date().toISOString()})];this.cursor=0;this.validation=null;this.promoted=null;return true}
  invalidate(){this.generation++;this.validation=null;this.promoted=null}
  setOptions(options){this.options={...DEFAULT_OPTIONS,...options};this.invalidate()}
- async ticket(){must(this.current,'No loaded file');return Object.freeze({side:this.side,generation:this.generation,sha:this.current.sha,optionsHash:await shaText(JSON.stringify(this.options))})}
- async currentTicket(t){return !!this.current&&t.side===this.side&&t.generation===this.generation&&t.sha===this.current.sha&&t.optionsHash===await shaText(JSON.stringify(this.options))}
+ setReviewProfile(overrides){const next=createScopedProfile('prepare:'+this.side,overrides);if(profileKey(next)!==profileKey(this.reviewProfile)){this.reviewProfile=next;this.invalidate();}return this.reviewProfile;}
+ async ticket(){must(this.current,'No loaded file');return Object.freeze({side:this.side,generation:this.generation,sha:this.current.sha,profileKey:profileKey(this.reviewProfile),optionsHash:await shaText(JSON.stringify(this.options))})}
+ async currentTicket(t){return !!this.current&&t.side===this.side&&t.generation===this.generation&&t.sha===this.current.sha&&t.profileKey===profileKey(this.reviewProfile)&&t.optionsHash===await shaText(JSON.stringify(this.options))}
  async acceptValidation(ticket,report){must(await this.currentTicket(ticket),'Stale validation receipt');must(report.sourceSha===ticket.sha,'Validation digest mismatch');const inherited=this.history.slice(0,this.cursor+1).filter(h=>h.receipt?.engineeringHold===true);this.validation={ticket,report:inherited.length?{...report,engineeringHold:true,revisionReviewHold:inherited.map(h=>({sha:h.sha,reason:h.reason,basis:h.receipt.basis}))}:report};return this.validation}
  async commit(ticket,preview,{confirmed=false,reason='Reviewed repair'}={}){
   must(confirmed===true,'Explicit reviewed confirmation required');must(await this.currentTicket(ticket),'Stale write preview');must(preview.source_sha256===ticket.sha&&typeof preview.output_text==='string','Preview source or output missing');const hash=await shaText(preview.output_text);must(hash===preview.post_sha256,'Postimage digest mismatch');must(hash!==ticket.sha,'No change in working copy');
@@ -27,7 +29,7 @@ export class DocumentSession{
   this.promoted=Object.freeze({side:this.side,sha:this.current.sha,generation:this.generation,optionsHash:this.validation.ticket.optionsHash,authority:hold?'DIAGNOSTIC_REVIEW_ONLY':'VALIDATED_GEOMETRY_REVIEW_ONLY',validation:this.validation.report});return this.promoted
  }
  getExport(){must(this.current,'No file');return this.current.text}
- summary(){return {side:this.side,name:this.name,originalSha:this.original?.sha??null,currentSha:this.current?.sha??null,revision:this.cursor,revisionCount:this.history.length,promoted:this.promoted?.authority??null,history:this.history.map(({sha,parent,reason,kind,at,receipt})=>({sha,parent,reason,kind,at,receipt}))}}
+ summary(){return {side:this.side,name:this.name,originalSha:this.original?.sha??null,currentSha:this.current?.sha??null,revision:this.cursor,revisionCount:this.history.length,reviewProfile:this.reviewProfile,promoted:this.promoted?.authority??null,history:this.history.map(({sha,parent,reason,kind,at,receipt})=>({sha,parent,reason,kind,at,receipt}))}}
 }
 export class WorkbenchSession{
  constructor(){this.A=new DocumentSession('A');this.B=new DocumentSession('B');this.methods=new Map();this.methodEpoch=0;this.methodTokens={A:0,C:0,RECONCILE:0}}
