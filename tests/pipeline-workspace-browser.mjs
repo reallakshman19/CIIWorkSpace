@@ -31,8 +31,11 @@ try{
  await p('model-nodes').locator('button').first().click();assert.match(await p('picked').innerText(),/nodeNumber/);
  await p('projection').selectOption('XY');
  // Actual pointer pick, not direct inspector callback; projecting the rendered canvas point to CSS.
- const hit=await p('model').evaluate(cv=>{const model=cv._workbenchCanvas,r=cv.getBoundingClientRect();const pt=model.points.find(p=>p.xy[0]>16&&p.xy[0]<r.width-16&&p.xy[1]>16&&p.xy[1]<r.height-16&&model.points.filter(q=>Math.hypot(q.xy[0]-p.xy[0],q.xy[1]-p.xy[1])<11).length===1);return pt?{x:pt.xy[0],y:pt.xy[1],id:pt.node}:null;});assert.ok(hit);
- await p('model').click({position:{x:hit.x,y:hit.y}});assert.equal(await p('find-node').inputValue(),String(hit.id));
+ await p('model').scrollIntoViewIfNeeded();
+ await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+ const hit=await p('model').evaluate(cv=>{const model=cv._workbenchCanvas,r=cv.getBoundingClientRect();const pt=model.points.find(p=>p.xy[0]>16&&p.xy[0]<r.width-16&&p.xy[1]>16&&p.xy[1]<r.height-16&&r.top+p.xy[1]>80&&r.top+p.xy[1]<innerHeight-16&&document.elementFromPoint(r.left+p.xy[0],r.top+p.xy[1])===cv&&model.points.filter(q=>Math.hypot(q.xy[0]-p.xy[0],q.xy[1]-p.xy[1])<11).length===1);return pt?{x:r.left+pt.xy[0],y:r.top+pt.xy[1],id:pt.node}:null;});assert.ok(hit);
+ await p('model').evaluate(cv=>{window.pipelinePointerTrace=[];for(const type of ['pointerdown','pointerup','click'])cv.addEventListener(type,e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;window.pipelinePointerTrace.push({type,x,y,nearest:cv._workbenchCanvas.points.filter(q=>Math.hypot(q.xy[0]-x,q.xy[1]-y)<11).map(q=>q.node)});});});
+ await page.mouse.click(hit.x,hit.y);const picked=await p('find-node').inputValue();assert.equal(picked,String(hit.id),JSON.stringify({hit,trace:await page.evaluate(()=>window.pipelinePointerTrace),inspector:await p('picked').innerText()}));
  await p('model').focus();await page.keyboard.press('Home');assert.equal(await p('find-node').inputValue(),String(rFirstNode()));
  function rFirstNode(){return buildPipelineReview({table1Text:SAMPLE_TABLE_1,table2Text:SAMPLE_TABLE_2,table3Text:SAMPLE_TABLE_3}).output.coordinateRows[0].nodeNumber;}
  // Resizable explorer width with actual CSS grid; focus canvas hides inspectors.
