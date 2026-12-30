@@ -28,10 +28,10 @@ export function revisionRef(scope,{sha=null,revision=null,profileKey=null}={}){
 const list=v=>Array.isArray(v)?v:v==null?[]:[v];
 const own=(o,k)=>Object.hasOwn(o,k);
 function reps(scope,raw){
- const ids=[],side=scope.startsWith('prepare:')?scope.at(-1):raw.side;
+ const ids=[],side=scope.startsWith('prepare:')?scope.at(-1):raw.side??(scope==='compare'&&raw.kind==='UNMAPPED_ATTACHMENT_A'?'A':scope==='compare'&&raw.kind==='UNMAPPED_ATTACHMENT_B'?'B':undefined);
  for(const n of list(raw.nodes??raw.node??raw.nodeId??raw.nodeNumber))if(n!=null&&str(n)!=='')ids.push(entityRef(scope,'node',n,{side}));
  for(const e of list(raw.elements??raw.element??raw.elementIndex))if(Number.isInteger(e)||typeof e==='string'&&e)ids.push(entityRef(scope,'element',e,{side}));
- if(scope==='compare'){if(raw.nodeA!=null)ids.push(entityRef(scope,'node',raw.nodeA,{side:'A'}));if(raw.nodeB!=null)ids.push(entityRef(scope,'node',raw.nodeB,{side:'B'}));}
+ if(scope==='compare'){if(raw.nodeA!=null)ids.push(entityRef(scope,'node',raw.nodeA,{side:'A'}));if(raw.nodeB!=null)ids.push(entityRef(scope,'node',raw.nodeB,{side:'B'}));if(raw.elementA!=null)ids.push(entityRef(scope,'element',raw.elementA,{side:'A'}));if(raw.elementB!=null)ids.push(entityRef(scope,'element',raw.elementB,{side:'B'}));}
  if(raw.pointer!=null)ids.push(entityRef(scope,'pointer',raw.pointer,{side,section:raw.section??raw.family}));
  if(raw.sourceRow!=null)ids.push(entityRef(scope,'source-row',raw.sourceRow,{branch:raw.branch}));
  return ids;

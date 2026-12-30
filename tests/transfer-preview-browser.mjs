@@ -9,7 +9,7 @@ const server=spawn('python3',['launch_preview.py','--no-open','--port','8139'],{
 let browser;
 try{
  const [chunk]=await once(server.stdout,'data'),url=String(chunk).match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0];assert.ok(url);
- browser=await chromium.launch({headless:true,args:['--no-sandbox']});const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true});const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(url);
+ browser=await chromium.launch({headless:true,args:['--no-sandbox'],...(process.env.CII_CHROMIUM_PATH?{executablePath:process.env.CII_CHROMIUM_PATH}:{})});const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true});const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(url);
  const files={A:'BM_CII_SOURCE.CII',B:'BM_CII_TARGET1.CII'};
  const waitStatus=async text=>{await page.waitForFunction(text=>{const s=document.querySelector('#status');return s?.textContent.includes(text)||s?.classList.contains('error')},text,{timeout:60000});assert.match(await page.locator('#status').innerText(),new RegExp(text))};
  for(const [side,file]of Object.entries(files)){await page.locator('#file'+side).setInputFiles(root+'/benchmarks/compare-source/'+file);await page.locator('[data-review-scope="prepare:'+side+'"]').waitFor({timeout:60000});await waitStatus('Validation complete');await page.locator('#promote').click();await page.locator('#ack').check();await page.locator('#confirmPromote').click();await page.locator('#dialog').waitFor({state:'hidden'});}

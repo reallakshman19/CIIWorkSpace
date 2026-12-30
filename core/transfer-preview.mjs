@@ -56,7 +56,7 @@ export function transferMappingCandidates(receipt){
  if(!receipt||receipt.write_authority!=='NONE')return [];
  const p=receipt.method==='A'?receipt.geometry?.pairs:receipt.method==='C'?receipt.pairs:receipt.method==='RECONCILE'?receipt.selected:null;
  if(!Array.isArray(p))return [];
- return p.map(q=>({nodeA:String(q.nodeA),nodeB:String(q.nodeB),origin:receipt.method,reviewStatus:q.status??'REVIEW_ONLY'}));
+ return p.map(q=>({nodeA:String(q.nodeA),nodeB:String(q.nodeB),origin:receipt.method,reviewStatus:(q.status??'REVIEW_ONLY')+(receipt.method==='C'&&q.origin?' · '+q.origin:'')}));
 }
 function byEdges(model){const m=new Map();for(const e of model.elements){const k=edgeKey(e.from,e.to);if(!m.has(k))m.set(k,[]);m.get(k).push(e)}return m}
 export function transferMemberCandidates(a,b,pairs){
