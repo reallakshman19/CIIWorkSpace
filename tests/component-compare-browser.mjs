@@ -26,6 +26,11 @@ try{
  const scope=await page.locator('#overlay').evaluate(c=>c._workbenchCanvas.models.map(m=>[m.side,m.component]));assert.deepEqual(scope,[['A',0],['B',0],['A',1],['B',1]]);
  await page.locator('#methodC').click();
  // Real pointer gestures on two independent native-model canvases.
+ // Focus the exact reviewed nodes: dense fitted views may legitimately have no isolated hit.
+ for(const [side,id] of [['A','20030'],['B','7030']]){
+   await page.locator('#node'+side).fill(id);await page.locator('#select'+side).click();
+ }
+ await page.locator('#focusSel').click();
  await page.locator('#mapMode').click();
  const point=async (side,id)=>page.locator('#can'+side).evaluate((el,id)=>{
    const c=el._workbenchCanvas,r=el.getBoundingClientRect();
@@ -34,13 +39,14 @@ try{
    return q?{id:q.node,x:r.left+q.xy[0],y:r.top+q.xy[1]}:null;
  },id??null);
  await page.locator('#mappingSplit').scrollIntoViewIfNeeded();
- const pa=await point('A'),pb=await point('B');assert.ok(pa&&pb,'unique visible physical nodes in both fixtures');
+ const pa=await point('A','20030'),pb=await point('B','7030');assert.ok(pa&&pb,'focused exact physical nodes in both fixtures');
  const drag=async (a,b)=>{await page.mouse.move(a.x,a.y);await page.mouse.down();await page.mouse.move(b.x,b.y,{steps:12});await page.mouse.up()};
  const links=kind=>page.locator('#mappingLinks [data-link="'+kind+'"]');
  await page.mouse.move(pa.x,pa.y);await page.mouse.down();await page.mouse.move((pa.x+pb.x)/2,(pa.y+pb.y)/2,{steps:4});
  await page.waitForFunction(()=>document.querySelector('[data-link="dragging"]').getAttribute('d')?.length>0);
- await page.keyboard.press('Escape');await page.mouse.up();assert.equal(await page.locator('#pairConfirm').isDisabled(),true);
+ await page.keyboard.press('Escape');await page.mouse.up();assert.equal(await page.locator('[id^="removeP"]').count(),0);assert.match(await page.locator('#status').innerText(),/Connector cancelled/);
  await drag(pa,pb);
+ assert.match(await page.locator('#status').innerText(),/Pending mapping 20030 → 7030/);
  await page.waitForFunction(()=>document.querySelector('[data-link="pending"]').getAttribute('d')?.length>0);
  assert.equal(await page.locator('#nodeA').inputValue(),pa.id);assert.equal(await page.locator('#nodeB').inputValue(),pb.id);
  assert.equal(await page.locator('[id^="removeP"]').count(),0,'drop is pending only');
