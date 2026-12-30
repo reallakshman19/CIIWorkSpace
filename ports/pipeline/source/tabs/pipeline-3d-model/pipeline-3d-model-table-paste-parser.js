@@ -1,7 +1,7 @@
 const ENTITY_START_RE = /^\s*(LINE|TEXT|DIMENSION|CIRCLE|LWPOLYLINE)\s+Layer:\s*"([^"]+)"/i;
-const POINT_RE = /X\s*=\s*(-?[\d.]+)\s+Y\s*=\s*(-?[\d.]+)\s+Z\s*=\s*(-?[\d.]+)/i;
+const POINT_RE = /X\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s+Y\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s+Z\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*$/i;
 const STATION_RE = /^\s*(\d+)\s*\+\s*(\d+(?:\.\d+)?)\s*$/;
-const NUMERIC_TEXT_RE = /^\s*[+-]?\d+(?:\.\d+)?\s*$/;
+const NUMERIC_TEXT_RE = /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*$/;
 const DASH = '—';
 
 function round(value, places = 3) {
@@ -28,7 +28,8 @@ function fmtOne(value) {
 
 function parsePoint(line) {
   const match = String(line || '').match(POINT_RE);
-  if (!match) return null;
+  if (!match){if(/X\s*=/i.test(String(line)))throw Error('Malformed LIST coordinate: '+line);return null;}
+  if(!match.slice(1).every(v=>Number.isFinite(Number(v))))throw Error('Nonfinite LIST coordinate: '+line);
   return { x: Number(match[1]), y: Number(match[2]), z: Number(match[3]) };
 }
 

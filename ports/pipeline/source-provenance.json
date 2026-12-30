@@ -8,8 +8,8 @@
     "tabs/pipeline-3d-model/pipeline-3d-model-dom-write.js": "21d28b361b471be4e9c7ae1baa7c075c4bd08126479a1d9a1869c74e34fe0bca",
     "tabs/pipeline-3d-model/pipeline-3d-model-geometry.js": {
       "sourceSha256": "144cfe7f48c8c3d8824ad0be28c3d1d006f6a56ed4840cbcdad79399da10c5f8",
-      "adoptedSha256": "4542a840cc09ca8bb2893f8f84982e2eabac900900b4f47f22bcfd0948740ca3",
-      "adaptation": "Fix narrowly scoped explicit TSV marker-name token/one-row defect; loose legacy parser unchanged; source sample geometry parity tested."
+      "adoptedSha256": "69728135ec612ac8bf5f6738b4496bf7f2011e9037c1c121c4fe5d60894110d6",
+      "adaptation": "Field-aware finite decimal/exponent TSV parsing for all three tables; preserve numeric labels and exact source row indices. Preserve pinned loose/list geometry paths and existing marker correction. Strict alternate point coordinates with signed/exponent support; mixed source formats rejected."
     },
     "tabs/pipeline-3d-model/pipeline-3d-model-inputxml-readiness.js": "146bcc198e20bd89cb8bfb2bd7984763248ee2bb6a8c0b13f492541ef7c3025e",
     "tabs/pipeline-3d-model/pipeline-3d-model-engineering-configuration-fields.js": "e911c90d43e45d9b79d80083f6cda2ba2a7a61365fe85f6bac6c7c27ba87739f",
@@ -17,14 +17,22 @@
     "tabs/pipeline-3d-model/pipeline-3d-model-table-paste-samples.js": "b2be2e3d994cce8b640bbd82e66ab9e2a62e4546950e8e4a032486b4f43ac96a",
     "tabs/pipeline-3d-model/pipeline-3d-model-table-paste-parser.js": {
       "sourceSha256": "57c458b18c4e25b0f4796c8d3702101b213cde31536eee789c16908b42661aa0",
-      "adoptedSha256": "d6bf113a209d998344725dc1334568962fd1fc4cbdf9409667b195685c0c76ac",
-      "adaptation": "Expose explicit local/global sheet frame options; default auto source algorithm unchanged."
+      "adoptedSha256": "0d6298ea5c247c849d35f7c70fddbb7dd324570640a4a374d9203d88a5165e7d",
+      "adaptation": "Expose explicit local/global sheet frame options; default auto source algorithm unchanged. Strict signed/exponent coordinate fields; malformed source points rejected, not truncated."
     },
     "tabs/pipeline-3d-model/pipeline-3d-model-ocr-tablex-parser.js": "3bf9df8b06a16797c6ce14fddc6436751a7c3e891c407ddff5ead03293005c36",
     "tabs/pipeline-3d-model/pipeline-3d-model-ocr-table-parser.js": "21de56baa315449f88bec684f8e959955139b214c58a43ae5c0fbab0e39e2af3",
     "tabs/pipeline-3d-model/pipeline-3d-model-editable-tables.js": "3fae54cc7474afbd71149eb62600cec5ea48bbef21bb11ccf3bc29635be88b89",
-    "tabs/pipeline-3d-model/pipeline-3d-model-preview.js": "a54b67df3a4acd4e61054934f27d70b4c687ab9c87a6dbb85b5a156e1224a978",
-    "tabs/pipeline-3d-model/pipeline-3d-model-keyplan.js": "0de525abf7394b5e8f4c35620f01245e3e36bc6125507ecb135f9c41d891b2d3",
+    "tabs/pipeline-3d-model/pipeline-3d-model-preview.js": {
+      "sourceSha256": "a54b67df3a4acd4e61054934f27d70b4c687ab9c87a6dbb85b5a156e1224a978",
+      "adoptedSha256": "fb09061412e881097149c4cd0272bb19c1bdd0017a12b275a799dce817f6bcd1",
+      "adaptation": "Optional host viewport pan/zoom; defaults preserve prior fit rendering."
+    },
+    "tabs/pipeline-3d-model/pipeline-3d-model-keyplan.js": {
+      "sourceSha256": "0de525abf7394b5e8f4c35620f01245e3e36bc6125507ecb135f9c41d891b2d3",
+      "adoptedSha256": "79585cf1e10537315f0ce809ef6fdbfb69f820b73531eaa46d895e61e3d05f42",
+      "adaptation": "Host theme legend, actual CSS viewport dimensions (avoids stretched keyplan), bounded wheel zoom and fixed tooltip coordinates."
+    },
     "tabs/pipeline-3d-model/pipeline-3d-model-keyplan-markers.js": {
       "sourceSha256": "dee16dee1afdb08fcfe0541b4f9d1e9d0b177337698b8f3298c8f43ab34c6fb5",
       "adoptedSha256": "4c93d02c33b3b523e6b5b34c3a0df40424921103db6b27759ab08e1029d27d95",
@@ -89,7 +97,11 @@
     "tabs/pipeline-3d-model/pipeline-3d-model-export-context.js": "c6909b2073917ffe636a8deb71af47e6214850c7ece3d02c9a284a9c611c723d",
     "tabs/pipeline-3d-model/pipeline-3d-model-elastic-bend.js": "f932292cd4cf7fbd1968dcae1db1228bdd9e4ce2a3438901194a97593353be89",
     "tabs/pipeline-3d-model/pipeline-3d-model-bend-resolution.js": "a1fbec200374ccc5d557779fb5c78d7455005a37f3f21e66c0dceb40047f51ee",
-    "tabs/pipeline-3d-model/pipeline-3d-model-cad-model.js": "45bc6116bb9f61254567e6fa66f6ba0fdd848180c345472840c17dd5614f8111",
+    "tabs/pipeline-3d-model/pipeline-3d-model-cad-model.js": {
+      "sourceSha256": "45bc6116bb9f61254567e6fa66f6ba0fdd848180c345472840c17dd5614f8111",
+      "adoptedSha256": "5c78d0f5342c8e6545fcbb85baff828f52f7e975fb15fba424b4611b4d6dbeab",
+      "adaptation": "Strict finite decimal profile fields and positional row counts; range coordinates retain both endpoints."
+    },
     "tabs/pipeline-3d-model/pipeline-3d-model-cad-math.js": "7b56361b4070cf95eb8c4a3e17b1e67e51850013802a511bd1694839d8b9cdad",
     "tabs/pipeline-3d-model/pipeline-3d-model-project-adapter.js": "299d761c87dc1d1a8032d348e5fd365a48f46b0c26b4652113dfa1d46c24bbd8",
     "tabs/pipeline-3d-model/pipeline-3d-model-export-manifest-artifact.js": "b7b2cf57591f3270affdbbfc475699decbd18629f54b6885c50d18d55480d7ed",

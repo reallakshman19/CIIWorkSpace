@@ -2,7 +2,25 @@
 // No DOM dependency — parses the 3 pasted tables and produces a combined
 // Coordinate-tab-shaped point list (horizontal chainage + X/Y/Z + node name).
 
-const NUMBER_RE = /-?\d+(?:\.\d+)?/g;
+const NUMBER_RE = /[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/g;
+export function isFiniteDecimal(token) {
+  return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(String(token).trim()) && Number.isFinite(Number(token));
+}
+// Explicit tables are positional, never a bag of numbers. A numeric ID is a label.
+function explicitRows(text, table) {
+  const lines=String(text??'').split(/\r?\n/);
+  if (!lines.some(l=>l.includes('\t'))) return null;
+  const header=table===1?/^Point\tX\tY\tZ(?:\t|$)/i:table===2?/^Horizontal(?: \(m\))?\t/i:/^Marker(?:\s*\/\s*Node Name)?\t/i;
+  const rows=[];let first=true;
+  for (const [i,rawLine] of lines.entries()) {
+    if (!rawLine.trim())continue;if(first&&header.test(rawLine.trim())){first=false;continue;}first=false;
+    const c=rawLine.split('\t').map(v=>v.trim());
+    const valid=table===1?[4,7,8].includes(c.length)&&c[0]&&c.slice(1).every(isFiniteDecimal):table===2?c.length===2&&c.every(isFiniteDecimal):c.length===3&&c[0]&&c.slice(1).every(isFiniteDecimal);
+    if (!valid) throw Error('Table '+table+' malformed explicit TSV row '+(i+1)+': '+rawLine.slice(0,100));
+    rows.push({c,lineIndex:i,rawLine});
+  }
+  return rows;
+}
 
 function splitLines(text) {
   return String(text || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -35,7 +53,7 @@ function tokenizeRow(line) {
 }
 
 function isNumericToken(token) {
-  return /^-?\d+(?:\.\d+)?$/.test(token);
+  return isFiniteDecimal(token);
 }
 
 // Rotates (x, y) by angleDeg (in the XY plane) then translates by the anchor.
@@ -115,7 +133,7 @@ function chainGlobalPositions(points) {
   return points;
 }
 
-const AT_POINT_RE = /at\s*point\s*X\s*=\s*(-?[\d.]+)\s*Y\s*=\s*(-?[\d.]+)\s*Z\s*=\s*(-?[\d.]+)/i;
+const AT_POINT_RE = /at\s*point\s*X\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*Y\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*Z\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*$/i;
 const CONSTANT_WIDTH_RE = /constant\s*width\s+(-?[\d.]+)/i;
 const AREA_RE = /^\s*area\s+(-?[\d.]+)/i;
 const LENGTH_RE = /^\s*length\s+(-?[\d.]+)/i;
@@ -130,7 +148,7 @@ const LENGTH_RE = /^\s*length\s+(-?[\d.]+)/i;
 // get auto-generated labels and default to Origin (0,0,0) / Angle 0 — same
 // as a legacy 3-number frozen-format row.
 function isAltPointFormatText(text) {
-  return AT_POINT_RE.test(text);
+  return /at\s*point\s*X\s*=/i.test(text);
 }
 
 // Multiple blank-line-separated blocks in the alt-format input mean the
@@ -147,10 +165,11 @@ function parseAltFormatBlock(blockText, lineOffset) {
   let constantWidth = null;
   let area = null;
   let length = null;
-  const lines = splitLines(blockText);
+  const lines = String(blockText).split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i];
     const pointMatch = rawLine.match(AT_POINT_RE);
+    if(/at\s*point\s*X\s*=/i.test(rawLine)&&(!pointMatch||!pointMatch.slice(1).every(isFiniteDecimal)))throw Error('Malformed AutoCAD coordinate: '+rawLine);
     if (pointMatch) {
       const [, x, y, z] = pointMatch;
       rawPoints.push({ x: Number(x), y: Number(y), z: Number(z), lineIndex: lineOffset + i, rawLine });
@@ -186,7 +205,7 @@ function parseAltPointFormat(text) {
     blocks.push({ block: currentBlockLines.join('\n'), offset: currentOffset });
   }
   if (blocks.length === 0) return [];
-  return parseAltFormatBlock(blocks[0].block, blocks[0].offset).rawPoints.map((p, i) => ({
+  return (blocks.map(b=>parseAltFormatBlock(b.block,b.offset)).find(b=>b.rawPoints.length)?.rawPoints||[]).map((p, i) => ({
     label: `Point ${i + 1}`,
     x: p.x,
     y: p.y,
@@ -317,6 +336,7 @@ export function groupPointsIntoSheets(points) {
 // chainGlobalPositions) rather than by re-reading the Origin column again.
 export function parseTable1(text) {
   if (isAltPointFormatText(text)) {
+    if(String(text).split(/\r?\n/).some(l=>l.includes('\t')&&!/at\s*point|constant\s*width|^\s*(?:area|length)/i.test(l)))throw Error('Mixed explicit TSV and AutoCAD Table 1 formats');
     const lines = String(text || '').split(/\r?\n/);
     const rawBlocks = [];
     let currentBlockLines = [];
@@ -339,6 +359,11 @@ export function parseTable1(text) {
     if (blocks.length > 1) return buildMultiSheetTable1(blocks);
     return chainGlobalPositions(parseAltPointFormat(text));
   }
+  const explicit=explicitRows(text,1);
+  if (explicit) return chainGlobalPositions(explicit.map(({c,lineIndex,rawLine})=>{
+    const [x,y,z,originX=0,originY=0,originZ=0,angleDeg=0]=c.slice(1).map(Number);
+    return {label:c[0],x,y,z,originX,originY,originZ,angleDeg,originalAngleDeg:angleDeg,lineIndex,rawLine};
+  }));
   const points = [];
   const lines = String(text || '').split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
@@ -414,6 +439,7 @@ function parseTable2AltFormat(text) {
     const endMatch = rawLine.match(END_ANGLE_RE);
     if (endMatch) { pendingArc.end = Number(endMatch[1]); continue; }
     const pointMatch = rawLine.match(AT_POINT_RE);
+    if(/at\s*point\s*X\s*=/i.test(rawLine)&&(!pointMatch||!pointMatch.slice(1).every(isFiniteDecimal)))throw Error('Malformed AutoCAD coordinate: '+rawLine);
     if (!pointMatch) continue; // bulge/center lines, "Press ENTER...", header metadata
     const p = { x: Number(pointMatch[1]), y: Number(pointMatch[2]) };
     if (prev) {
@@ -431,6 +457,8 @@ function parseTable2AltFormat(text) {
 // --- Table 2: Horizontal (m) vs Grade Elevation (m) station list ---
 export function parseTable2(text) {
   if (isAltPointFormatText(text)) return parseTable2AltFormat(text);
+  const explicit=explicitRows(text,2);
+  if(explicit) return explicit.map(({c})=>({horizontal:Number(c[0]),elevation:Number(c[1])})).sort((a,b)=>a.horizontal-b.horizontal);
   const rows = [];
   for (const rawLine of splitLines(text)) {
     if (isSeparatorLine(rawLine)) continue;
@@ -445,16 +473,8 @@ export function parseTable2(text) {
 
 // --- Table 3: Marker segment lengths / cumulative horizontal distances ---
 export function parseTable3(text) {
-  // Workbench precise reviewed TSV: a label containing digits is NOT a distance.
-  // Legacy parser below remains unchanged for pasted loose numeric formats.
-  const explicit = splitLines(text).filter(line => !/^Marker(?:\s*\/\s*Node Name)?\t/i.test(line));
-  if (explicit.length && explicit.every(line => {
-    const cells = line.split('\t').map(cell=>cell.trim());
-    return cells.length===3 && cells[0] && isNumericToken(cells[1]) && isNumericToken(cells[2]);
-  })) return explicit.map((line,i)=>{
-    const [marker,length,cumulative]=line.split('\t').map(cell=>cell.trim());
-    return {index:i+1,marker,length:Number(length),cumulative:Number(cumulative)};
-  });
+  const explicit=explicitRows(text,3);
+  if(explicit) return explicit.map(({c},i)=>({index:i+1,marker:c[0],length:Number(c[1]),cumulative:Number(c[2])}));
   let rows = [];
   for (const rawLine of splitLines(text)) {
     if (isSeparatorLine(rawLine)) continue;

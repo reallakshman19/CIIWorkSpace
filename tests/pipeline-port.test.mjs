@@ -175,3 +175,43 @@ test('native CAD source precision/batch preview, snapping, markup, exact review 
  const bad=c.inspectCatalogueBundle({approvedCatalogRegistry:{source:{sha256:'x'}}});
  assert.equal(bad.ready,false);assert.throws(()=>buildPipelineReview({...positiveInput,catalogueBundle:{approvedCatalogRegistry:{source:{sha256:'a'.repeat(64)}}}}),/Catalogue source authority HOLD/);
 });
+
+test('PA01 positional source numbers and numeric labels retain physical XYZ and source rows',()=>{
+  const r=buildPipelineReview({...positiveInput,table1Text:'100\t100\t200\t0\n110\t100\t210\t0',table2Text:'0\t+1e2\n1e1\t2E2',table3Text:'123\t0\t0'});
+  assert.equal(r.exportAllowed,true);
+  assert.deepEqual(r.output.coordinateRows.map(p=>[p.x,p.y,p.z]),[[100000,200000,100000],[100000,210000,200000]]);
+  assert.deepEqual(r.output.table1Points.map(p=>p.label),['100','110']);
+  assert.match(getReviewedXml(r),/DELTA_Y="10000\.000000"/);
+  for(const bad of ['0x10','Infinity','1e309','1,000','12mm'])assert.throws(()=>buildPipelineReview({...positiveInput,table2Text:'0\t'+bad+'\n10\t2'}),/malformed explicit/);
+  assert.throws(()=>buildPipelineReview({...positiveInput,table1Text:'A\t0\t0\t0\nB\t10\t0\t0\nC invalid row'}),/malformed explicit/);
+  const {table1Points}=r.output;
+  assert.equal(table1Points[0].rawLine,'100\t100\t200\t0');
+  assert.equal(buildPipelineReview({...positiveInput,table3Text:'PM-001\t5\t0'}).exportAllowed,false);
+});
+test('PA02 provenance belongs only to matching mode and exact raw inputs',()=>{
+  const raw=gradeRaw(),w={table1Text:SAMPLE_TABLE_1_MULTISHEET,profileRaw:Object.fromEntries(['table2a','table3a','table3b','table3c'].map(k=>[k,raw[k]])),warnings:['LIST witness']};
+  const base={mode:'profile',table1Text:SAMPLE_TABLE_1_MULTISHEET,profileRaw:raw,listSourceEvidence:w};
+  const good=buildPipelineReview(base);
+  assert.deepEqual(good.sourceInput.listSourceEvidence,w);
+  assert.ok(good.warnings.some(x=>x.code==='PORT_LIST_PARSE_REVIEW'));
+  const stale=buildPipelineReview({...base,profileRaw:{...raw,table2a:raw.table2a.replace('240.17','241.17')}});
+  assert.equal(stale.sourceInput.listSourceEvidence,null);
+  assert.ok(!stale.warnings.some(x=>x.code==='PORT_LIST_PARSE_REVIEW'));
+  const legacy=buildPipelineReview({...positiveInput,listSourceEvidence:w,ocrSourceEvidence:{table2Text:'wrong'}});
+  assert.equal(legacy.sourceInput.listSourceEvidence,null);assert.equal(legacy.sourceInput.ocrSourceEvidence,null);
+});
+test('PA01 profile grade numeric field is exact or explicitly rejected, not truncated',()=>{
+  const raw=gradeRaw(),build=table2a=>buildPipelineReview({mode:'profile',table1Text:SAMPLE_TABLE_1_MULTISHEET,profileRaw:{...raw,table2a}});
+  const expected=build(raw.table2a),scientific=build(raw.table2a.replace('240.17','2.4017e2'));
+  assert.deepEqual(scientific.output.coordinateRows.map(p=>[p.x,p.y,p.z]),expected.output.coordinateRows.map(p=>[p.x,p.y,p.z]));
+  assert.throws(()=>build(raw.table2a.replace('240.17','0x10')),/Malformed profile numeric/);
+});
+
+test('PA01 CAD point format retains exponent coordinates and exact original physical source row',()=>{
+  const raw='  Constant width 0.3\n\n  at point X= +1e2 Y= 2e2 Z= 0\n  at point X= 1e2 Y= 2.1e2 Z= 0';
+  const r=buildPipelineReview({...positiveInput,table1Text:raw});
+  assert.deepEqual(r.output.coordinateRows.map(x=>[x.x,x.y,x.z]),[[100000,200000,1000],[100000,210000,2000]]);
+  assert.equal(r.output.table1Points[0].lineIndex,2);
+  assert.equal(r.output.table1Points[0].rawLine,raw.split('\n')[2]);
+  assert.throws(()=>buildPipelineReview({...positiveInput,table1Text:raw.replace('Z= 0','Z= 0x10')}),/Malformed AutoCAD/);
+});

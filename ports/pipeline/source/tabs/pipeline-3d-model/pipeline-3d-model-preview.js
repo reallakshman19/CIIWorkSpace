@@ -1,7 +1,7 @@
 const VB_W = 760;
 const VB_H = 420;
 
-export function paintLocalSheetCanvas(canvas, points, hoveredNode, selectedNode) {
+export function paintLocalSheetCanvas(canvas, points, hoveredNode, selectedNode, view={}) {
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -42,9 +42,9 @@ export function paintLocalSheetCanvas(canvas, points, hoveredNode, selectedNode)
   const centerLocalY = minY + spanY / 2;
 
   // We could add pan/zoom here, but for preview we auto-fit.
-  const zoom = 1;
-  const panX = 0;
-  const panY = 0;
+  const zoom = Math.min(50,Math.max(.2,view.zoom||1));
+  const panX = view.panX||0;
+  const panY = view.panY||0;
 
   function toScreen(x, y) {
     return {
