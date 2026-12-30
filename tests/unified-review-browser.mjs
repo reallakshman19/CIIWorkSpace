@@ -19,14 +19,15 @@ try{
  async function waitValidation(){await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('Validation complete'),{},{timeout:60000});}
  await page.locator('#fileA').setInputFiles(original);await waitValidation();
  await page.locator('#prepareRadiusDefault').fill('2');await page.locator('#saveReviewProfile').click();await waitValidation();assert.equal(await page.locator('#prepareRadiusDefault').inputValue(),'2');
- await page.locator('#fileB').setInputFiles(original);await waitValidation();
- assert.equal(await page.locator('#prepareRadiusDefault').inputValue(),'1.5');await page.locator('#sideA').click();assert.equal(await page.locator('#prepareRadiusDefault').inputValue(),'2');
+ await page.locator('#fileB').setInputFiles(original);await page.locator('[data-review-scope="prepare:B"]').waitFor({timeout:60000});await waitValidation();
+ assert.equal(await page.locator('#prepareRadiusDefault').inputValue(),'1.5');await page.locator('#sideA').click();await page.locator('[data-review-scope="prepare:A"]').waitFor({timeout:60000});
+ await page.waitForFunction(()=>document.querySelector('#prepareRadiusDefault')?.value==='2',{},{timeout:10000});assert.equal(await page.locator('#prepareRadiusDefault').inputValue(),'2');
  assert.ok(await page.locator('[data-review-scope="prepare:A"]').count());
  await page.locator('#step1').click();await page.locator('#batchPreviewOpen').click();
  for(const id of ['M11:460:465:466','M12:499:520:521','M14:460:465:466'])await page.locator('[data-batch-id="'+id+'"]').check();
  await page.locator('#batchGenerate').click();await page.locator('#reviewed').waitFor({timeout:60000});assert.match(await page.locator('#dialogBody').innerText(),/2 compatible \/ 1 warnings/);
- await page.locator('#reviewed').check();await page.locator('#apply').click();await waitValidation();
- await page.locator('#undo').click();await waitValidation();
+ await page.locator('#reviewed').check();await page.locator('#apply').click();await page.locator('#dialog').waitFor({state:'hidden',timeout:60000});await page.waitForFunction(()=>document.querySelector('#registry .file.a .meta')?.textContent.includes('Rev 1'),{},{timeout:60000});await waitValidation();
+ await page.locator('#undo').click();await page.waitForFunction(()=>document.querySelector('#registry .file.a .meta')?.textContent.includes('Rev 0'),{},{timeout:60000});await waitValidation();
  const d=page.waitForEvent('download');await page.locator('#export').click();assert.deepEqual(await fs.readFile(await(await d).path()),await fs.readFile(original));
  await page.locator('#step3').click();await page.locator('#closurePreview').click();assert.match(await page.locator('#status').innerText(),/WARNING_TOPOFIX_FIRST/);
  await page.locator('#nav [data-tab="compare"]').click();await page.locator('#rawDiagnosticCompare').click();assert.match(await page.locator('#dialogBody').innerText(),/No physical node match/);await page.locator('#dialog .close').click();
