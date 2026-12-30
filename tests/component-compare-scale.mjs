@@ -1,0 +1,9 @@
+import assert from 'node:assert/strict';
+import {compareRegisteredComponents} from '../core/component-registration-a.mjs';
+for(const n of [10000,50000]){
+ const half=n/2,build=(side)=>{const nodes=[],elements=[];for(let c=0;c<2;c++){const shift=side==='B'?[1000000+c*20000,1200*c,0]:[0,0,0];const id=k=>String((side==='A'?0:100000)+c*(half+1)+k+1);for(let k=0;k<=half;k++)nodes.push({id:id(k),component:c,xyz:[k*1000+shift[0],c*5000+shift[1],shift[2]],coordinateFrame:'ORIGINAL_CII_COORDS_SEED',degree:k===0||k===half?1:2,od:100,wall:5});for(let k=0;k<half;k++)elements.push({index:elements.length,from:id(k),to:id(k+1),delta:[1000,0,0],od:100,wall:5,pointers:Array(15).fill(0)})}return {geometryOk:true,izup:0,nodes,elements}};
+ const a=build('A'),b=build('B'),groups=[0,1].map(c=>({translationOnly:true,anchors:[{source:a.nodes.find(x=>x.component===c).id,target:b.nodes.find(x=>x.component===c).id,sourceSha:'A-test',targetSha:'B-test'}]})),start=performance.now();
+ const r=compareRegisteredComponents(a,b,groups,{sourceSha:'A-test',targetSha:'B-test',tolerance:1,budget:500000}),ms=performance.now()-start;
+ assert.equal(r.geometry.complete,true);assert.equal(r.geometry.pairs.length,n+2);assert.equal(r.geometry.unresolved.length,0);assert.equal(r.geometry.intervals.length,n);assert.equal(r.geometry.targetCoverage.filter(x=>x.status==='FULL_TARGET_COVERAGE').length,n);assert.equal(r.registration.physicalIdentityQualified,false);assert.equal(r.registration.writeAuthority,'NONE');
+ console.log(JSON.stringify({elementsPerSide:n,components:2,sourceNodes:a.nodes.length,targetNodes:b.nodes.length,pairs:r.geometry.pairs.length,intervals:r.geometry.intervals.length,fullTargetCoverage:r.geometry.targetCoverage.length,checks:r.geometry.checks,ms:Math.round(ms),rssMiB:Math.round(process.memoryUsage().rss/1048576),authority:r.geometry.authority}));
+}

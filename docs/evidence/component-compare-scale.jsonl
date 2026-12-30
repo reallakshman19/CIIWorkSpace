@@ -1,0 +1,2 @@
+{"elementsPerSide":10000,"components":2,"sourceNodes":10002,"targetNodes":10002,"pairs":10002,"intervals":10000,"fullTargetCoverage":10000,"checks":39998,"ms":4147,"rssMiB":239,"authority":"GEOMETRIC_REVIEW_ONLY"}
+{"elementsPerSide":50000,"components":2,"sourceNodes":50002,"targetNodes":50002,"pairs":50002,"intervals":50000,"fullTargetCoverage":50000,"checks":199998,"ms":8967,"rssMiB":513,"authority":"GEOMETRIC_REVIEW_ONLY"}

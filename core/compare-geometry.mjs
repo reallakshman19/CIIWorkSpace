@@ -43,7 +43,8 @@ export function compareGeometry(a,b,{tolerance=1,angle=2,budget=500000,offset=[0
     // Only complete matching typed footprint; no fitting splits.
     if(Math.abs(L-ll)>tolerance||!(distance(e.a,q.a)<=tolerance&&distance(e.b,q.b)<=tolerance||distance(e.a,q.b)<=tolerance&&distance(e.b,q.a)<=tolerance))continue;
    }
-   covers.push({elementB:q.index,fromMm:a0,toMm:a1,kindA:klass,kindB:other,odA:e.od,odB:q.od,wtA:e.wall,wtB:q.wall,propertyChanged:!equality(geomProps(e),geomProps(q)),orientation:uv<0?'REVERSED':'FORWARD',targetFrom:q.from,targetTo:q.to});
+   const targetAxis=scale(w,1/ll),t0=dot(sub(plus(e.a,scale(u,a0)),q.a),targetAxis),t1=dot(sub(plus(e.a,scale(u,a1)),q.a),targetAxis);
+   covers.push({elementB:q.index,fromMm:a0,toMm:a1,targetFromMm:Math.max(0,Math.min(ll,t0,t1)),targetToMm:Math.min(ll,Math.max(0,t0,t1)),targetLengthMm:ll,kindA:klass,kindB:other,odA:e.od,odB:q.od,wtA:e.wall,wtB:q.wall,propertyChanged:!equality(geomProps(e),geomProps(q)),orientation:uv<0?'REVERSED':'FORWARD',targetFrom:q.from,targetTo:q.to});
   }
   // When independently mapped endpoints identify one whole target member,
   // adjacent tiny projected end slivers from native coordinate quantization
@@ -57,6 +58,10 @@ export function compareGeometry(a,b,{tolerance=1,angle=2,budget=500000,offset=[0
  }
  for(const e of be)if(!coveredB.has(e.index))intervals.push({elementB:e.index,fromB:e.from,toB:e.to,status:'UNMATCHED_B'});
  for(const e of intervals)if(e.status==='GEOMETRY_MATCH'&&e.covers?.some(c=>(coveredB.get(c.elementB)||[]).length>1))e.status='SEGMENTATION_ONLY';
+ // Reverse coverage is measured as a union on the TARGET axis. A tiny
+ // intersection does not establish a fully compared target member.
+ const targetSpans=new Map();for(const row of intervals)if(row.status!=='AMBIGUOUS_OVERLAP')for(const c of row.covers??[]){if(!targetSpans.has(c.elementB))targetSpans.set(c.elementB,[]);targetSpans.get(c.elementB).push({fromMm:c.targetFromMm,toMm:c.targetToMm,elementA:row.elementA})}
+ const targetCoverage=be.map(e=>{const len=distance(e.a,e.b),spans=(targetSpans.get(e.index)??[]).sort((x,y)=>x.fromMm-y.fromMm||x.toMm-y.toMm);let end=0,covered=0,ambiguous=false;for(const q of spans){if(q.fromMm<end-tolerance)ambiguous=true;covered+=Math.max(0,q.toMm-Math.max(end,q.fromMm));end=Math.max(end,q.toMm)}return {elementB:e.index,lengthMm:len,coveredMm:covered,spans,status:ambiguous?'AMBIGUOUS_TARGET_OVERLAP':!spans.length?'UNMATCHED_B':len-covered>tolerance?'PARTIAL_TARGET_COVERAGE':'FULL_TARGET_COVERAGE'}})
  const compPairs=new Map();const axNodes=new Map(a.nodes.map(n=>[n.id,n])),byNodes=new Map(b.nodes.map(n=>[n.id,n]));for(const p of pairs){const ca=axNodes.get(p.nodeA)?.component,cb=byNodes.get(p.nodeB)?.component,k=String(ca)+'|'+String(cb);if(!compPairs.has(k))compPairs.set(k,{componentA:ca,componentB:cb,matchedNodes:0,portCorroborated:0,lineNamesA:new Set(),lineNamesB:new Set()});const g=compPairs.get(k);g.matchedNodes++;if(p.portEvidence?.status==='DIRECTED_PORTS_CORROBORATE')g.portCorroborated++;for(const q of portsA.get(p.nodeA)??[])if(q.lineName)g.lineNamesA.add(q.lineName);for(const q of portsB.get(p.nodeB)??[])if(q.lineName)g.lineNamesB.add(q.lineName)}
  const correspondence=[...compPairs.values()].map(g=>({...g,lineNamesA:[...g.lineNamesA].sort(),lineNamesB:[...g.lineNamesB].sort(),authority:'CORROBORATION_ONLY'}));
  // An unmatched degree-two station between two mutually mapped physical
@@ -67,5 +72,5 @@ export function compareGeometry(a,b,{tolerance=1,angle=2,budget=500000,offset=[0
  for(const n of an){if(forward.has(n.id))continue;const q=na.get(n.id);if(q?.length!==2||q.some(x=>!forward.has(x.neighbor))||q[0].neighbor===q[1].neighbor)continue;const k=stationKey(q.map(z=>({...z,neighbor:forward.get(z.neighbor)}))),c=targetStation.get(k)??[];if(c.length!==1)continue;const m=c[0];relocatedStationCandidates.push({nodeA:n.id,nodeB:m.id,neighborsA:q.map(x=>x.neighbor),neighborsB:nb.get(m.id).map(x=>x.neighbor),sourceEdges:q.map(x=>x.index),targetEdges:nb.get(m.id).map(x=>x.index),aXYZ:n.xyz,bXYZ:m.xyz,delta:sub(m.xyz,xyzA(n)),distanceMm:distance(m.xyz,xyzA(n)),status:'RELOCATED_STATION_REVIEW',authority:'UNCONFIRMED_TOPOLOGY_CANDIDATE'})}
  const targetClaims=new Map();for(const q of relocatedStationCandidates){targetClaims.set(q.nodeB,(targetClaims.get(q.nodeB)??0)+1)}for(const q of relocatedStationCandidates)if(targetClaims.get(q.nodeB)>1){q.status='RELOCATED_STATION_AMBIGUOUS';q.authority='HOLD'}}
 
- return {complete:true,pairs,intervals,unresolved,componentCorrespondence:correspondence,relocatedStationCandidates,checks:checks.n,sourceNodeCount:a.nodes.length,targetNodeCount:b.nodes.length,coverage:{matched:pairs.length,unresolved:unresolved.length},authority:'GEOMETRIC_REVIEW_ONLY',limitations:'Straight collinear intervals and typed whole footprints only; actual bend/special geometry and semantic source data require additional review.'};
+ return {complete:true,pairs,intervals,unresolved,componentCorrespondence:correspondence,relocatedStationCandidates,targetCoverage,checks:checks.n,sourceNodeCount:a.nodes.length,targetNodeCount:b.nodes.length,coverage:{matched:pairs.length,unresolved:unresolved.length},authority:'GEOMETRIC_REVIEW_ONLY',limitations:'Straight collinear intervals and typed whole footprints only; actual bend/special geometry and semantic source data require additional review.'};
 }

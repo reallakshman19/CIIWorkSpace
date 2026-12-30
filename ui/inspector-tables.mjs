@@ -418,6 +418,10 @@ export function renderMappingEvidenceSummary(r){
 
 export function renderRegistrationTable(reg,{title='Independent registration receipt'}={}){
   if(!reg)return '';
+  if(Array.isArray(reg.registrations)){
+    const rows=reg.registrations.map(q=>'<tr><td>'+esc(q.group)+'</td><td>'+esc(q.sourceComponents?.join(', ')??'—')+' → '+esc(q.targetComponents?.join(', ')??'—')+'</td><td>'+badge(q.status,sevTone(q.status))+'</td><td>'+esc(reg.coverage?.find(c=>c.group===q.group)?.matched??'—')+'</td></tr>').join('');
+    return '<details open class="inspector-card"><summary>Independent component registrations</summary><p class="callout">'+esc(reg.status)+' · only reviewed component scopes shown in aligned canvas. Unregistered components remain in unresolved ledger.</p>'+wrapTable(['Group','A → B','Review status','Pairs'],rows,'eng-compact')+reg.registrations.filter(q=>q.accepted).map(q=>renderRegistrationTable(q,{title:'Group '+q.group+' registration'})).join('')+rawJsonDisclosure('Raw component scope receipt',reg)+'</details>';
+  }
   const trans=Array.isArray(reg.translation)?reg.translation.map(v=>fmtNum(v,3)).join(', ')+' mm':'—';
   const rows=[
     ['Accepted',badge(reg.accepted?'YES':'NO',reg.accepted?'good':'hold')],
@@ -435,6 +439,11 @@ export function renderRegistrationTable(reg,{title='Independent registration rec
   '</details>';
 }
 
+export function renderTargetCoverageTable(items){
+ const list=items??[];if(!list.length)return '';
+ const remaining=list.filter(q=>q.status!=='FULL_TARGET_COVERAGE'),rows=remaining.slice(0,100).map(q=>'<tr><td>#'+esc(q.elementB)+'</td><td>'+numSpan(q.lengthMm,'',2)+'</td><td>'+numSpan(q.coveredMm,'',2)+'</td><td>'+badge(q.status,'warn')+'</td></tr>').join('');
+ return '<details class="inspector-card"><summary>Target coverage ('+(list.length-remaining.length)+' full / '+remaining.length+' review)</summary>'+wrapTable(['Target member','Length mm','Covered mm','Status'],rows,'eng-compact')+'<p class="muted">Complete reverse coverage is required for whole-member review; see interval CSV for every target row.</p></details>';
+}
 export function renderRelocatedTable(items){
   const list=items??[];
   if(!list.length)return '<details class="inspector-card"><summary>Relocated station proposals (0)</summary><p class="muted compact-note">None detected.</p></details>';
@@ -479,7 +488,7 @@ export function renderUnassessedTable(items){
   const list=items??[];
   if(!list.length)return '<details class="inspector-card"><summary>Unassessed ('+list.length+')</summary><p class="muted compact-note">None.</p></details>';
   const rows=list.slice(0,100).map(u=>{
-    const tgt=u.node??(u.nodeA!=null?u.nodeA+'→'+u.nodeB:u.elementA!=null?'#'+u.elementA:'—');
+    const tgt=u.node??(u.nodeA!=null?u.nodeA+'→'+u.nodeB:u.elementA!=null?'A #'+u.elementA:u.elementB!=null?'B #'+u.elementB:'—');
     const detail=u.detail??u.field??(u.records?u.records.length+' records':u.status??'—');
     return '<tr><td>'+badge(u.kind??'UNASSESSED','warn')+'</td><td>'+esc(tgt)+'</td><td>'+esc(detail)+'</td></tr>';
   }).join('');
@@ -493,6 +502,8 @@ export function renderMethodCReceipt(r){
   const summaryRows=[
     ['Status',badge(r.status??'—',sevTone(r.status))],
     ['Confirmed pairs',r.pairs?.length??0],
+    ['Active overlay scope',esc(r.activeComponent??'—')],
+    ['Other/unregistered manual pairs',r.pairs?.filter(p=>p.registrationScope==='UNREGISTERED_COMPONENT_REVIEW').length??0],
     ['Semantic diffs',r.semantic?.changes?.length??0],
     ['Near candidates',r.candidates?.nearSourceCount??'—'],
     ['Collision targets',r.candidates?.collisionTargets?.length??0],

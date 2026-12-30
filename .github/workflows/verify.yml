@@ -17,12 +17,14 @@ jobs:
       - run: python3 fixtures/restore.py
       - run: npm test
       - run: node tests/native-v14-scale.mjs
+      - run: node tests/component-compare-scale.mjs
       - run: npm install --no-save --package-lock=false playwright
       - run: npx playwright install --with-deps chromium
       - run: node tests/static-browser-smoke.mjs
       - run: node tests/pipeline-workspace-browser.mjs
       - run: node tests/unified-review-browser.mjs
       - run: node tests/native-v14-topofix-browser.mjs
+      - run: node tests/component-compare-browser.mjs
       - name: Compare cold and warm tabs against exact deployed baseline
         run: |
           set -o pipefail
