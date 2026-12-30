@@ -11,7 +11,7 @@ pair confirmations are required. Only existing unique native V14 metric Y-up typ
 14 (+Y) slots with identical raw stiffness/gap and no CNODE are admitted. Changes
 are restricted to friction. No source-absent deletion, new slot, pointer reassignment,
 guide, anchor, rigid, fitting, hanger, other law or orientation conversion.
-Only ASCII text and target-preservable line endings are admitted.
+Only ASCII text with uniform LF or CRLF in each original is admitted; target bytes are preserved.
 
 UI: Transfer → choose reviewed pairs → Native restraint fields → Generate reviewed
 preview → select eligible friction rows separately → confirm common +Y and physical
@@ -43,3 +43,38 @@ A5190→B1115 target pointer 74 slot 1; A4560→B1000 target pointer 121 slot 1.
 Both 0→0.30. Target preimage SHA abfa3ffc9281fe75d4170b2d885d554cb1f120dadedae7c7ab609548b63cc060;
 two-token candidate SHA 34807ed5077d81c807f9a73fb9e8cb811bf977c2583514590869eb8c58d9c07c.
 The terminal anchor is not in the selected scope.
+
+## Stage 2 authority remediation (PR #11)
+The worker issues a unique preview identity on each transfer preview and records
+it in a private current-issuance store per mapping method. The receipt digest
+binds it, the exact mapping, revisions, direction, reviewed selection and rows.
+Refreshing the preview or invalidating/replacing the map revokes the earlier
+approval, even for byte-identical input. The copy request must match the current
+issued digest and the worker's rebuilt read-only ledger. Invalidation/reissuance
+during the final asynchronous receipt digest also prevents delivery. UI monotonic
+review and copy revisions prevent clear/reselect of identical controls from
+reviving an in-flight or previous download. A standalone helper no longer
+exports an executable postimage builder; the byte construction lives privately
+behind the worker authority closure. An isolated factory/receipt is not the
+actual worker's authority.
+
+Raw restraint actions remain visible even if native copy is held. The native-copy
+eligibility data distinguishes profile/carrier admission and signed-axis evidence.
+For a registered component pair, compare the rotation of signed +Y against +Y,
+with a fixed conservative **0.01 degree numeric consistency bound** (not a
+physical or engineering tolerance). Reject an opposed/oblique or invalid rotation,
+incompatible registration, or Method C pair outside its registered XYZ bounds.
+A/C reconciliation carries both source-bound registration witnesses and cannot
+discard a contradictory applicable transform. A manual pair without registration
+still requires separate explicit physical identity and independent common-global
++Y confirmation; a numerically consistent transform does not qualify either.
+There is no generic acknowledgement override of a contradictory registration:
+resolve the mapping/registration and issue a fresh reviewed preview instead.
+
+Both originals must be admitted native V14 Y-up with matching units and ASCII,
+each with uniform LF or CRLF (the files can differ in their uniform convention);
+mixed endings or bare CR in **either** file and non-ASCII/BOM are held. The
+target's exact terminators are preserved. V11/V11 and mixed V11/V14 remain
+read-only proposal ledgers; no actionable native friction copy rows appear.
+No change to anchor/guide, pointer, geometry, stiffness, gap, raw names or other
+restraint fields. Licensing/owner/CAESAR qualification remain separate.

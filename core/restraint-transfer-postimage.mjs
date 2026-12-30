@@ -1,58 +1,72 @@
-// Bounded reviewed transfer candidate. Never allocate a pointer, change topology,
-// copy a restraint block, infer a deletion, change a type or transform an axis.
-// The worker supplies a freshly rebuilt preview from its current mapping authority.
-import {inspectNativeProfile,parseSections,shaText} from './native-profile.mjs';
-import {restraintIndex} from './restraint-transfer-review.mjs';
-const need=(condition,message)=>{if(!condition)throw Error(message)};
+// Read-only eligibility and signed-frame review for the bounded native copy.
+// The actual postimage builder is PRIVATE to the worker transfer authority.
+import {parseSections} from './native-profile.mjs';
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-const pairKey=(a,b)=>JSON.stringify([a,b]);
+const ascii=t=>/^[\x09\x0A\x0D\x20-\x7E]*$/.test(t);
+const uniform=t=>{const p=parseSections(t);return p.lines.join(p.eol)===t&&!/\r(?!\n)/.test(t)};
+const hold=(reason,detail={})=>({eligible:false,reason,...detail});
+const allow=(reason,detail={})=>({eligible:true,reason,...detail});
+export function frictionNativeScope(a,b,textA,textB){
+ if(!a.ok||!a.geometryOk||!b.ok||!b.geometryOk||a.profile!=='V14'||b.profile!=='V14'||a.izup!==0||b.izup!==0||!same(a.units,b.units))return hold('Only matching admitted native V14 Y-up metric files are qualified');
+ if(!ascii(textA)||!ascii(textB))return hold('Non-ASCII CII not qualified');
+ if(!uniform(textA)||!uniform(textB))return hold('Mixed or unsupported source or target line endings not qualified');
+ return allow('Matching admitted ASCII V14, common units and Y-up; uniform LF or CRLF per file');
+}
+// An observed registration may veto a native copy; it never proves physical
+// identity. No registration means explicit independent owner confirmation is
+// still required. A contradictory registration must be resolved by remapping,
+// not overridden by the two generic acknowledgement booleans.
+const MAX_AXIS_DEVIATION_DEG=0.01;
+const finite3=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
+const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+function rotationReview(r,method){
+ const m=r?.rotation;
+ if(!Array.isArray(m)||m.length!==3||!m.every(finite3)||m.some((row,i)=>m.some((col,j)=>Math.abs(dot(row,col)-(i===j?1:0))>1e-6)))return hold(method+' registration has no admissible rotation');
+ const axis=m.map(row=>row[1]),deviationDeg=Math.acos(Math.max(-1,Math.min(1,axis[1])))*180/Math.PI,detail={method,projectedPositiveY:axis,deviationDeg,maxDeviationDeg:MAX_AXIS_DEVIATION_DEG};
+ if(deviationDeg>MAX_AXIS_DEVIATION_DEG)return hold(method+' signed +Y registration contradicts common global +Y; resolve the registration before native copy',detail);
+ return allow(method+' numeric signed +Y consistent; independent physical review still required',detail);
+}
+const applies=(r,a,b)=>r?.sourceComponent===a.component&&r?.targetComponent===b.component;
+function methodCReview(e,a,b,selected){
+ const r=e?.transform,hasRegistration=(e?.anchorCount??0)>0||!!r||!!e?.error;
+ if(!hasRegistration)return allow('No registered transform; manual independent common +Y review required');
+ if(!applies(r,a,b)){
+  if(selected)return hold('Method C pair is outside a valid registered component scope; resolve registration before native copy');
+  return allow('Method C registration belongs to another component scope');
+ }
+ if(e.error||r.numericFitAcceptable===false||!finite3(r.translation))return hold('Method C registration is incomplete or anchor fit conflicts; resolve registration before native copy');
+ const axis=rotationReview(r,'Method C');if(!axis.eligible)return axis;
+ const tolerance=e.tolerance??{x:100,y:100,z:100},tol=['x','y','z'].map(k=>Number(tolerance[k])),residual=b.xyz.map((v,i)=>v-dot(r.rotation[i],a.xyz)-r.translation[i]);
+ if(!tol.every(v=>Number.isFinite(v)&&v>=0&&v<=100000)||!finite3(residual)||residual.some((v,i)=>Math.abs(v)>tol[i]+1e-9))return {...axis,eligible:false,reason:'Method C pair is outside its registered XYZ tolerance; resolve geometric conflict before native copy',residual,tolerance:tol};
+ return {...axis,residual,tolerance:tol};
+}
+function methodAReview(registration,a,b,selected){
+ if(!registration)return allow('Method A has no registered rotation; independent common +Y review required');
+ const rows=registration.registrations??[registration],scope=rows.filter(r=>applies(r,a,b));
+ if(!scope.length)return selected?hold('Method A pair is outside a registered component scope'):allow('Method A registration belongs to another component scope');
+ if(scope.length!==1||scope[0].accepted!==true)return hold('Method A registration is ambiguous or held');
+ return rotationReview(scope[0],'Method A');
+}
+// Reconciliation carries only the trusted, scope-specific registration facts
+// (not its parent ledgers). The worker authenticates both parents at issuance.
+export function frictionRegistrationEvidence(a,c){
+ return {A:a.registration??null,C:{anchorCount:c.anchors?.length??0,transform:c.transform??null,error:c.error??null,tolerance:c.parameters?.tolerance??null}};
+}
+export function frictionAxisReview(mapping,pair,a,b){
+ if(mapping.method==='A')return methodAReview(mapping.registration,a,b,true);
+ if(mapping.method==='C')return methodCReview({anchorCount:mapping.anchors?.length??0,transform:mapping.transform,error:mapping.error,tolerance:mapping.parameters?.tolerance},a,b,true);
+ if(mapping.method==='RECONCILE'){
+  const e=mapping.frictionRegistrationEvidence;if(!e)return hold('Missing reconciled signed-axis provenance');
+  const origins=pair.origins??[];
+  const checks=[methodAReview(e.A,a,b,origins.includes('A')),methodCReview(e.C,a,b,origins.includes('C'))],failed=checks.find(x=>!x.eligible);
+  return failed?hold(failed.reason,{checks}):allow('Reconciled registered scopes contain no signed-axis contradiction; explicit owner review required',{checks});
+ }
+ return hold('Unknown mapping method');
+}
 export function frictionCandidates(preview){
- return (preview?.rows??[]).filter(r=>r.property==='nodeRestraints'&&r.proposed?.sameNative===true).flatMap(r=>
+ if(preview?.sourceProfile!=='V14'||preview?.targetProfile!=='V14'||preview?.nativeCopyScope?.eligible!==true)return [];
+ return (preview.rows??[]).filter(r=>r.property==='nodeRestraints'&&r.proposed?.sameNative===true&&r.proposed.nativeCopy?.eligible===true).flatMap(r=>
   (r.proposed.actions??[]).filter(a=>a.status==='CONDITIONAL_EXISTING_SLOT_CHANGE'&&same(a.changedFields,['friction'])).map(a=>({
    sourceNode:r.source.node,targetNode:r.target.node,from:a.target.friction,to:a.source.friction,pointer:a.target.pointer,slot:a.target.slot
   })));
-}
-export async function buildFrictionPostimage(a,b,preview,{previewSha,selectedPairs,commonGlobalAxesReviewed,acknowledged}={}){
- need(preview?.receiptSha256===previewSha&&preview?.write_authority==='NONE','Exact current reviewed preview required');
- need(commonGlobalAxesReviewed===true&&acknowledged===true,'Explicit physical mapping and common global +Y direction review required');
- need(Array.isArray(selectedPairs)&&selectedPairs.length>0&&selectedPairs.length<=60000,'Select at least one explicitly reviewed friction pair');
- const forward=preview.direction==='A_TO_B',source=forward?a:b,target=forward?b:a;
- need(await shaText(source)===preview.fromSha&&await shaText(target)===preview.toSha,'Stale source/target revision');
- const S=inspectNativeProfile(source),T=inspectNativeProfile(target);
- need(S.ok&&S.geometryOk&&T.ok&&T.geometryOk&&S.profile==='V14'&&T.profile==='V14'&&S.izup===T.izup&&same(S.units,T.units)&&S.izup===0,'Only matching admitted native V14 Y-up metric files are qualified');
- // Text writer must preserve original byte representation; mixed endings and
- // non-ASCII input are not qualified by the browser text intake contract.
- need(/^[\x09\x0A\x0D\x20-\x7E]*$/.test(target)&&/^[\x09\x0A\x0D\x20-\x7E]*$/.test(source),'Non-ASCII CII not qualified');
- const section=parseSections(target);need(section.lines.join(section.eol)===target,'Mixed line endings not qualified'); 
- const si=restraintIndex(S),ti=restraintIndex(T),candidates=new Map(frictionCandidates(preview).map(x=>[pairKey(x.sourceNode,x.targetNode),x]));
- const usedSource=new Set(),usedTarget=new Set(),changes=[],offsets=new Map();let cursor=0;
- const header=section.headers.get('RESTRANT');need(Number.isInteger(header),'Missing restraint section');
- for(let line=0;line<section.lines.length;line++){offsets.set(line,cursor);cursor+=section.lines[line].length+section.eol.length;}
- for(const p of selectedPairs){
-  need(typeof p?.sourceNode==='string'&&typeof p?.targetNode==='string'&&p.confirmed===true&&!usedSource.has(p.sourceNode)&&!usedTarget.has(p.targetNode),'Duplicate or unreviewed selection');
-  const c=candidates.get(pairKey(p.sourceNode,p.targetNode));need(c,'Selection outside qualified friction-only scope');
-  const s=(si.get(c.sourceNode)??[]).filter(x=>x.type===14),t=(ti.get(c.targetNode)??[]).filter(x=>x.type===14);
-  need(s.length===1&&t.length===1,'Ambiguous restraint slot');const x=s[0],y=t[0];
-  need(x.cnode===null&&y.cnode===null&&same(x.cos,[0,1,0])&&same(y.cos,[0,1,0])&&x.incidentOwner&&y.incidentOwner&&x.ownerElements.length===1&&y.ownerElements.length===1&&x.physical&&y.physical&&x.stiffness===y.stiffness&&x.gap===y.gap&&x.friction===c.to&&y.friction===c.from&&x.friction>=0&&y.friction>=0&&x.friction!==y.friction&&y.pointer===c.pointer&&y.slot===c.slot,'Native slot no longer matches exact reviewed friction evidence');
-  const line=header+1+(y.pointer-1)*24+(y.slot-1)*4,start=2+13*4,before=section.lines[line];
-  need(before===y.rawRows[0]&&before.slice(start,start+13)===y.rawFields[4]&&x.rawFields[4].length===13,'Native fixed-field witness mismatch');
-  const offset=offsets.get(line)+start;
-  changes.push({sourceNode:c.sourceNode,targetNode:c.targetNode,pointer:y.pointer,slot:y.slot,line:line+1,byteOffset:offset,oldToken:y.rawFields[4],newToken:x.rawFields[4],from:y.friction,to:x.friction});
-  usedSource.add(c.sourceNode);usedTarget.add(c.targetNode);
- }
- changes.sort((x,y)=>x.byteOffset-y.byteOffset);
- let output='',pos=0;for(const x of changes){need(x.byteOffset>=pos&&target.slice(x.byteOffset,x.byteOffset+13)===x.oldToken,'Overlapping/stale edit');output+=target.slice(pos,x.byteOffset)+x.newToken;pos=x.byteOffset+13;}output+=target.slice(pos);
- const Q=inspectNativeProfile(output);need(Q.ok&&Q.geometryOk&&same(Q.counts,T.counts)&&same(Q.elements,T.elements)&&same(Q.nodes,T.nodes)&&same(Q.frames,T.frames)&&same(Q.seeds,T.seeds)&&same(Q.units,T.units),'Postimage structural invariant failed');
- const qi=restraintIndex(Q),bySlot=new Map(changes.map(x=>[pairKey(x.pointer,x.slot),x]));let matched=0;
- need(qi.size===ti.size,'Restraint inventory changed');
- for(const [node,records] of ti){const after=qi.get(node);need(after?.length===records.length,'Restraint count/identity changed');
-  for(let i=0;i<records.length;i++){const r=records[i],q=after[i],c=bySlot.get(pairKey(r.pointer,r.slot));if(!c){need(same(r,q),'Unrelated restraint changed');continue;}
-   const intended=structuredClone(r);intended.friction=c.to;intended.rawFields[4]=c.newToken;const j=2+13*4;intended.rawRows[0]=r.rawRows[0].slice(0,j)+c.newToken+r.rawRows[0].slice(j+13);
-   need(same(intended,q),'Restored restraint slot differs from exact intended postimage');matched++;
-  }
- }
- need(matched===changes.length,'Missing native postimage witness');
- let restored='',prev=0;for(const x of changes){restored+=output.slice(prev,x.byteOffset)+x.oldToken;prev=x.byteOffset+13;}restored+=output.slice(prev);need(restored===target,'Undo not byte-exact');
- const receipt={schema:'cii-friction-transfer-review-copy-v1',status:'REVIEW_COPY_ONLY',write_authority:'NEW_COPY_ONLY_NOT_ENGINEERING_RELEASE',sourceSha:preview.fromSha,targetSha:preview.toSha,previewSha,mappingReceiptSha:preview.mappingReceiptSha,direction:preview.direction,changes,suppressed:frictionCandidates(preview).length-changes.length,postSha256:await shaText(output),undoSha256:await shaText(restored),originalUnchanged:true,output_text:output};
- return {...receipt,receiptSha256:await shaText(JSON.stringify(receipt))};
 }
