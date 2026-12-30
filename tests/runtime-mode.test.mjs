@@ -1,0 +1,2 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {loopbackRuntime,requireLoopbackRuntime} from '../core/runtime-mode.mjs';
+test('hosted runtime refuses any model POST to remote origin',()=>{for(const location of [{protocol:'https:',hostname:'reallakshman19.github.io'},{protocol:'http:',hostname:'example.org'},{protocol:'https:',hostname:'localhost'}]){assert.equal(loopbackRuntime(location),false);assert.throws(()=>requireLoopbackRuntime(location),/No input was uploaded/)}assert.equal(loopbackRuntime({protocol:'http:',hostname:'127.0.0.1'}),true)});

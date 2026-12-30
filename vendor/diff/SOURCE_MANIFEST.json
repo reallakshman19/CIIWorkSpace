@@ -1,0 +1,193 @@
+{
+  "version": "0.5.1",
+  "original_v0.5.0_zip_sha256": "d10c270c0abadb5296a6c9a252e988b6597f32e33332db1eb8be87e123a7cb57",
+  "compiled_wasm_sha256": "255762b42cf7d0bf60acb90a4f795dcae8c458a90d4f80e50529397e590fbd7b",
+  "qualification": "11 Rust tests, 36 WASM cases / 352 checks, 6 exact Node/Web/Chromium receipts; read-only HOLD",
+  "files": [
+    {
+      "path": "Cargo.lock",
+      "sha256": "5c7af8beef7505afe0fbc6b8b7cf1b28bb71dcb79eaa839f5071699982a05e5a",
+      "bytes": 8236
+    },
+    {
+      "path": "Cargo.toml",
+      "sha256": "683a6a742a3bd75db014e2c471864e5ec57a0b6aa9c1cf2fe3553c77a892145e",
+      "bytes": 603
+    },
+    {
+      "path": "Launch_Local_Preview.cmd",
+      "sha256": "0111177fba4245a65145c516456468bcb58f6aad901bf0fdaeae5208412e9689",
+      "bytes": 158
+    },
+    {
+      "path": "QUALIFICATION.md",
+      "sha256": "94d94cd98a05bad34e3bf755cf12a45c5d9a7f5290510c0da6071fb12aa4f82e",
+      "bytes": 13612
+    },
+    {
+      "path": "README.md",
+      "sha256": "e14e6240357681fad95d76fd506e50dff90efa0c035bba50ff9edf23a29e2c7d",
+      "bytes": 3811
+    },
+    {
+      "path": "WORK_QUEUE.md",
+      "sha256": "5d9661bd81351e20c824a60a799ea29650f72dca4c496e1abb13448abf540cd0",
+      "bytes": 1929
+    },
+    {
+      "path": "demo/compare-worker.js",
+      "sha256": "9f0f4f5429494e52d4ceafb1a41075eaa632db6b8447415d35c5a3ed8f6f6370",
+      "bytes": 480
+    },
+    {
+      "path": "demo/index.html",
+      "sha256": "4853c135021ad640b3128dc56af3d9afd03bde4532967fd10ef45444d643cf0b",
+      "bytes": 22470
+    },
+    {
+      "path": "examples/independent_audit.rs",
+      "sha256": "2cb45ee71b87e68bc66df2c908a73133f296a20af4f73249200f4b642938136a",
+      "bytes": 2109
+    },
+    {
+      "path": "launch_preview.py",
+      "sha256": "2559436a357a0ec1fb428f3bd37eeb491c636e4f5b37282ed68931249125a268",
+      "bytes": 1239
+    },
+    {
+      "path": "pkg/cii_wasm_diff.d.ts",
+      "sha256": "bf5fc666222a443e678f7c47ede8b27efd9fddf57a707338ee99056bdaa247bb",
+      "bytes": 2950
+    },
+    {
+      "path": "pkg/cii_wasm_diff.js",
+      "sha256": "51ef5f71ce07144def0f71ffc7d87647099d9b20cc91cd411360bc4334a6b49b",
+      "bytes": 15586
+    },
+    {
+      "path": "pkg/cii_wasm_diff_bg.wasm",
+      "sha256": "255762b42cf7d0bf60acb90a4f795dcae8c458a90d4f80e50529397e590fbd7b",
+      "bytes": 1016121
+    },
+    {
+      "path": "pkg/cii_wasm_diff_bg.wasm.d.ts",
+      "sha256": "f44e6ea69da95bc6bc6bc639d0476cb05f0ab630d82fe63fd76610cf5ba08aba",
+      "bytes": 1240
+    },
+    {
+      "path": "pkg-node/cii_wasm_diff.d.ts",
+      "sha256": "4a4ef6a0069db2d56a0c91635cb7420e9de82b00e9d4233909a70002dd096a6f",
+      "bytes": 767
+    },
+    {
+      "path": "pkg-node/cii_wasm_diff.js",
+      "sha256": "12804eb51750db891cf1da6fc920b053067f9bbf0b1d5260514c4a1bc7f8a170",
+      "bytes": 12229
+    },
+    {
+      "path": "pkg-node/cii_wasm_diff_bg.wasm",
+      "sha256": "255762b42cf7d0bf60acb90a4f795dcae8c458a90d4f80e50529397e590fbd7b",
+      "bytes": 1016121
+    },
+    {
+      "path": "pkg-node/cii_wasm_diff_bg.wasm.d.ts",
+      "sha256": "f44e6ea69da95bc6bc6bc639d0476cb05f0ab630d82fe63fd76610cf5ba08aba",
+      "bytes": 1240
+    },
+    {
+      "path": "qualification-input-hashes.json",
+      "sha256": "11b456da572c4c7dd671badd10bb84ff57c0f1a5f98cd0c617e3f2ede75c81cf",
+      "bytes": 551
+    },
+    {
+      "path": "qualify_benchmarks.mjs",
+      "sha256": "ddc45a8e910eb72bf89ff2f9416a4fafb81eaf76cae42507176e1144f11c4663",
+      "bytes": 10408
+    },
+    {
+      "path": "rust-toolchain.toml",
+      "sha256": "67c1094c9efa963a23baa9fcdc8bc3ee64f13b998aa7a0fe77e3b296a4b363ef",
+      "bytes": 89
+    },
+    {
+      "path": "scale_benchmark.mjs",
+      "sha256": "e4fd76cef6457fe80c468a6471a9be91b3d0ec347ffff8c0e0487902fe4ebd16",
+      "bytes": 3003
+    },
+    {
+      "path": "src/compare.rs",
+      "sha256": "32382623ad7fcfab9dd9c01b23148f6b2007157e629a7218ecea0fc0bafbea20",
+      "bytes": 52863
+    },
+    {
+      "path": "src/fixed_width.rs",
+      "sha256": "0150d0db8e6db14f06fa2e2ed54c328d482e8898087410c02f5f04815c3d7eb1",
+      "bytes": 7917
+    },
+    {
+      "path": "src/lib.rs",
+      "sha256": "8ca6a4ca37c2d4f37e0fc67fb257ef9b2e1c9b0e0ed0ba0c35515e1bbca790a1",
+      "bytes": 6596
+    },
+    {
+      "path": "src/mapping.rs",
+      "sha256": "42c602bf4d1710a9666aa26d0f0cac328fc0972a8a95f41b3a6c348ddf73de22",
+      "bytes": 67034
+    },
+    {
+      "path": "src/parser.rs",
+      "sha256": "438cef173bc50ec80cb568a794a1aa04f02b46563883c003e265f702b2536e43",
+      "bytes": 20139
+    },
+    {
+      "path": "src/rules.rs",
+      "sha256": "b35996837e46cf14c59ca7e640e6030c9358e8307a04dbb928c6ce120f5ac9db",
+      "bytes": 24733
+    },
+    {
+      "path": "src/scoring.rs",
+      "sha256": "5f161902dd99da9ec1f507e68395f5a87d8dc6e890f2a67f3b06e80af833e5cb",
+      "bytes": 9167
+    },
+    {
+      "path": "src/semantic.rs",
+      "sha256": "434f61d47e121105dcd3624aee1a6eebd32ad7f51f48d9d8c2d1235e99a48f36",
+      "bytes": 10192
+    },
+    {
+      "path": "src/transfer.rs",
+      "sha256": "cfc63c656734e50934bd672636db57e7a90f3f3561a0d4ab40bbf988f60ace82",
+      "bytes": 10100
+    },
+    {
+      "path": "tests/bm_cii_benchmark.rs",
+      "sha256": "12ec689d0bdceb756e364de4720a740d0c3190f54e89b88779bd42c354c19aa2",
+      "bytes": 17926
+    },
+    {
+      "path": "tests/corrective_safety.rs",
+      "sha256": "1ed9a69b654158efa7729e9cfcdf3e83533e78795f6dd66f973c806dcb4ff526",
+      "bytes": 4106
+    },
+    {
+      "path": "tests/fixtures/corrective/SYN_gang_duplicate_changed.CII",
+      "sha256": "ffef8116526a29ae64faa5de342aa94ef42e4b7dfc3e8f9b113c296ac1dafdf4",
+      "bytes": 5130
+    },
+    {
+      "path": "tests/fixtures/corrective/SYN_gang_source.CII",
+      "sha256": "09ea2b78f5ce0813d54878de164967fcb4844a9e9ae469c1910d50c14d6f0e95",
+      "bytes": 3178
+    },
+    {
+      "path": "tests/fixtures/corrective/SYN_parallel_reordered.CII",
+      "sha256": "8355e9becc8ae7d7da6e7fba1f6236536da444254fe1d449392565724738ba79",
+      "bytes": 3179
+    },
+    {
+      "path": "tests/fixtures/corrective/SYN_parallel_source.CII",
+      "sha256": "e07ac7bd3dbddf3a7e498e1ebaae091d09ad7afe6c3285d2abca2d7e515a5d26",
+      "bytes": 3178
+    }
+  ]
+}

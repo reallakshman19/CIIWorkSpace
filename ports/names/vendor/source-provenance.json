@@ -1,0 +1,43 @@
+{
+  "repo": "https://github.com/reallakshman19/XML_Compare_Utilities",
+  "commit": "01a6ce57a36b97d1c7be60628d7eebf5b931c268",
+  "pathPrefix": "tabs/cii-workspace/cii-fnr-vnext/",
+  "files": {
+    "normal/plan.js": {
+      "blob": "2c12781a5bc633b8a6e557f3362665593e8f2253"
+    },
+    "ui/writer.js": {
+      "blob": "15e383e8f03ad7028fa7c01063cea19f15d4d298"
+    },
+    "ui/nodal-transfer.js": {
+      "blob": "49e28ef6a67090697039a21eff582fda0d337f57"
+    },
+    "ui/nodal-panel.js": {
+      "blob": "38e28c42105548d8e5352dd43043b008e4252aab"
+    },
+    "ui/normal-node-closure.js": {
+      "blob": "1931cfc53246c3e675fab2383557f4726ff5bc48"
+    },
+    "ui/source-provenance.js": {
+      "blob": "40b4b2c075407ea43f721d6ad48c98366251a9a7"
+    },
+    "ui/csv-resolver.js": {
+      "blob": "17e139cc77d6be226eb642d6271ea10fe5a00200"
+    },
+    "ui/nonconflict-review.js": {
+      "blob": "59d02296756de27c9eab9c21e0f2f58a7e8399d0"
+    },
+    "ui/physical.js": {
+      "blob": "a0a5d5e1cf6f9c7e7bf4be51073518a2f85f618f"
+    },
+    "normal/branch-scope.js": {
+      "blob": "02732a205b573fb001977ed16f06fb448d64aec0"
+    },
+    "ui/line-node-admission.js": {
+      "blob": "eab1fe668578ebfd6bdccc7ab8170b4f168318e2"
+    },
+    "ui/config-policy.js": {
+      "blob": "ce158d28b2abb62f208c7ca98ab0bef3db0dafe4"
+    }
+  }
+}

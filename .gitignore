@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+node_modules/
+benchmarks/private/
+benchmarks/compare-source/
+benchmarks/method-c/
+benchmarks/converter-owner/
+evidence/

@@ -1,0 +1,177 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import fs from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {
+  SOURCE_REVISION,SAMPLE_TABLE_1,SAMPLE_TABLE_2,SAMPLE_TABLE_3,SAMPLE_TABLE_1_MULTISHEET,
+  SAMPLE_TABLE_2_PASTE_MULTISHEET,SAMPLE_TABLE_3_PASTE_MULTISHEET,parseListPastes,
+  buildPipelineReview,getReviewedXml,buildReviewCanvasModel,reviewEvidence,pipelineConverterInput,
+  sendPipelineToConverter,createConfiguration
+} from '../ports/pipeline/core.mjs';
+import {mount} from '../ports/pipeline/index.mjs';
+const sourceDir=new URL('../ports/pipeline/',import.meta.url);
+const source=(s)=>new URL('source/tabs/pipeline-3d-model/pipeline-3d-model-'+s+'.js',sourceDir).href;
+const gradeRaw=()=>parseListPastes({table1Text:SAMPLE_TABLE_1_MULTISHEET,table2Paste:SAMPLE_TABLE_2_PASTE_MULTISHEET,table3Paste:SAMPLE_TABLE_3_PASTE_MULTISHEET});
+const positiveValues={profileId:'normal-metallic',jobName:'SYNTHETIC-TEST',issueNo:'A',caesarVersion:'14.00',branchName:'B1',lineNo:'LINE-1',
+  outsideDiameterMm:100,wallThickness:6,materialNumber:106,corrosionAllowance:0,insulationThickness:0,insulationDensity:0,
+  fluidDensity:100,hydroPressure:15,pressure1:10,temperature1:120,bendScreeningEnabled:false,
+  emitToInputXml:true,screeningOnlyAcknowledged:true,normalFittingPolicyId:'normal-standard-elbow',normalRadiusD:1.5};
+const positiveInput={table1Text:'START\t100\t200\t0\nEND\t110\t200\t0',table2Text:'0\t1\n10\t2',
+  table3Text:'PM-001\t0\t0',engineeringValues:positiveValues,sourceReference:'Synthetic explicitly specified test only'};
+test('pinned upstream source dependency files are byte-identical or documented adaptations',()=>{
+  const manifest=JSON.parse(fs.readFileSync(new URL('source-provenance.json',sourceDir),'utf8'));
+  assert.equal(manifest.revision,SOURCE_REVISION);
+  for(const [path,v] of Object.entries(manifest.paths)){
+    const sha=createHash('sha256').update(fs.readFileSync(new URL('source/'+path,sourceDir))).digest('hex');
+    assert.equal(sha,typeof v==='string'?v:v.adoptedSha256,path);
+  }
+  assert.equal(Object.keys(manifest.paths).length,102);
+  assert.equal(typeof mount,'function');
+});
+test('actual upstream three-table sample generates 63 review coordinates and gates unqualified engineering export',()=>{
+  const input={table1Text:SAMPLE_TABLE_1,table2Text:SAMPLE_TABLE_2,table3Text:SAMPLE_TABLE_3};
+  const before=JSON.stringify(input),r=buildPipelineReview(input);
+  assert.equal(JSON.stringify(input),before);
+  assert.equal(r.output.coordinateRows.length,63);
+  assert.deepEqual([r.output.coordinateRows[0].x,r.output.coordinateRows[0].y,r.output.coordinateRows[0].z],[301614820,2038115000,231320]);
+  assert.equal(r.exportAllowed,false);
+  assert.equal(r.output.xmlText,'');
+  assert.throws(()=>getReviewedXml(r),/HOLD/);
+  assert.throws(()=>pipelineConverterInput(r),/HOLD/);
+  assert.equal(reviewEvidence(r).authority,'REVIEW_ONLY');
+});
+test('actual source multisheet _LIST profile: 10 grade rows, 30 review nodes, source TABLE_2 grade Z authority',()=>{
+  const raw=gradeRaw(),before=JSON.stringify(raw);const r=buildPipelineReview({mode:'profile',table1Text:SAMPLE_TABLE_1_MULTISHEET,profileRaw:raw});
+  assert.equal(JSON.stringify(raw),before);
+  const d=r.output.diagnostics;
+  assert.equal(r.output.coordinateRows.length,30);
+  assert.equal(d.elevationAuthority,'TABLE_2');
+  assert.equal(d.table2Rows,10);assert.equal(d.table3LengthRows,4);assert.equal(d.table3DepthRows,2);assert.equal(d.table3MarkerRows,4);
+  assert.ok(Math.abs(d.stationSlope-1)<.001);assert.ok(d.stationResidual<.05);
+  assert.ok(r.output.combined.every(x=>x.z===x.grade));
+  assert.ok(r.warnings.some(x=>x.code==='grade_profile_extrapolated'));
+  assert.ok(r.output.coordinateText.includes('PMS-001'));assert.ok(r.output.coordinateText.includes('PMS-004'));
+  assert.ok(r.output.table2XText.includes('13+621.6'));assert.ok(r.output.table3XText.includes('1.5M'));
+  assert.equal(r.exportAllowed,false);
+  const canvas=buildReviewCanvasModel(r.output);assert.equal(canvas.izup,1);assert.equal(canvas.nodes.length,30);
+  assert.deepEqual(canvas.nodes[0].xyz,[r.output.coordinateRows[0].x,r.output.coordinateRows[0].y,r.output.coordinateRows[0].z]);
+});
+test('source Table3 depth text changes names without changing any global XYZ, Table2 grade edits change Z',()=>{
+  const raw=gradeRaw();const build=profileRaw=>buildPipelineReview({mode:'profile',table1Text:SAMPLE_TABLE_1_MULTISHEET,profileRaw});
+  const original=build(raw),marker=build({...raw,table3b:raw.table3b.replace('1.5M','2.0M')}),grade=build({...raw,table2a:raw.table2a.replace('240.17','241.17')});
+  const xyz=r=>r.output.coordinateRows.map(p=>[p.x,p.y,p.z]);
+  assert.deepEqual(xyz(marker),xyz(original));
+  assert.ok(marker.output.coordinateText.includes('2.0M START'));
+  assert.notDeepEqual(xyz(grade),xyz(original));
+});
+test('explicit synthetic straight pipeline source gate READY, no missing properties invented; shared converter receives absolute coordinates, names and full ledger',async()=>{
+  const r=buildPipelineReview(positiveInput);
+  assert.equal(r.output.configurationPlan.ready,true);
+  assert.equal(r.output.orchestration.ready,true);
+  assert.equal(r.exportAllowed,true,JSON.stringify(r.blockers));
+  const xml=getReviewedXml(r);
+  assert.match(xml,/<CAESARII[^>]+VERSION="14.00"/);
+  assert.match(xml,/DIAMETER="100.000000"/);
+  assert.match(xml,/WALL_THICK="6.000000"/);
+  assert.match(xml,/TEMP_EXP_C1="120.000000"/);
+  assert.ok(r.output.coordinateRows.some(x=>x.nodeName.includes('PM-001')));
+  assert.deepEqual(r.output.coordinateRows.map(p=>p.z),[1000,2000]);
+  let actual;
+  await sendPipelineToConverter((text,filename,options)=>{actual={text,filename,options};},r,{exportUxml:true});
+  assert.equal(actual.text,xml);
+  assert.equal(actual.filename,'pipeline-3d-model.xml');
+  assert.equal(actual.options.verticalAxis,'+Z');
+  assert.equal(actual.options.analysisRelease,'BLOCKED');
+  assert.deepEqual(actual.options.coordinateRows,r.output.inputXmlCoordinateRows);
+  assert.deepEqual(actual.options.reviewCoordinateRows,r.output.coordinateRows);
+  assert.equal(actual.options.identityLedgerText,r.output.identityText);
+  assert.equal(actual.options.coordinateLedgerText,r.output.coordinateText);
+  assert.ok(actual.options.coordinateLedgerText.includes('PM-001'));
+});
+test('negative controls: empty/conflicting grade, invalid route, missing source authority, overshoot gate',()=>{
+  assert.throws(()=>buildPipelineReview({...positiveInput,table2Text:''}),/grade elevations required/i);
+  assert.throws(()=>buildPipelineReview({...positiveInput,table2Text:'0\t1\n0\t2\n10\t2'}),/Conflicting Table 2/);
+  assert.throws(()=>buildPipelineReview({...positiveInput,table1Text:'A\t1\t2\t3'}),/at least two/);
+  const interior=buildPipelineReview({...positiveInput,table3Text:'PM-001\t5\t5'});
+  assert.equal(interior.exportAllowed,false,'source multi-element section authority defect must remain HOLD');
+  assert.ok(interior.output.coordinateRows.some(x=>x.nodeName==='PM-001'&&x.z===1500));
+  const missing=buildPipelineReview({...positiveInput,sourceReference:''});
+  assert.equal(missing.exportAllowed,false);
+  const outside=buildPipelineReview({...positiveInput,table3Text:'PM-OUTSIDE\t15\t15'});
+  assert.equal(outside.exportAllowed,false);
+  assert.ok(outside.localBlockers.some(x=>x.code==='PORT_STATION_OUTSIDE_ROUTE_HOLD'));
+  assert.throws(()=>buildPipelineReview({...positiveInput,mode:'profile',profileRaw:{table2a:'H(coor)\tV(coor)\t[H vs V] Length\tStation Text\tElevation Text'}}),/explicit finite/);
+  assert.throws(()=>createConfiguration({foo:'bar'}),/Unknown engineering field/);
+});
+
+test('local OCR adapter binds exact selected PNG bytes and retains raw review-only proposals; no remote endpoint',async()=>{
+  const {requestPipelineOcr,proposePipelineOcrTable2}=await import('../ports/pipeline/core.mjs');
+  const file=new Blob([new Uint8Array([137,80,78,71,13,10,26,10])],{type:'image/png'}); 
+  const sha=createHash('sha256').update(new Uint8Array(await file.arrayBuffer())).digest('hex');
+  const text='Horizontal Grade Elevation\n0.00 100.00\n25.00 101.50\n50.00 103.00\n';
+  const response=await requestPipelineOcr(file,{fetchRef:async(url,options)=>{
+    assert.equal(url,'/api/pipeline/ocr');assert.equal(options.method,'POST');const body=JSON.parse(options.body);
+    assert.equal(body.sourceSha,sha);assert.equal(body.mime,'image/png');
+    assert.deepEqual(Buffer.from(body.imageBase64,'base64'),Buffer.from(await file.arrayBuffer()));
+    return {ok:true,json:async()=>({text,source_sha256:sha,authority:'OCR_REVIEW_ONLY'})};
+  }});
+  assert.equal(response.text,text);assert.equal(response.authority,'OCR_REVIEW_ONLY');
+  const proposal=proposePipelineOcrTable2(response.text);
+  assert.deepEqual(proposal.rows.map(x=>[x.horizontal,x.elevation]),[[0,100],[25,101.5],[50,103]]);
+  assert.equal(proposal.authority,'OCR_REVIEW_ONLY');
+  const source=proposePipelineOcrTable2('0+019.0 [230.82\n0+1051 [23168');
+  assert.deepEqual(source.rows.map(x=>[x.horizontal,x.elevation]),[[19,230.82],[105.1,231.68]]);
+  assert.throws(()=>proposePipelineOcrTable2('bad text\n0 100 100'),/station\/elevation/);
+  await assert.rejects(requestPipelineOcr(file,{fetchRef:async()=>({ok:true,json:async()=>({text,source_sha256:'bad',authority:'OCR_REVIEW_ONLY'})})}),/digest\/authority mismatch/);
+});
+
+test('shared native InputXML↔UXML converter preserves actual positive source ledger, +Z coordinates, endpoint names and raw XML exactly',async()=>{
+  const {convertRoute,fromUxmlXml,toUxmlXml}=await import('../ports/converters/core.mjs');
+  const review=buildPipelineReview(positiveInput),p=pipelineConverterInput(review);
+  const result=await convertRoute('xml-to-uxml',p.text,p.filename,p.options);
+  assert.equal(result.ok,true,result.reason);
+  const uxml=result.outputs.find(o=>o.name.endsWith('.uxml')).text,doc=fromUxmlXml(uxml);
+  assert.equal(doc.header.coordinateBasis,'ABSOLUTE_SOURCE_COORDINATES');
+  assert.equal(doc.header.analysisRelease,'BLOCKED');
+  assert.equal(doc.header.axes.stored.up,'+Z');
+  assert.deepEqual(doc.anchors.map(a=>[a.nodeNumber,a.nodeLabel,...[a.point.x,a.point.y,a.point.z]]),
+    review.output.inputXmlCoordinateRows.map(r=>[String(r.nodeNumber),r.nodeName,r.x,r.y,r.z]));
+  const native=doc.sources.find(s=>s.id==='INPUTXML-ORIGINAL');
+  const ledger=doc.sources.find(s=>s.id==='INPUTXML-COORDINATE-IDENTITY-LEDGER');
+  assert.equal(native.sourceText,p.text);
+  const witness=JSON.parse(ledger.sourceText);
+  assert.deepEqual(witness.coordinateRows,p.options.coordinateRows);
+  assert.deepEqual(witness.reviewCoordinateRows,p.options.reviewCoordinateRows);
+  assert.equal(witness.identityLedgerText,p.options.identityLedgerText);
+  assert.equal(witness.coordinateLedgerText,p.options.coordinateLedgerText);
+  const recovery=await convertRoute('uxml-to-xml',uxml,'pipeline.uxml',{xmlMode:'original'});
+  assert.equal(recovery.ok,true,recovery.reason);
+  assert.equal(recovery.outputs.find(o=>o.name.endsWith('.input.xml')).text,p.text);
+  const changed=structuredClone(p.options);changed.coordinateRows[1].z+=1;
+  const refused=await convertRoute('xml-to-uxml',p.text,p.filename,changed);
+  assert.equal(refused.ok,false);
+  assert.match(refused.reason,/DELTA mismatch|coordinate/i);
+});
+
+test('native CAD source precision/batch preview, snapping, markup, exact review measurements and catalogue gate',async()=>{
+ const c=await import('../ports/pipeline/cad.mjs'),raw=gradeRaw();
+ const before=JSON.stringify(raw),profile=c.profileCadRows(raw);
+ const first=profile.find(r=>r.sourceTable==='table2a'),second=profile.find(r=>r.sourceTable==='table2a'&&r.id!==first.id);
+ const edit=c.proposeProfileCadEdit(raw,{action:'batch-elevation',ids:[first.id,second.id],y:'@0.25'});
+ assert.equal(JSON.stringify(raw),before);
+ assert.equal(edit.selectedAfter[0].elevationValue,first.elevationValue+.25);
+ assert.equal(edit.selectedAfter[1].elevationValue,second.elevationValue+.25);
+ assert.throws(()=>c.proposeProfileCadEdit(raw,{action:'batch-elevation',ids:[first.id,'table3c-0001'],y:'1'}),/only Table 2A/);
+ assert.throws(()=>c.proposeProfileCadEdit(raw,{action:'delete',ids:profile.filter(r=>r.sourceTable==='table2a').map(r=>r.id)}),/station authority minimum/);
+ const snap=c.snapReviewGrade(raw,{x:first.stationValue,y:first.elevationValue+.02,aperture:.1,modes:['endpoint']});
+ assert.equal(snap.candidate.sourceIds[0],first.id);assert.equal(snap.acquiredWorldPoint.y,first.elevationValue);
+ const markup=c.createReviewMarkup('synthetic-source-fingerprint');
+ c.markupAddDimension(markup,{first:{x:1,y:2},second:{x:4,y:6}});
+ c.markupAddNote(markup,{x:1,y:2,text:'Review only'});
+ const saved=JSON.parse(c.exportReviewMarkup(markup));assert.equal(saved.dimensions[0].measurementAuthority,'PRESENTATION_ONLY');assert.equal(saved.annotations[0].text,'Review only');
+ const r=buildPipelineReview(positiveInput),measurement=c.measureReviewNodes(r.output,100,110);
+ assert.deepEqual(measurement.delta,[10000,0,1000]);assert.equal(measurement.length,Math.hypot(10000,1000));
+ const bad=c.inspectCatalogueBundle({approvedCatalogRegistry:{source:{sha256:'x'}}});
+ assert.equal(bad.ready,false);assert.throws(()=>buildPipelineReview({...positiveInput,catalogueBundle:{approvedCatalogRegistry:{source:{sha256:'a'.repeat(64)}}}}),/Catalogue source authority HOLD/);
+});

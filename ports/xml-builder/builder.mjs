@@ -1,0 +1,230 @@
+import {parseCustomInputTable} from './vendor/converters/xml-cii2019-core/custom-input-table-parser.js';
+import {buildCustomInputModel,summarizeCustomInputModel} from './vendor/converters/xml-cii2019-core/custom-input-model.js';
+import {buildCustomInputXml,recalcCustomInputElementLengths} from './vendor/converters/xml-cii2019-core/custom-input-xml-builder.js';
+import {detectCustomInputBends} from './vendor/converters/xml-cii2019-core/custom-input-auto-bend.js';
+import {detectCustomInputTees} from './vendor/converters/xml-cii2019-core/custom-input-auto-tee.js';
+import {detectCustomInputReducers} from './vendor/converters/xml-cii2019-core/custom-input-auto-reducer.js';
+import {buildInputXmlFromNodeXml} from './vendor/tabs/model-converters/xml-cii-node-to-inputxml-core.js';
+
+export const TABLES=Object.freeze({
+ branchRows:{label:'Branches',headers:['branchName','nodeNumber','boreMm','wallThickness','p1','t1','t2','t3','fluidDensity'],extra:['outsideDiameter','hydroPressure','insulationThickness','corrosionAllowance','pipingClass','rating','materialName','materialCode','lineKey']},
+ weightRows:{label:'Nodes/components',headers:['branchName','nodeNumber','componentType','rigid','endpoint','weight','componentRefNo'],extra:['elementLengthMm','outsideDiameter','bendRadius','sif','connectionType']},
+ dtxrRows:{label:'DTXR',headers:['branchName','nodeNumber','dtxr'],extra:[]},
+ restraintRows:{label:'Supports/restraints',headers:['branchName','nodeNumber','nodeName','restraintType','gap','stiffness','friction','direction'],extra:[]},
+ coordinateRows:{label:'Coordinates',headers:['branchName','nodeNumber','x','y','z'],extra:['pos']},
+});
+const branch='/CUSTOM-4"-P8810212-31441C4-PP/B1';
+export const SAMPLE=Object.freeze({
+ branchRows:'BranchName\tNodeNumber\tBoreMm\tWallThickness\tP1\tT1\tT2\tT3\tFluidDensity\tOutsideDiameter\tMaterialCode\n'+branch+'\t100\t100\t6.02\t4140\t260\t151\t5\t983\t114.3\t177',
+ coordinateRows:'BranchName\tNodeNumber\tX\tY\tZ\n'+branch+'\t100\t200000\t-1098000\t101000\n'+branch+'\t110\t200500\t-1098000\t101000\n'+branch+'\t120\t200750\t-1098000\t101000',
+ weightRows:'BranchName\tNodeNumber\tComponentType\tRigid\tEndpoint\tWeight\tComponentRefNo\n'+branch+'\t100\tPIPE\t0\t1\t0\n'+branch+'\t110\tPIPE\t0\t2\t0\n'+branch+'\t120\tRIGID\t2\t2\t12',
+ restraintRows:'BranchName\tNodeNumber\tNodeName\tRestraintType\tGap\tStiffness\tFriction\tDirection\n'+branch+'\t100\tPS-1001\tREST\t0\t1.751270E+12\t0.3\t+Y',
+ dtxrRows:'BranchName\tNodeNumber\tDTXR\n'+branch+'\t120\tGATE VALVE FLGD 300#',
+});
+const t=v=>String(v??'').trim();
+const unique=(a)=>[...new Set(a)];
+const key=(b,n)=>JSON.stringify([b,n]);
+const finite=v=>t(v)!==''&&Number.isFinite(Number(v));
+const numericFields=new Set(['x','y','z','boreMm','outsideDiameter','wallThickness','p1','t1','t2','t3','hydroPressure','fluidDensity','insulationThickness','corrosionAllowance','rigid','endpoint','weight','elementLengthMm','bendRadius','sif','gap','stiffness','friction']);
+const nonnegative=new Set(['boreMm','outsideDiameter','wallThickness','fluidDensity','insulationThickness','corrosionAllowance','weight','elementLengthMm','bendRadius','sif','gap','stiffness','friction']);
+const context=['p1','hydroPressure','t1','t2','t3','fluidDensity','lineKey'];
+const section=['boreMm','outsideDiameter','wallThickness','pipingClass','rating','insulationThickness','materialName','materialCode','corrosionAllowance'];
+const point=n=>n.position.split(/\s+/).map(Number);
+const d=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
+const neg=['-X','-Y','-Z'];
+const axes=['X','Y','Z'];
+const typeCodes={ANC:1,ANCHOR:1,GUI:8,GUIDE:8,LIM:9,LIMIT:9,LINESTOP:9,XSNB:10,YSNB:11,ZSNB:12,'+X':13,'+Y':14,'+Z':15,'-X':16,'-Y':17,'-Z':18,'+RX':19,'+RY':20,'+RZ':21,'-RX':22,'-RY':23,'-RZ':24,X:2,Y:3,Z:4,RX:5,RY:6,RZ:7};
+function supportType(row) {
+ const raw=t(row.restraintType).toUpperCase(),dir=t(row.direction).toUpperCase();
+ // Table support axes explicitly CAESAR frame; geometry in source PSI X/Y/Z, Z up.
+ // Signed vertical REST uses native +Y; do not collapse arbitrary direction into REST.
+ let mnemonic=raw;
+ if(raw==='REST'||raw==='RESTING'){if(dir!=='+Y')throw Error('REST must explicitly use +Y (CAESAR up); use a signed axis type for another direction');mnemonic='+Y';}
+ const code=/^\d+$/.test(mnemonic)&&Number(mnemonic)>=1&&Number(mnemonic)<=62?Number(mnemonic):typeCodes[mnemonic];
+ if(!code)throw Error('Unknown restraint type '+raw+'; choose explicit native code/type');
+ if(dir&&!/^[+-]?[XYZ]$/.test(dir))throw Error('Unknown restraint direction '+dir+'; enter an axis or leave blank for pipe-local/anchor');
+ const declaredAxis=Object.entries(typeCodes).find(([name,n])=>n===code&&/^[+-]?[XYZ]$/.test(name))?.[0];
+ if(declaredAxis&&dir&&declaredAxis.replace(/^\+/,'')!==dir.replace(/^\+/,''))throw Error('Restraint type/direction conflict: '+raw+' '+dir);
+ const axis=dir||declaredAxis||null;
+ let cosines=null;if(axis){const x=axis.at(-1);cosines=axes.map(a=>a===x?(neg.includes(axis)?-1:1):0)}
+ const psiType=({1:'ANC',8:'GUI',9:'LIM',2:'X',3:'Y',4:'Z',13:'+X',14:'+Y',15:'+Z',16:'-X',17:'-Y',18:'-Z'})[code];
+ const inputCode=({1:0,2:1,3:2,4:3,8:7,9:10,14:17,15:18})[code];
+ return {nativeCode:code,psiType,inputCode,cosines};
+}
+function readTables(tables) {
+ const result={},seen=new Map(),coords=new Map(),branchNames=new Set();
+ let count=0;
+ for(const [id,spec] of Object.entries(TABLES)){
+   const input=tables[id]??'';
+   const rows=Array.isArray(input)?input.map(r=>({...r})):parseCustomInputTable(input,{defaultHeaders:spec.headers});
+   const allowed=new Set([...spec.headers,...spec.extra,'_rowIndex']);
+   for(let i=0;i<rows.length;i++){
+      const row=rows[i],label=spec.label+' row '+(i+1);
+      if(++count>50000)throw Error('Table budget exceeded (50,000 input rows)');
+      for(const [field,value] of Object.entries(row)){
+        if(!allowed.has(field)&&t(value))throw Error(label+': unsupported field '+field+'; no data was discarded');
+        if(numericFields.has(field)&&t(value)&&!finite(value))throw Error(label+': invalid number in '+field);
+        if(nonnegative.has(field)&&t(value)&&Number(value)<0)throw Error(label+': negative '+field);
+        if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(t(value)))throw Error(label+': illegal XML control character');
+      }
+      row.branchName=t(row.branchName);if(!row.branchName)throw Error(label+': BranchName required');
+      const station=t(row.nodeNumber);
+      if(!station&&id==='branchRows'){branchNames.add(row.branchName);continue}
+      if(!/^\d+$/.test(station)||Number(station)<=0||!Number.isSafeInteger(Number(station)))throw Error(label+': positive integer NodeNumber required; helper rows must be entered in source XML instead');
+      row.nodeNumber=String(Number(station));
+      const k=key(row.branchName,row.nodeNumber),dup=id+'|'+k;
+      if(id!=='restraintRows'&&seen.has(dup))throw Error(label+': duplicate branch/node row; merge it explicitly');
+      seen.set(dup,true);
+      if(id==='branchRows')branchNames.add(row.branchName);
+      if(id==='coordinateRows'){
+        const p=t(row.pos)?t(row.pos).split(/\s+/):['x','y','z'].map(a=>t(row[a]));
+        if(p.length!==3||!p.every(finite))throw Error(label+': three explicit finite coordinate values required');
+        if(t(row.pos)&&['x','y','z'].some(a=>t(row[a])))throw Error(label+': choose Position or X/Y/Z, not both');
+        row.pos=p.map(Number).join(' ');coords.set(k,row.pos);
+      }
+      if(id==='restraintRows'){if(!t(row.restraintType))throw Error(label+': restraint type required');supportType(row);}
+   }
+   result[id]=rows;
+ }
+ if(!branchNames.size)throw Error('At least one branch row is required');
+ for(const [id,rows] of Object.entries(result))for(const r of rows){if(!branchNames.has(r.branchName))throw Error(TABLES[id].label+': undefined branch '+r.branchName);if(t(r.nodeNumber)&&!coords.has(key(r.branchName,r.nodeNumber)))throw Error('Missing coordinates for '+r.branchName+' node '+r.nodeNumber+'; no origin substituted');}
+ return result;
+}
+export function createBuilderModel(tables){
+ const rows=readTables(tables),model=buildCustomInputModel(rows);
+ // Preserve section carry at physical stations instead of upstream last-row fallback.
+ for(const b of model.branches) {
+   const br=rows.branchRows.filter(r=>r.branchName===b.branchName);
+   for(const f of context) { const v=unique(br.map(r=>t(r[f])).filter(Boolean));if(v.length>1)throw Error('Conflicting branch-level '+f+' in '+b.branchName+'; split branch/context explicitly');b[f]=v[0]||'';}
+   const defaults={};for(const r of br.filter(r=>!r.nodeNumber))for(const f of section)if(t(r[f]))defaults[f]=t(r[f]);
+   const station=new Map(br.filter(r=>r.nodeNumber).map(r=>[r.nodeNumber,r]));
+   const comp=new Map(rows.weightRows.filter(r=>r.branchName===b.branchName).map(r=>[r.nodeNumber,r]));
+   const restraintRows=rows.restraintRows.filter(r=>r.branchName===b.branchName);
+   const carry={...defaults};
+   if(b.nodes.length<2)throw Error('Branch '+b.branchName+' needs at least two explicit positions');
+   for(const f of section)b[f]=''; // avoid source fallback to a later station
+   for(const n of b.nodes){
+      const r=station.get(n.nodeNumber)||{},c=comp.get(n.nodeNumber)||{};
+      for(const f of section){if(t(r[f]))carry[f]=t(r[f]);if(t(c[f]))carry[f]=t(c[f]);n[f]=carry[f]??'';}
+      const support=restraintRows.filter(r=>r.nodeNumber===n.nodeNumber);
+      const names=unique(support.map(r=>t(r.nodeName)).filter(Boolean));
+      if(names.length>1)throw Error('Conflicting support names at '+b.branchName+' node '+n.nodeNumber);
+      if(support.length>6)throw Error('More than six support slots at node '+n.nodeNumber);
+      n.restraints=(n.restraints||[]).map((x,i)=>({...x,...supportType(support[i])}));
+      n.componentRefExplicit=!!t(c.componentRefNo);
+      n.nodeName=names[0]||n.nodeName||'';
+      if(!n.position)throw Error('Missing coordinates at '+n.nodeNumber);
+   }
+ }
+ const locations=new Map();
+ for(const b of model.branches)for(const n of b.nodes){
+    if(locations.has(n.nodeNumber)&&locations.get(n.nodeNumber)!==n.position)throw Error('Node '+n.nodeNumber+' has multiple different global positions');
+    locations.set(n.nodeNumber,n.position);
+ }
+ // preserve original table model (map entries internal; source serializer copies values)
+ return model;
+}
+function serialized(model,psi=false,inputXml=false) {
+ const xml=buildCustomInputXml(model,{dropShortElementLengthNodes:false,psiRestraints:psi,inputXmlRestraints:inputXml});
+ if(!psi)return xml;
+ // Native node XML is a PSI Branch/Node dialect; wrap once, do not regex-reserialize text values.
+ return xml.replace('<Root>','<PipeStressExport xmlns="http://aveva.com/pipeStress116.xsd">\n<Source>XML Builder</Source>\n<Version>0.0.0.0</Version>\n<Units><DistanceUnits>mm</DistanceUnits><BoreUnits>mm</BoreUnits><WallThicknessUnits>mm</WallThicknessUnits><PressureUnits>kPa</PressureUnits><TemperatureUnits>degC</TemperatureUnits><WeightUnits>kg</WeightUnits><ForceUnits>newton</ForceUnits><FluidDensityUnits>kg/m3</FluidDensityUnits></Units>\n<RestrainOpenEnds>No</RestrainOpenEnds>\n<Pipe>\n<FullName>/CUSTOM/XML_BUILDER</FullName>').replace('</Root>','</Pipe>\n</PipeStressExport>');
+}
+
+function psiMemberProjection(model) {
+ // The builder is a sequential endpoint/TO-member table; PSI116 requires
+ // explicit component port pairs. Expand only known incoming member rows.
+ // Coordinates and positive node identities are unchanged; no guessed fitting ports.
+ const p={...model,branches:[]};
+ const typeMap={PIPE:'PIPE',TUBE:'PIPE',RIGID:'RIGID',FLAN:'FLAN',FLANGE:'FLAN',VALV:'VALV',VALVE:'VALV',INST:'INST',COUP:'COUP',PCOM:'PCOM',REDU:'REDU',REDUCER:'REDU'};
+ for(const b of model.branches){
+   const branch={...b,nodes:[]},placements=new Map();
+   for(let i=1;i<b.nodes.length;i++){
+      const a=b.nodes[i-1],z=b.nodes[i];
+      const type=typeMap[t(z.componentType).toUpperCase()]||t(z.componentType).toUpperCase();
+      const ref=z.componentRefNo+' / '+a.nodeNumber+'-'+z.nodeNumber;
+      const sectionOwner=type==='REDU'?a:z;
+      const entry={...a,...Object.fromEntries(section.map(f=>[f,sectionOwner[f]])),componentRefNo:ref,componentType:type,endpoint:'1',rigid:z.rigid,weight:'',dtxr:'',elementLengthMm:'',restraints:[]};
+      const exit={...z,componentRefNo:ref,componentType:type,endpoint:'2',elementLengthMm:'',restraints:[]};
+      branch.nodes.push(entry,exit);
+      for(const [old,port] of [[a,entry],[z,exit]]){
+        const list=placements.get(old.nodeNumber)||[];list.push(port);placements.set(old.nodeNumber,list);
+      }
+   }
+   for(const node of b.nodes){
+     const list=placements.get(node.nodeNumber)||[];
+     const host=list.find(x=>x.componentType==='PIPE')||list[0];
+     if(host)host.restraints=node.restraints||[];
+   }
+   p.branches.push(branch);
+ }
+ return p;
+}
+
+function dropPlan(model,threshold) {
+ const counts=new Map(),positionCount=new Map();
+ for(const b of model.branches)for(const n of b.nodes){counts.set(n.nodeNumber,(counts.get(n.nodeNumber)||0)+1);positionCount.set(n.position,(positionCount.get(n.position)||0)+1)}
+ const plan=[];
+ for(const b of model.branches)for(let i=0;i<b.nodes.length;i++){
+   const n=b.nodes[i],left=b.nodes[i-1],right=b.nodes[i+1],len=finite(n.elementLengthMm)?Number(n.elementLengthMm):null;
+   if(len==null||len>threshold)continue;
+   let reason='';
+   if(!left||!right)reason='Branch endpoint';
+   else if(n.componentType!=='PIPE'||Number(n.rigid)>0||Number(n.weight)>0||n.nodeName||n.dtxr||n.restraints?.length||n.componentRefExplicit||n.connectionType||Number(n.sif)>0||Number(n.bendRadius)>0)reason='Protected component / source property';
+   else if(counts.get(n.nodeNumber)>1||positionCount.get(n.position)>1)reason='Shared station';
+   else if(section.some(f=>n[f]!==left[f]||n[f]!==right[f]))reason='Property change';
+   else {
+     const a=point(left),m=point(n),z=point(right),sum=d(a,m)+d(m,z);
+     if(d(a,m)>threshold+1e-6)reason='Actual preceding geometry exceeds threshold';
+     else if(Math.abs(sum-d(a,z))>1e-6)reason='Non-collinear or reversal';
+   }
+   plan.push({branch:b.branchName,node:n.nodeNumber,elementLengthMm:len,eligible:!reason,reason:reason||'Reviewed plain collinear interior node; no attached data'});
+ }
+ return plan;
+}
+export function buildXmlBuilder(tables,options={}){
+ const model=createBuilderModel(tables);
+ recalcCustomInputElementLengths(model);
+ const threshold=Number(options.thresholdMm??6);
+ if(!Number.isFinite(threshold)||threshold<=0||threshold>1000)throw Error('Short-element threshold must be >0 and <=1000 mm');
+ const plan=options.dropShort?dropPlan(model,threshold):[];
+ if(options.applyDrop&&!options.dropShort)throw Error('Enable short-element review first');
+ const applied=[];
+ if(options.applyDrop){for(const b of model.branches){const eligible=new Set(plan.filter(p=>p.branch===b.branchName&&p.eligible).map(p=>p.node));b.nodes=b.nodes.filter(n=>{if(!eligible.has(n.nodeNumber))return true;applied.push({branch:b.branchName,node:n.nodeNumber,original:n});return false;});}}
+ const summary=summarizeCustomInputModel(model),warnings=[];
+ const hold=[],uxmlHold=[];
+ for(const b of model.branches){
+   for(const [i,n] of b.nodes.entries()){
+      const label=b.branchName+' node '+n.nodeNumber;
+      if(!finite(n.outsideDiameter)||Number(n.outsideDiameter)<=0){hold.push(label+': explicit OD missing; BoreMm is nominal bore, not OD');uxmlHold.push(label+': explicit OD missing');}
+      if(!finite(n.wallThickness)||Number(n.wallThickness)<=0){hold.push(label+': positive wall thickness not supplied');uxmlHold.push(label+': positive wall thickness not supplied');}
+      if(finite(n.outsideDiameter)&&finite(n.wallThickness)&&2*Number(n.wallThickness)>=Number(n.outsideDiameter)){hold.push(label+': wall does not fit OD');uxmlHold.push(label+': invalid wall');}
+      if(i&&['outsideDiameter','wallThickness'].some(f=>n[f]!==b.nodes[i-1][f])&&!/^(REDU|REDUCER)$/i.test(n.componentType)){hold.push(label+': section transition needs explicit reducer/fitting authority');uxmlHold.push(label+': unreviewed section transition');}
+      if(i&&d(point(n),point(b.nodes[i-1]))<=0.5){hold.push(label+': adjacent distance <=0.5 mm; original node retained, source InputXML writer would skip it');uxmlHold.push(label+': unresolved coincident/microspan');}
+      if(/^(GASK|TEE|OLET|BRAN|BEND|ELBO)$/i.test(n.componentType))uxmlHold.push(label+': source has no complete explicit PSI fitting port group; raw XML retained');
+      if(/^(REDU|REDUCER|GASK|TEE|OLET|BRAN)$/i.test(n.componentType))hold.push(label+': legacy InputXML source cannot losslessly encode this fitting without reviewed reducer/SIF/helper native authority');
+      if(/^(BEND|ELBO)$/i.test(n.componentType)&&!(Number(n.bendRadius)>0))hold.push(label+': explicit bend radius missing');
+      if(i===0&&n.componentType!=='PIPE')hold.push(label+': first-station component cannot be represented by incoming-element writer');
+      if((n.restraints||[]).some(r=>r.inputCode===undefined))hold.push(label+': unsupported InputXML restraint code; raw source retained');
+      if((n.restraints||[]).some(r=>!r.psiType))uxmlHold.push(label+': unsupported PSI restraint type; native raw source retained');
+      if((n.restraints||[]).some(r=>!finite(r.stiffness)||!finite(r.gap)||!finite(r.friction)))hold.push(label+': undefined support stiffness/gap/friction; raw XML retained');
+      if(n.componentType==='RIGID'&&!finite(n.weight))hold.push(label+': rigid weight missing');
+   }
+   if((b.nodes[0].restraints?.length||0)+(b.nodes[1].restraints?.length||0)>6)hold.push(b.branchName+': first element requires >6 support slots; no overflow dropped');
+ }
+ if(plan.length)warnings.push(options.applyDrop?'Explicit drop applied to '+applied.length+' of '+plan.length+' candidate stations; protected rows retained.':'Short-element review only; no rows dropped until exact preview approval.');
+ warnings.push('Native InputXML is a review candidate. Source axes X,Y,Z → CAESAR X,Z,-Y. Unknown material law/modulus uses unset sentinel, not a default steel law. InputXML rigid weight uses inherited source multiplier 10 N/kg (review approximation); PSI retains original kg. No automatic coalescing, ray filler or closure. PSI export expands sequential TO-member records into same-coordinate explicit endpoint pairs; use raw XML receipt for original station rows.');
+ const xmlText=serialized(model,false),psiXmlText=serialized(psiMemberProjection(model),true);
+ let inputXmlText='',inputDiagnostics=null;
+ if(options.buildInputXml!==false&&!hold.length){
+   const source=buildInputXmlFromNodeXml(serialized(model,true,true),{applyEnrichment:false,buildProfile:'xml-builder-reviewed',jobName:'XML_BUILDER',sourceName:'xml-builder-generated.xml',repeatContextOnEveryElement:true,enableDuplicateCoordinateCoalescing:false,enableShortFillers:false,enableSecondPassFillers:false,enableRayFillers:false});
+   const expected=model.branches.reduce((a,b)=>a+b.nodes.length-1,0);
+   const elements=source.elements;const supportCount=(source.finalInputXmlText.match(/<RESTRAINT\b[^>]*\bNODE="(?!-1\.010100)[^"]+"/g)||[]).length;
+   if(elements.length!==expected)hold.push('Output member count mismatch: '+elements.length+' vs '+expected);
+   if(supportCount!==summary.restraints)hold.push('Output support count mismatch: '+supportCount+' vs '+summary.restraints);
+   if(!hold.length){inputXmlText=source.finalInputXmlText;inputDiagnostics={...source.diagnostics.summary,supportSlots:supportCount,restraintNodeCount:model.branches.reduce((a,b)=>a+b.nodes.filter(n=>n.restraints?.length).length,0),expectedMembers:expected};}
+ }
+ return {xmlText,psiXmlText,inputXmlText,summary,inputDiagnostics,hold:unique(hold),uxmlHold:unique(uxmlHold),warnings,shortPlan:plan,applied,
+  detections:{bends:detectCustomInputBends(model),tees:detectCustomInputTees(model),reducers:detectCustomInputReducers(model)},
+  source:'XML_Compare_Utilities @ 01a6ce57a36b97d1c7be60628d7eebf5b931c268',authority:'REVIEW_ONLY'};
+}
