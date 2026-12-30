@@ -1,5 +1,5 @@
 import {loopbackRuntime} from '../../core/runtime-mode.mjs';
-import {convertRoute,bytesOf,outputBytes,outputText,ROUTES,SOURCE_COMMIT,fromUxmlXml} from './core.mjs';
+import {bytesOf,outputBytes,outputText,ROUTES,SOURCE_COMMIT} from './shared.mjs';
 import {hash} from '../../vendor/converters/tabs/model-converters/history/archive.js';
 let sequence=0,controller=null,staged=null;
 const fileRoute=(name,kind)=>kind==='xml'?'xml-to-uxml':kind==='cii'?'cii-to-uxml':kind==='uxml'?'uxml-to-cii':
@@ -7,7 +7,7 @@ const fileRoute=(name,kind)=>kind==='xml'?'xml-to-uxml':kind==='cii'?'cii-to-uxm
 /** Use browser-native Worker to keep upstream converter engines and legacy
  * source dialogs isolated from DOM; Node qualification uses the same core. */
 function dispatch(route,data,name,options={}){
-  if(typeof Worker==='undefined'||typeof document==='undefined')return convertRoute(route,data,name,options);
+  if(typeof Worker==='undefined'||typeof document==='undefined')return import('./core.mjs').then(m=>m.convertRoute(route,data,name,options));
   const worker=new Worker(new URL('./worker.mjs',import.meta.url),{type:'module'}),id=++sequence;
   return new Promise((resolve,reject)=>{
     const done=()=>worker.terminate();
@@ -23,7 +23,7 @@ async function helper(route,data,name,options){
   const bytes=await bytesOf(data),result=await dispatch(route,bytes,name,options);
   const output=result.outputs?.find(o=>/\.uxml$/i.test(o.name));
   if(!result.ok||!output)throw Error(result.reason||result.blockedMessage||result.logs?.stderr?.[0]||'UXML unavailable; open the Converters tab and review the input audit.');
-  return {...output,filename:output.name,bytes:outputBytes(output),sourceSha256:result.sourceSha256||await hash(bytes),reviewOnly:!!result.reviewOnly||/geometry-review/i.test(output.name)||fromUxmlXml(output.text).header?.analysisRelease==='BLOCKED',outputs:result.outputs,audit:result.outputs.filter(o=>/\.audit\.json$/i.test(o.name)),analysisRelease:'HOLD'};
+  return {...output,filename:output.name,bytes:outputBytes(output),sourceSha256:result.sourceSha256||await hash(bytes),reviewOnly:!!result.reviewOnly||/geometry-review/i.test(output.name)||(await import('../../vendor/converters/vendor/from-uxml-xml.js')).fromUxmlXml(output.text).header?.analysisRelease==='BLOCKED',outputs:result.outputs,audit:result.outputs.filter(o=>/\.audit\.json$/i.test(o.name)),analysisRelease:'HOLD'};
 }
 export const convertXmlToUxml=(data,filename,options={})=>helper('xml-to-uxml',data,filename,options);
 export const convertCiiToUxml=(data,filename,options={})=>helper('cii-to-uxml',data,filename,options);

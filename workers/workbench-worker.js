@@ -27,7 +27,10 @@ import {findMethodCCandidates} from '../vendor/method-c/cii-workspace-method-c-c
 import {methodCSvgScene} from '../vendor/method-c/cii-workspace-method-c-svg.js';
 import {methodCEvidence,methodCCsvExport,methodCJsonExport,methodCSvgExport} from '../vendor/method-c/cii-workspace-method-c-exports.js';
 import {graphRoute,buildOriginalGraphFromBytes} from '../vendor/method-c/cii-workspace-method-c-original-geometry.js';
-const ready=Promise.all([topoInit(),diffInit()]);
+let topoReady,diffReady;
+const needTopo=()=>topoReady??=topoInit();
+const needDiff=()=>diffReady??=diffInit();
+
 function diagnose(t,o){return diagnose_cii_topology(t,JSON.stringify(o??{}))}
 function topoInspection(text,options){
  const r=diagnose(text,options),inv=inventory(r,text),o={lateral:options.carrier_perp_mm??1,budget:options.max_pair_checks??500000},o2={...o,reviewLateral:Math.max(25,o.lateral)};
@@ -40,8 +43,8 @@ function topoInspection(text,options){
 }
 async function validate(text,options){
  const sourceSha=await shaText(text),native=inspectNativeProfile(text,{frameTol:options.frame_tolerance_mm??.1});let topo=null,legacy=null,internalAdapter=null;
- if(native.profile==='V11'&&native.ok&&native.geometryOk)topo=topoInspection(text,options);
- if(native.ok&&native.geometryOk){try{const v=legacyDiffView(text,native);legacy=validate_cii_auto(v.text);internalAdapter={originalSha:sourceSha,viewSha:await shaText(v.text),changed:v.changed,originalControl:v.originalControl,nativeOrientation:v.nativeOrientation,reason:v.reason}}catch(e){legacy={ok:false,issues:[{message:String(e)}]}}}
+ if(native.profile==='V11'&&native.ok&&native.geometryOk){await needTopo();topo=topoInspection(text,options);}
+ if(native.ok&&native.geometryOk){try{await needDiff();const v=legacyDiffView(text,native);legacy=validate_cii_auto(v.text);internalAdapter={originalSha:sourceSha,viewSha:await shaText(v.text),changed:v.changed,originalControl:v.originalControl,nativeOrientation:v.nativeOrientation,reason:v.reason}}catch(e){legacy={ok:false,issues:[{message:String(e)}]}}}
  const topoGate=topo?.topology_review?.gate??'NOT_EVALUATED_NATIVE_V14_REQUIRES_EXPLICIT_PREPARATION_CONVERSION';
  return {sourceSha,native,topo,legacyValidation:legacy,internalAdapter,topologyGate:topoGate,engineeringHold:!native.ok||!native.geometryOk||topoGate!=='TOPOFIX_CHECKS_PASS'||legacy?.ok!==true,scope:native.profile==='V14'?'Native geometry/structure intake; explicit converter for V11 repair':'V11 frozen TopoFix + independent native admission'};
 }
@@ -52,7 +55,7 @@ async function compareA(textA,textB,options){
  const semantic=geom.complete?compareSemantic(a,b,geom,{rotationIdentity:!registration||registration.rotation.flat().every((q,i)=>Math.abs(q-(i%4===0?1:0))<1e-10)}):{changes:[],unassessed:[{detail:'Incomplete geometry mapping'}]};
  let legacy=null;
  if(!registration&&a.geometryOk&&b.geometryOk&&a.profile===b.profile&&a.izup===b.izup&&Math.max(a.elements.length,b.elements.length)<=10000){
- try{const va=legacyDiffView(textA,a),vb=legacyDiffView(textB,b),r=compare_cii_receipt(va.text,vb.text,JSON.stringify({mapping:{mode:'MethodA',enable_topological_walk:false,enable_cnode_partner_matching:false,allow_exact_id_fallback:false,coord_offset_b_minus_a:options.offset??[0,0,0]},location_change_tol_mm:options.tolerance??1}));legacy={authority:'FROZEN_ENGINE_DIAGNOSTIC_ONLY',adapter:{sourceOriginalSha:sourceSha,targetOriginalSha:targetSha,sourceViewSha:await shaText(va.text),targetViewSha:await shaText(vb.text),reason:va.reason},report:r.report}}catch(e){legacy={error:String(e),authority:'HOLD'}}
+ try{await needDiff();const va=legacyDiffView(textA,a),vb=legacyDiffView(textB,b),r=compare_cii_receipt(va.text,vb.text,JSON.stringify({mapping:{mode:'MethodA',enable_topological_walk:false,enable_cnode_partner_matching:false,allow_exact_id_fallback:false,coord_offset_b_minus_a:options.offset??[0,0,0]},location_change_tol_mm:options.tolerance??1}));legacy={authority:'FROZEN_ENGINE_DIAGNOSTIC_ONLY',adapter:{sourceOriginalSha:sourceSha,targetOriginalSha:targetSha,sourceViewSha:await shaText(va.text),targetViewSha:await shaText(vb.text),reason:va.reason},report:r.report}}catch(e){legacy={error:String(e),authority:'HOLD'}}
  }
  if(!legacy&&Math.max(a.elements.length,b.elements.length)>10000)legacy={authority:'NOT_EVALUATED_SCALE_BUDGET',detail:'Primary Method A remains independently evaluated; frozen optional diagnostic skipped above 10,000 elements per file to bound peak memory.'};
  return {method:'A',sourceSha,targetSha,geometry:geom,semantic,legacy,registration,options,status:geom.complete?'READ_ONLY_GEOMETRY_REVIEW':'HOLD',write_authority:'NONE'};
@@ -77,7 +80,7 @@ async function compareC(textA,textB,parameters){
  const manualGeometry=geometryFromConfirmedPairs(a,b,reviewed);const sem=compareSemantic(a,b,manualGeometry,{manualPairs:reviewed,rotationIdentity:!transform||JSON.stringify(transform.rotation)===JSON.stringify([[1,0,0],[0,1,0],[0,0,1]])});
  return {method:'C',sourceSha,targetSha,pairs:reviewed,anchors,transform,candidates,scene,exports,routeReview,autoEvidence,manualGeometry,semantic:sem,error,parameters,status:'MANUAL_MAPPING_REVIEW_ONLY',write_authority:'NONE'};
 }
-self.onmessage=async({data:m})=>{try{await ready;let receipt;const options=m.options??{};
+self.onmessage=async({data:m})=>{try{if(['topology_preview','protected_rigid_preview','fitting_preview','delete_preview','delete_apply','closure'].includes(m.kind))await needTopo();let receipt;const options=m.options??{};
  switch(m.kind){
  case 'validate':receipt=await validate(m.text,options);break;
  case 'topology_preview':{const base=topoInspection(m.text,options),candidate=base.issues.find(x=>x.id===m.candidateId);if(!candidate)throw Error('Proposal missing/stale');receipt=await topologyPreview(m.text,base,candidate,{sourceSha:m.sourceSha,diagnose:t=>diagnose(t,options),reviewed:m.explicit===true,options});break}
