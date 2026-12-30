@@ -28,7 +28,20 @@ try{
  await page.locator('[data-tab="transfer"]').click();await page.locator('#trMethod').selectOption('C');await page.locator('#trSelectAll').click();
  await page.waitForFunction(()=>document.querySelector('#main').textContent.includes('41 explicitly selected'));
  await page.locator('#trF-nodeName').check();await page.locator('#trF-nodeRestraints').check();await page.locator('#trAck').check();await page.locator('#trGenerate').click();await wait('Read-only transfer preview');
- const r=await download('#trJSON');assert.equal(r.sourceSha,'9a9cb14db4c13f5aac41cc74a60e7e528722eb5003d09f07192762ab6bfb1a2b');assert.equal(r.targetSha,'abfa3ffc9281fe75d4170b2d885d554cb1f120dadedae7c7ab609548b63cc060');assert.equal(r.counts.rows,82);
- const row=r.rows.find(x=>x.property==='nodeRestraints'&&x.source.node==='4560');assert.equal(row.target.node,'1000');assert.equal(row.proposed.actions[0].target.friction,0);assert.equal(row.proposed.actions[0].source.friction,.3);assert.equal(row.proposed.actions[0].status,'CONDITIONAL_EXISTING_SLOT_CHANGE');assert.ok(row.proposed.retainedTargetSlots.some(x=>x.type===8));assert.equal(r.write_authority,'NONE');assert.equal(r.output_text,undefined);assert.deepEqual(errors,[]);
- console.log('Pinned actual S1/T browser: 57 source nodes, two anchors, 41 unique mapped, 82 transfer rows, 4560→1000 conditional friction 0→0.3; guide retained, no writer.');
+ const r=await download('#trJSON');assert.equal(r.sourceSha,'9a9cb14db4c13f5aac41cc74a60e7e528722eb5003d09f07192762ab6bfb1a2b');assert.equal(r.targetSha,'abfa3ffc9281fe75d4170b2d885d554cb1f120dadedae7c7ab609548b63cc060');assert.equal(r.counts.rows,82);assert.ok(r.previewIssueId);
+ const row=r.rows.find(x=>x.property==='nodeRestraints'&&x.source.node==='4560');assert.equal(row.target.node,'1000');assert.equal(row.proposed.actions[0].target.friction,0);assert.equal(row.proposed.actions[0].source.friction,.3);assert.equal(row.proposed.actions[0].status,'CONDITIONAL_EXISTING_SLOT_CHANGE');assert.ok(row.proposed.retainedTargetSlots.some(x=>x.type===8));assert.equal(r.write_authority,'NONE');assert.equal(r.output_text,undefined);
+ const beforeText=await fs.readFile(root+'/benchmarks/method-c/T.CII','utf8');
+ await page.locator('#trCopyP0').check();assert.ok(await page.locator('#trCopyBuild').isDisabled());
+ await page.locator('#trCopyAxes').check();await page.locator('#trCopyAck').check();await page.locator('#trCopyBuild').click();await wait('Native CII friction review copy ready');
+ const copy=await download('#trCopyReceipt');assert.equal(copy.status,'REVIEW_COPY_ONLY');assert.equal(copy.previewIssueId,r.previewIssueId);assert.equal(copy.changes.length,1);const c=copy.changes[0];assert.equal(c.targetNode,'1000');assert.equal(c.from,0);assert.equal(c.to,.3);
+ const native=page.waitForEvent('download');await page.locator('#trCopyDownload').click();const f=await native;assert.match(f.suggestedFilename(),/\.CII$/);
+ const text=await fs.readFile(await f.path(),'utf8');assert.equal(text,beforeText.slice(0,c.byteOffset)+c.newToken+beforeText.slice(c.byteOffset+13));assert.equal(text,copy.output_text);
+ await page.locator('#trCopyAxes').uncheck();assert.ok(await page.locator('#trCopyDownload').isDisabled());
+ // Regenerating the identical ledger is a NEW approval identity; the prior
+ // native selection, confirmations and download must be cleared.
+ await page.locator('#trGenerate').click();await wait('Read-only transfer preview');const regenerated=await download('#trJSON');
+ assert.notEqual(regenerated.previewIssueId,r.previewIssueId);assert.notEqual(regenerated.receiptSha256,r.receiptSha256);
+ assert.ok(await page.locator('#trCopyDownload').isDisabled());assert.ok(await page.locator('#trCopyBuild').isDisabled());assert.equal(await page.locator('#trCopyP0').isChecked(),false);
+ assert.deepEqual(errors,[]);
+ console.log('Pinned actual S1/T browser: 57 source nodes, two anchors, 41 unique mapped, 82 transfer rows, 4560→1000 conditional friction 0→0.3; guide retained, separately acknowledged one-field native review copy downloaded byte-exact.');
 }finally{if(browser)await browser.close();server.kill()}
