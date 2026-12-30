@@ -1,3 +1,4 @@
+import {admittedProfile} from '../vendor/topofix/modules/native-dialect.mjs';
 // Bounded native V11 protected-rigid transaction. No coordinate moves,
 // new physical nodes, branch creation, or implicit mass/COG assumption.
 // Only explicit provisional uniform-length allocation; new revision remains HOLD.
@@ -83,7 +84,7 @@ function makePlan(n,report,g){
 }
 export async function protectedRigidPreview(text,report,candidate,{sourceSha,diagnose,options={},massPolicy,reviewed}={}){
  must(reviewed===true&&massPolicy==='PROVISIONAL_UNIFORM_LENGTH_ALLOCATION_REVIEW_ONLY','Select explicit provisional uniform-length mass policy before preview');
- const sha=await shaText(text);must(sha===sourceSha&&sha===report.input_sha256,'Stale source');const n=inspectNativeProfile(text);must(n.ok&&n.geometryOk&&n.profile==='V11','Native V11 only');
+ const sha=await shaText(text);must(sha===sourceSha&&sha===report.input_sha256,'Stale source');const n=inspectNativeProfile(text);must(n.ok&&n.geometryOk&&admittedProfile(report,n.profile),'Native V11/V14 admitted input required');
  const plan=makePlan(n,report,candidate),p=parseSections(text),start=p.headers.get('ELEMENTS')+1,ctl=p.headers.get('CONTROL')+1,rid=p.headers.get('RIGID')+1,ni=p.headers.get('NODENAME')+1;
  must(start>0&&ctl>0&&rid>0&&ni>0&&rid>ni,'Native section order unsupported');
  const iel=(e,j)=>{const b=start+e.index*15;const offset=integers(p.lines[b+12])&&integers(p.lines[b+13])&&integers(p.lines[b+14])?12:9;return b+offset+Math.floor(j/6)};
@@ -97,7 +98,7 @@ export async function protectedRigidPreview(text,report,candidate,{sourceSha,dia
  if(alias){must(alias.pointer!==alias.retainedPointer,'Alias self-reference');alias.retainedPointerAfter=alias.retainedPointer-(alias.retainedPointer>alias.pointer?1:0);alias.reindexedPointers=n.owners.filter(o=>o.family==='NODENAME'&&o.pointer>alias.pointer).map(o=>({element:o.element,oldPointer:o.pointer,newPointer:o.pointer-1,raw:o.rawRows[0]}));for(const e of n.elements){const q=e.pointers[11];if(q>=alias.pointer){const ii=iel(e,11);p.lines[ii]=field(p.lines[ii],5,String(q===alias.pointer?0:q-1))}}p.lines[ctl]=field(p.lines[ctl],3,String(n.counts[3]-1))}
  p.lines[ctl+1]=field(p.lines[ctl+1],1,String(newRigid));
  p.lines[rid+s.pointer-1]=field(s.sourceRaw,0,s.firstWeight.toFixed(5));p.lines.splice(rid+n.counts[7],0,field(s.sourceRaw,0,s.secondWeight.toFixed(5)));if(alias)p.lines.splice(ni+alias.pointer-1,1);
- const output=p.lines.join(p.eol),nn=inspectNativeProfile(output),post=diagnose(output);must(nn.ok&&nn.geometryOk&&post.admission==='PASS_BOUNDED_V11'&&post.scan_complete,'Independent postimage admission failed');
+ const output=p.lines.join(p.eol),nn=inspectNativeProfile(output),post=diagnose(output);must(nn.ok&&nn.geometryOk&&nn.profile===n.profile&&admittedProfile(post,n.profile),'Independent postimage admission failed');
  must(nn.nodes.length===n.nodes.length&&nn.elements.length===n.elements.length&&nn.frames.length===n.frames.length,'Physical graph cardinality changed');const nodes=new Map(nn.nodes.map(z=>[z.id,z.xyz]));must(n.nodes.every(z=>nodes.has(z.id)&&dist(z.xyz,nodes.get(z.id))<1e-6),'Source physical node moved');
  must(eq(n.seeds,nn.seeds),'Seed custody changed');must(eq(nameSet(n),nameSet(nn)),'Physical node-name meaning changed');must(eq(report.node_references.map(keyRef).sort(),post.node_references.map(keyRef).sort()),'Pointer semantic references changed');
  const beforeSec=parseSections(text).sections,afterSec=parseSections(output).sections;for(const [k,rows]of beforeSec)if(!['ELEMENTS','CONTROL','RIGID','NODENAME'].includes(k))must(eq(rows,afterSec.get(k)),'Non-target section changed: '+k);

@@ -3,11 +3,8 @@
 // direction, not by a global majority or weight. Review-only, never deletes.
 import {carrierPriorityReview} from './carrier-priority-review.mjs';
 const close=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<.01;
-function reducerRows(text){
- const ls=text.split(/\r?\n/),i=ls.findIndex(l=>l.trim()==='#$ REDUCERS');if(i<0)return [];
- let j=ls.findIndex((l,k)=>k>i&&l.trim().startsWith('#$'));if(j<0)j=ls.length;
- return ls.slice(i+1,j).map(l=>{const a=l.trim().split(/\s+/).map(v=>Number(v.replace(/[dD]/,'E')));return a.length===5&&a.every(Number.isFinite)&&a[0]>0&&a[1]>0?{od_mm:a[0],wt_mm:a[1]}:null});
-}
+import {rawReducerBlocks} from './native-dialect.mjs';
+const reducerRows=text=>rawReducerBlocks(text).map(r=>r?{od_mm:r.od_mm,wt_mm:r.wt_mm}:null);
 export function voteDiameter(choices,left,right){
  // A choice must agree with the maximum number of independently available
  // left/right retained port observations. Both sides are required to authorize

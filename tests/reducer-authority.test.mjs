@@ -16,7 +16,7 @@ function badPost(text,version){
  const insert=red+1+old*(version===14?2:1),records=[row(['400.0','9.0','10.0','0.0','0.0'])];if(version===14)records.push(row(['0.0','0.0','0.0','0.0','0.0']));p.lines.splice(insert,0,...records);
  return p.lines.join(p.eol);
 }
-for(const version of [11])test('Audit P0-01 native V'+version+' unsupported reducer rejects worker and confirmed commit',async()=>{
+for(const version of [11,14])test('Audit P0-01 native V'+version+' unsupported reducer rejects worker and confirmed commit',async()=>{
  const text=read('Q_V'+version+'_CATALOGUE_TEE_WELDOLET_POLICY_REVIEW.CII'),sourceSha=await shaText(text),action={kind:'set_reducer',element:2,expected_old:[219.1,7.0358],inlet:[500,10],outlet:[400,9],profile:[10,0,0],authority:'Audit negative'};
  for(const a of [action,{...action,candidateId:'M15:TRANSITION:30'},{...action,candidateId:'M15:TRANSITION:2400'}]){const r=await run('fitting_preview',{text,sourceSha,options:DEFAULT_OPTIONS,explicit:true,actions:[a]});assert.match(r.error,/WARNING_REDUCER_AUTHORITY/);assert.equal(r.receipt,undefined);}
  const post=badPost(text,version);assert.equal(inspectNativeProfile(post).geometryOk,true);const session=new DocumentSession('A');await session.load('negative.CII',new TextEncoder().encode(text));const t=await session.ticket();

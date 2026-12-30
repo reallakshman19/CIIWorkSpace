@@ -43,11 +43,11 @@ fn projection(p:V,a:V,b:V)->Option<(f64,f64,f64)>{let d=sub(b,a);let l=norm(d);i
 fn opts_hash(o:&Options)->String{sha(&serde_json::to_string(o).unwrap())}
 pub fn inspect(text:&str,opts:&Options)->Inspection{
  let source_hash=sha(text);let options_sha256=opts_hash(opts);
- let mut r=Inspection{version:"0.1.1".into(),input_sha256:source_hash,options_sha256,admission:"HOLD".into(),status:"HOLD".into(),admission_issues:vec![],header:None,original_graph:None,owners:vec![],node_references:vec![],issues:vec![],eligible_actions:vec![],external_cnodes:vec![],port_graph:None,inspected_pairs:0,scan_complete:false,segments:vec![],display_truncated:false,write_authority:"NO_AUTO_REPAIR".into()};
+ let mut r=Inspection{version:"0.1.2".into(),input_sha256:source_hash,options_sha256,admission:"HOLD".into(),status:"HOLD".into(),admission_issues:vec![],header:None,original_graph:None,owners:vec![],node_references:vec![],issues:vec![],eligible_actions:vec![],external_cnodes:vec![],port_graph:None,inspected_pairs:0,scan_complete:false,segments:vec![],display_truncated:false,write_authority:"NO_AUTO_REPAIR".into()};
  if let Err(e)=opts.check(){r.admission_issues.push(e);return r;}
  let s=match admission::parse(text){Ok(s)=>s,Err(e)=>{r.admission_issues.push(e);return r;}};
  let g=graph::make(&s,opts.frame_tolerance_mm);
- r.admission=if s.issues.is_empty(){"PASS_BOUNDED_V11"}else{"HOLD_AUX_AUTHORITY"}.into();r.admission_issues=s.issues.clone();r.header=Some(s.header.clone());r.original_graph=Some(g.facts.clone());r.owners=s.owners.clone();r.node_references=s.node_refs.clone();r.external_cnodes=s.external_cnodes.iter().copied().collect();
+ r.admission=if s.issues.is_empty(){format!("PASS_BOUNDED_V{}",s.header.version[1])}else{"HOLD_AUX_AUTHORITY".into()};r.admission_issues=s.issues.clone();r.header=Some(s.header.clone());r.original_graph=Some(g.facts.clone());r.owners=s.owners.clone();r.node_references=s.node_refs.clone();r.external_cnodes=s.external_cnodes.iter().copied().collect();
  for c in &g.facts.components{if c.frame=="UNSEEDED_RELATIVE"{r.issues.push(issue("UNSEEDED_COMPONENT","HOLD",c.nodes.iter().take(20).copied().collect(),vec![],format!("Component {} has {} nodes; relative only, no fabricated world XYZ",c.id,c.node_count),None));}}
  for q in &g.facts.cycle_residuals{r.issues.push(issue("LOOP_CLOSURE","HOLD",vec![q.node],q.element_index.into_iter().collect(),format!("Original local cycle residual {:.6} mm",q.error_mm),Some(q.error_mm)));}
  for q in &g.facts.seed_residuals{r.issues.push(issue("SEED_CONFLICT","HOLD",vec![q.node],vec![],format!("Source seed residual {:.6} mm",q.error_mm),Some(q.error_mm)));}

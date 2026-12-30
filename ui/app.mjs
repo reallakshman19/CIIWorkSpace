@@ -1,3 +1,4 @@
+import {TransferPreviewView} from './transfer-preview-view.mjs';
 import {batchEligible} from '../core/batch-topology-preview.mjs';
 import {diagnosticCompare} from '../core/diagnostic-compare.mjs';
 import {adaptReview} from '../core/review-adapters.mjs';
@@ -25,6 +26,7 @@ import {
  renderMappingEvidenceSummary,
  renderRegistrationTable,
  renderRelocatedTable,
+ renderTargetCoverageTable,
  renderUnresolvedTable,
  renderSemanticChangesTable,
  renderUnassessedTable,
@@ -43,6 +45,7 @@ const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const json=v=>esc(JSON.stringify(v,null,2));
 const session=new WorkbenchSession();
+const transferView=new TransferPreviewView();
 
 let tab='prepare',step=0,side='A',method='A',issueId=null,selection=null;
 let projection='ISO',labels=false,showSupports=true,showComponents=true,showNodes=true,showGrid=true,showLegend=true,interactionMode='pan';
@@ -105,7 +108,8 @@ function invoke(kind,args){
  });
 }
 $('cancel').onclick=()=>{if(worker)worker.terminate();worker=null;busy=false;job?.reject(Error('Operation cancelled; original and working revision unchanged'));job=null;$('cancel').disabled=true;status('Cancelled')};
-function invalidate(){session.invalidateMethods();pending={A:null,B:null};pairs=[];anchors=[];decisions={};preview=null;closure=null}
+function invalidateMappingWorker(method='ALL'){if(worker)worker.postMessage({kind:'invalidate_mapping',method,request:0})}
+function invalidate(){invalidateMappingWorker();session.invalidateMethods();pending={A:null,B:null};pairs=[];anchors=[];decisions={};preview=null;closure=null}
 
 async function validate(d=doc()){
  const ticket=await d.ticket(),r=await invoke('validate',{text:d.current.text,options:d.options});
@@ -192,7 +196,7 @@ function render(){
  if(tab==='prepare')prepare();
  else if(tab==='compare')compare();
  else if(tab==='info')info();
- else $('main').innerHTML=renderTransferLockedView();
+ else transferView.render($('main'),{session,native,invoke,status,download,rerender:render,guard});
 }
 
 document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});
@@ -306,7 +310,7 @@ function prepare(){
 
  $('main').innerHTML='<div class="titleline"><h1>Prepare CII <span class="muted">/ '+side+'</span></h1><div class="row">'+btn('sideA','Source A',false,side==='A'?'active':'')+btn('sideB','Target B',false,side==='B'?'active':'')+'</div></div>'+
   '<div class="steps">'+['1 Import & Validate','2 Topology','3 Fittings / SIF','4 Closure add-on','5 Final Check'].map((k,i)=>btn('step'+i,k,false,i===step?'active':'')).join('')+'</div>'+
-  '<div class="toolbar">'+btn('validate','Validate',!enabled,'primary')+btn('undo','Undo',!d.canUndo)+btn('redo','Redo',!d.canRedo)+btn('restore','Restore original',!d.canUndo)+btn('export','Export working CII',!enabled)+btn('exportOriginal','Export original',!enabled)+btn('receipt','Export evidence',!v)+btn('promote','Promote to Compare',!n?.geometryOk||!v,'primary')+(n?.profile==='V14'?btn('convert',loopbackRuntime()?'Prepare V11 repair copy':'V11 repair copy · local launcher',!v||!loopbackRuntime()):'')+'</div>'+
+  '<div class="toolbar">'+btn('validate','Validate',!enabled,'primary')+btn('undo','Undo',!d.canUndo)+btn('redo','Redo',!d.canRedo)+btn('restore','Restore original',!d.canUndo)+btn('export','Export working CII',!enabled)+btn('exportOriginal','Export original',!enabled)+btn('receipt','Export evidence',!v)+btn('promote','Promote to Compare',!n?.geometryOk||!v,'primary')+(n?.profile==='V14'?btn('convert',loopbackRuntime()?'Optional V11 conversion':'Optional V11 conversion · local launcher',!v||!loopbackRuntime()):'')+'</div>'+
   '<div class="layout">'+
    '<section class="panel"><h2>'+(step===2?'Fitting findings':'Issue explorer')+'</h2><input id="filter" value="'+esc(filter)+'" placeholder="Search node / issue" style="width:100%"><p class="muted">'+list.length+' findings · showing up to 250</p><div class="scroll">'+list.slice(0,250).map((q,i)=>issueRowHtml(q,i,q===selected)).join('')+'</div></section>'+
    '<section class="panel canvasbox">'+canvasTools()+'<div class="canvas-stage"><canvas id="model"></canvas></div></section>'+
@@ -453,27 +457,36 @@ function compare(){
 function table(headers,rows,opts={}){return renderTable(headers,rows,opts)}
 
 function renderA(p,r){
- return '<div class="toolbar"><label>XYZ tol. mm <input id="aTol" type="number" min=".001" step="any" value="'+compareOptions.tolerance+'"></label><label>B − A offset mm <input id="aOffset" value="'+esc(compareOptions.offset.join(', '))+'"></label><label title="Optional reviewed 3+ physical correspondences, comma separated A:B pairs">Anchors <input id="aAnchors" placeholder="A:B, A:B, A:B" value="'+esc((compareOptions.anchors??[]).map(x=>x.source+':'+x.target).join(', '))+'"></label><label class="tog-chip"><input type="checkbox" id="aTranslationOnly" '+(compareOptions.translationOnly?'checked':'')+'> 1 anchor (XYZ aligned)</label>'+btn('runA','Run Method A',!p,'primary')+btn('exportA','Export receipt',!r)+btn('mapCsvA','Node CSV',!r)+btn('intCsvA','Interval CSV',!r)+btn('diffCsvA','Difference CSV',!r)+'</div>'+
+ return '<div class="toolbar"><label>XYZ tol. mm <input id="aTol" type="number" min=".001" step="any" value="'+compareOptions.tolerance+'"></label><label>B − A offset mm <input id="aOffset" value="'+esc(compareOptions.offset.join(', '))+'"></label><label title="Reviewed A:B pairs; comma separates anchors, semicolon separates independent component groups">Anchors <input id="aAnchors" placeholder="A:B, A:B, A:B; C:D, C:D, C:D" value="'+esc((compareOptions.componentGroups??[{anchors:compareOptions.anchors??[]}]).map(g=>g.anchors.map(x=>x.source+':'+x.target).join(', ')).join('; '))+'"></label><label class="tog-chip"><input type="checkbox" id="aTranslationOnly" '+(compareOptions.translationOnly?'checked':'')+'> 1 anchor per group (XYZ aligned)</label>'+btn('runA','Run Method A',!p,'primary')+btn('exportA','Export receipt',!r)+btn('mapCsvA','Node CSV',!r)+btn('intCsvA','Interval CSV',!r)+btn('diffCsvA','Difference CSV',!r)+'</div>'+
   '<div class="layout">'+
    '<section class="panel inspector"><h2>Mapping evidence</h2>'+renderMappingEvidenceSummary(r)+'</section>'+
    '<section class="panel canvasbox">'+canvasTools()+'<div class="canvas-stage"><canvas id="overlay"></canvas></div></section>'+
-   '<section class="panel inspector"><h2>Review output</h2>'+(r?(renderRegistrationTable(r.registration)+'<details open class="inspector-card"><summary>Node pairs ('+r.geometry.pairs.length+')</summary>'+table(['A','B','Δ mm','Status'],r.geometry.pairs.slice(0,250).map((q,i)=>[btn('pairA'+i,q.nodeA,false,'link-chip'),'<span class="num">'+esc(q.nodeB)+'</span>','<span class="num">'+esc(fmtNum(q.distanceMm??q.distance,3))+'</span>',badge(q.status??'MATCHED',q.status==='MATCHED'?'good':'accent')]),{emptyText:'No reciprocal spatial node pairs.'})+'</details>'+renderRelocatedTable(r.geometry.relocatedStationCandidates)+renderUnresolvedTable(r.geometry.unresolved)+renderSemanticChangesTable(r.semantic.changes)+renderUnassessedTable(r.semantic.unassessed)+renderObjectTable(r.legacy,{title:'Frozen diff receipt',open:false,rawLabel:'Raw frozen diff JSON'})):'<p class="muted">Promote Source A and Target B, then click Run Method A.</p>')+'</section>'+
+   '<section class="panel inspector"><h2>Review output</h2>'+(r?(renderRegistrationTable(r.registration)+'<details open class="inspector-card"><summary>Node pairs ('+r.geometry.pairs.length+')</summary>'+table(['A','B','Δ mm','Status'],r.geometry.pairs.slice(0,250).map((q,i)=>[btn('pairA'+i,q.nodeA,false,'link-chip'),'<span class="num">'+esc(q.nodeB)+'</span>','<span class="num">'+esc(fmtNum(q.distanceMm??q.distance,3))+'</span>',badge(q.status??'MATCHED',q.status==='MATCHED'?'good':'accent')]),{emptyText:'No reciprocal spatial node pairs.'})+'</details>'+renderRelocatedTable(r.geometry.relocatedStationCandidates)+renderTargetCoverageTable(r.geometry.targetCoverage)+renderUnresolvedTable(r.geometry.unresolved)+renderSemanticChangesTable(r.semantic.changes)+renderUnassessedTable(r.semantic.unassessed)+renderObjectTable(r.legacy,{title:'Frozen diff receipt',open:false,rawLabel:'Raw frozen diff JSON'})):'<p class="muted">Promote Source A and Target B, then click Run Method A.</p>')+'</section>'+
   '</div>';
 }
 
 function wireA(p,r){
- const can=mountCanvas('overlay',[
-  {side:'A',native:native(session.A),transform:r?.registration?.accepted?r.registration:r?{rotation:[[1,0,0],[0,1,0],[0,0,1]],translation:r.options.offset}:null},
-  {side:'B',native:native(session.B)}
- ],{onPick:x=>pick(x,q=>{can.selected=[q];can.draw();status('Selected '+q.side+':'+q.id)})});
+ const registr=r?.registration;
+ const models=registr?.registrations?(registr.registrations.filter(q=>q.accepted).flatMap(q=>[{side:'A',native:native(session.A),transform:q,component:q.sourceComponent},{side:'B',native:native(session.B),component:q.targetComponent}])):registr?.accepted?[{side:'A',native:native(session.A),transform:registr,component:registr.sourceComponent},{side:'B',native:native(session.B),component:registr.targetComponent}]:[{side:'A',native:native(session.A),transform:r&&!registr?{rotation:[[1,0,0],[0,1,0],[0,0,1]],translation:r.options.offset}:null},{side:'B',native:native(session.B)}];
+ // A held registration displays original geometry rather than implying alignment.
+ const can=mountCanvas('overlay',models.length?models:[{side:'A',native:native(session.A)},{side:'B',native:native(session.B)}],{onPick:x=>pick(x,q=>{can.selected=[q];can.draw();status('Selected '+q.side+':'+q.id)})});
  wireCanvas([can]);
- connect('runA',async()=>{const tolerance=Number($('aTol').value),offset=$('aOffset').value.split(',').map(Number);if(!(tolerance>0)||offset.length!==3||!offset.every(Number.isFinite))throw Error('Invalid Method A settings');const raw=$('aAnchors').value.trim(),anchors=raw?raw.split(',').map(x=>{const [source,target,...rest]=x.trim().split(':');if(!source||!target||rest.length)throw Error('Anchor format A:B');return {source:source.trim(),target:target.trim(),sourceSha:p.a.sha,targetSha:p.b.sha}}):[];const translationOnly=$('aTranslationOnly').checked;if(translationOnly&&anchors.length!==1||!translationOnly&&anchors.length&&anchors.length<3)throw Error('Select one reviewed translation anchor with common XYZ assumption, or at least three noncollinear rigid anchors');compareOptions={tolerance,offset,anchors,translationOnly};const r=await invoke('compareA',{a:p.a.text,b:p.b.text,options:compareOptions});session.commitMethod('A',p,r);session.methods.delete('RECONCILE');render();status('Method A complete · '+r.status)});
- for(const id of ['aTol','aOffset','aAnchors','aTranslationOnly'])$(id).onchange=()=>{session.invalidateMethod('A');for(const k of ['exportA','mapCsvA','intCsvA','diffCsvA'])$(k).disabled=true;status('Settings changed: run Method A again','hold')};
+ connect('runA',async()=>{const ticket=session.pair();const tolerance=Number($('aTol').value),offset=$('aOffset').value.split(',').map(Number);if(!(tolerance>0)||offset.length!==3||!offset.every(Number.isFinite))throw Error('Invalid Method A settings');const raw=$('aAnchors').value.trim(),translationOnly=$('aTranslationOnly').checked,parse=text=>text.split(',').map(x=>{const [source,target,...rest]=x.trim().split(':');if(!source?.trim()||!target?.trim()||rest.length)throw Error('Anchor format A:B');return {source:source.trim(),target:target.trim(),sourceSha:ticket.a.sha,targetSha:ticket.b.sha}});const groups=raw?raw.split(';').map(text=>({anchors:parse(text),translationOnly})):[];if(groups.some(g=>translationOnly?g.anchors.length!==1:g.anchors.length<3)||translationOnly&&!groups.length)throw Error('Each group needs one reviewed translation anchor or at least three noncollinear rigid anchors');compareOptions=groups.length>1?{tolerance,offset,componentGroups:groups,translationOnly}:{tolerance,offset,anchors:groups[0]?.anchors??[],translationOnly};const r=await invoke('compareA',{a:ticket.a.text,b:ticket.b.text,options:compareOptions});session.commitMethod('A',ticket,r);session.methods.delete('RECONCILE');render();status('Method A complete · '+r.status)});
+ for(const id of ['aTol','aOffset','aAnchors','aTranslationOnly'])$(id).onchange=()=>{session.invalidateMethod('A');invalidateMappingWorker('A');for(const k of ['exportA','mapCsvA','intCsvA','diffCsvA'])$(k).disabled=true;status('Settings changed: run Method A again','hold')};
  connect('exportA',()=>{if(!session.currentMethod('A'))throw Error('Stale comparison');download('compare-method-A.json',r)});
  for(const [id,fn,name]of [['mapCsvA',mappingCsv,'A-mapping.csv'],['intCsvA',intervalCsv,'A-intervals.csv'],['diffCsvA',differenceCsv,'A-differences.csv']])connect(id,()=>{if(!session.currentMethod('A'))throw Error('Stale comparison');download(name,fn(r),'text/csv')});
  r?.geometry.pairs.slice(0,250).forEach((q,i)=>connect('pairA'+i,()=>{can.selected=[{side:'A',kind:'node',id:q.nodeA},{side:'B',kind:'node',id:q.nodeB}];can.focus('A',q.nodeA)}));
 }
 
+function componentChoicesC(){
+ const a=native(session.A),b=native(session.B),aa=new Map(a?.nodes.map(n=>[n.id,n.component])??[]),bb=new Map(b?.nodes.map(n=>[n.id,n.component])??[]),out=new Map();
+ for(const h of anchors){const x=aa.get(h.source),y=bb.get(h.target);if(x===undefined||y===undefined)continue;const k=x+':'+y;out.set(k,(out.get(k)??0)+1)}
+ return [...out].map(([key,count])=>({key,count,label:'A #'+key.split(':')[0]+' → B #'+key.split(':')[1]+' ('+count+' anchors)'}));
+}
+function componentSelectorC(){
+ const choices=componentChoicesC(),selected=choices.some(x=>x.key===cOptions.componentSelection)?cOptions.componentSelection:choices.length===1?choices[0].key:'';
+ return '<label>Overlay component pair <select id="cComponent"><option value="">Select reviewed scope</option>'+choices.map(q=>'<option value="'+esc(q.key)+'" '+(q.key===selected?'selected':'')+'>'+esc(q.label)+'</option>').join('')+'</select></label>';
+}
 function renderC(p,r){
  return '<div class="toolbar">'+btn('pairConfirm','Confirm selected pair',!p||!pending.A||!pending.B,'primary')+btn('anchorAdd','Use selected pair as registration anchor',!p||!pending.A||!pending.B)+btn('runC','Register / review',!p,'primary')+btn('exportC','Export receipt',!r)+btn('saveMapping','Save mapping session',!p)+'<label>Reload mapping <input type="file" id="loadMapping" accept=".json" '+(!p?'disabled':'')+'></label>'+btn('csvC','CSV',!r?.exports)+btn('svgC','SVG',!r?.exports)+'</div>'+
   '<section class="panel canvasbox">'+canvasTools()+
@@ -482,7 +495,7 @@ function renderC(p,r){
     '<div class="split-pane"><div class="split-head"><h3>Target B · '+esc(pending.B??'select physical node')+'</h3><div class="row"><label>Node ID <input id="nodeB" aria-label="Target physical node ID" value="'+esc(pending.B??'')+'"></label>'+btn('selectB','Select')+'</div></div><canvas id="canB"></canvas></div>'+
    '</div>'+
   '</section>'+
-  '<div class="cards group"><section class="panel"><h2>Manual correspondences</h2><p class="muted compact-note">Selection is not a match until explicitly confirmed.</p>'+table(['Source A','Target B','Action'],pairs.map((p,i)=>['<span class="num">'+esc(p.nodeA)+'</span>','<span class="num">'+esc(p.nodeB)+'</span>',btn('removeP'+i,'Remove',false,'mini-btn')]),{emptyText:'No confirmed pairs yet — select a node on Source A and Target B.'})+'</section><section class="panel"><h2>Registration anchors</h2><p class="muted compact-note">1 point: orientation unknown · 2: twist unknown · 3+ non-collinear: rigid fit review.</p>'+table(['A','B','Action'],anchors.map((p,i)=>['<span class="num">'+esc(p.sourceNode??p.source)+'</span>','<span class="num">'+esc(p.targetNode??p.target)+'</span>',btn('removeH'+i,'Remove',false,'mini-btn')]),{emptyText:'No registration anchors added.'})+renderMethodCSettingsTable(cOptions)+'</section><section class="panel"><h2>Registration receipt</h2>'+renderMethodCReceipt(r)+'</section></div>'+
+  '<div class="cards group"><section class="panel"><h2>Manual correspondences</h2><p class="muted compact-note">Selection is not a match until explicitly confirmed.</p>'+table(['Source A','Target B','Action'],pairs.map((p,i)=>['<span class="num">'+esc(p.nodeA)+'</span>','<span class="num">'+esc(p.nodeB)+'</span>',btn('removeP'+i,'Remove',false,'mini-btn')]),{emptyText:'No confirmed pairs yet — select a node on Source A and Target B.'})+'</section><section class="panel"><h2>Registration anchors</h2><p class="muted compact-note">1 point: orientation unknown · 2: twist unknown · 3+ non-collinear: rigid fit review.</p>'+table(['A','B','Action'],anchors.map((p,i)=>['<span class="num">'+esc(p.sourceNode??p.source)+'</span>','<span class="num">'+esc(p.targetNode??p.target)+'</span>',btn('removeH'+i,'Remove',false,'mini-btn')]),{emptyText:'No registration anchors added.'}) +componentSelectorC()+renderMethodCSettingsTable(cOptions)+'</section><section class="panel"><h2>Registration receipt</h2>'+renderMethodCReceipt(r)+'</section></div>'+
   (r?.scene?'<section class="panel group registered-wrap"><div class="titleline"><h2>Registered overlay</h2><div class="row">'+(r.routeReview?'<small class="muted">Route candidates '+r.routeReview.nearSourceCount+'/'+r.routeReview.sourceNodeCount+' · Δ developed '+esc(r.routeReview.developedDifferenceMm?.toFixed(3)??'—')+' mm · review only</small>':'')+btn('fitReg','Fit overlay',false,'cad-btn')+'</div></div><canvas id="registered"></canvas>'+renderMethodCCandidatesTable(r.candidates)+'</section>':'');
 }
 
@@ -503,15 +516,15 @@ function wireC(p,r){
  }
  wireCanvas(canvases,()=>{for(const k of ['csvC','svgC','exportC'])if($(k))$(k).disabled=true;status('View changed: rerun registration to export current view','hold')});
  for(const side of ['A','B'])connect('select'+side,()=>{const id=$('node'+side).value.trim();if(!native(session.side(side))?.nodes.some(n=>n.id===id))throw Error('Exact physical node not found');pickNode({kind:'node',side,id})});
- const clearC=()=>{session.invalidateMethod('C')};
+ const clearC=()=>{session.invalidateMethod('C');invalidateMappingWorker('C')};
  connect('saveMapping',()=>download('method-C-mapping-session.json',{schema:'cii-method-C-session-v1',sourceSha:p.a.sha,targetSha:p.b.sha,pairs,anchors,options:cOptions}));
  $('loadMapping').onchange=e=>guard(async()=>{if(!p)throw Error('Promote source and target first');const f=e.target.files[0];if(!f)return;if(f.size>5*1024*1024)throw Error('Mapping session too large');const q=JSON.parse(await f.text());if(q.schema!=='cii-method-C-session-v1'||q.sourceSha!==p.a.sha||q.targetSha!==p.b.sha||!Array.isArray(q.pairs)||!Array.isArray(q.anchors)||q.pairs.length>60000||q.anchors.length>64)throw Error('Session schema or exact source/target hashes mismatch');const av=new Set(native(session.A).nodes.map(n=>n.id)),bv=new Set(native(session.B).nodes.map(n=>n.id)),validate=(rows,source,target)=>{const sa=new Set(),sb=new Set();return rows.map(z=>{const a=String(z[source]),b=String(z[target]);if(!av.has(a)||!bv.has(b)||sa.has(a)||sb.has(b)||z.sourceSha!==p.a.sha||z.targetSha!==p.b.sha)throw Error('Stale, duplicated or nonphysical mapping session');sa.add(a);sb.add(b);return {[source]:a,[target]:b,sourceSha:p.a.sha,targetSha:p.b.sha}})};const newPairs=validate(q.pairs,'nodeA','nodeB'),newAnchors=validate(q.anchors,'source','target');pairs=newPairs;anchors=newAnchors;pending={A:null,B:null};clearC();status('Manual mapping rows restored; rerun current comparison. Options must be reviewed.');render()});
  connect('pairConfirm',()=>{if(pairs.some(x=>x.nodeA===pending.A||x.nodeB===pending.B))throw Error('A/B node already paired. Remove existing pair first.');pairs.push({nodeA:pending.A,nodeB:pending.B,sourceSha:p.a.sha,targetSha:p.b.sha});clearC();render()});
  connect('anchorAdd',()=>{if(anchors.some(x=>x.source===pending.A||x.target===pending.B))throw Error('Anchor already used');anchors.push({source:pending.A,target:pending.B,sourceSha:p.a.sha,targetSha:p.b.sha});clearC();render()});
  pairs.forEach((q,i)=>connect('removeP'+i,()=>{pairs.splice(i,1);clearC();render()}));
  anchors.forEach((q,i)=>connect('removeH'+i,()=>{anchors.splice(i,1);clearC();render()}));
- connect('runC',async()=>{const t=$('cTol').value.split(',').map(Number),euler=$('euler').value.split(',').map(Number),twist=Number($('twist').value);if(t.length!==3||t.some(x=>!(x>0))||euler.length!==3||!euler.every(Number.isFinite)||!Number.isFinite(twist))throw Error('Invalid registration options');const route=s=>{const x=$('route'+s).value.trim();if(!x)return null;const v=x.split(',').map(a=>a.trim());if(v.length!==2||v.some(id=>!native(session.side(s)).nodes.some(n=>n.id===id)))throw Error('Route requires two physical node IDs');return v};cOptions={...cOptions,orientationMode:$('orientationMode').value,tolerance:{x:t[0],y:t[1],z:t[2]},euler,twist,routeA:route('A'),routeB:route('B')};const rr=await invoke('compareC',{a:p.a.text,b:p.b.text,options:{...cOptions,pairs,anchors,projection,labels}});session.commitMethod('C',p,rr);session.methods.delete('RECONCILE');render();status('Method C review complete'+(rr.error?' · '+rr.error:''),rr.error?'hold':'')});
- for(const id of ['cTol','orientationMode','euler','twist','routeA','routeB'])$(id).onchange=()=>{clearC();for(const k of ['exportC','csvC','svgC'])$(k).disabled=true;status('Method C options changed: rerun registration','hold')};
+ connect('runC',async()=>{const ticket=session.pair();const t=$('cTol').value.split(',').map(Number),euler=$('euler').value.split(',').map(Number),twist=Number($('twist').value);if(t.length!==3||t.some(x=>!(x>0))||euler.length!==3||!euler.every(Number.isFinite)||!Number.isFinite(twist))throw Error('Invalid registration options');const route=s=>{const x=$('route'+s).value.trim();if(!x)return null;const v=x.split(',').map(a=>a.trim());if(v.length!==2||v.some(id=>!native(session.side(s)).nodes.some(n=>n.id===id)))throw Error('Route requires two physical node IDs');return v};cOptions={...cOptions,componentSelection:$('cComponent').value||null,orientationMode:$('orientationMode').value,tolerance:{x:t[0],y:t[1],z:t[2]},euler,twist,routeA:route('A'),routeB:route('B')};const rr=await invoke('compareC',{a:ticket.a.text,b:ticket.b.text,options:{...cOptions,pairs,anchors,projection,labels}});session.commitMethod('C',ticket,rr);session.methods.delete('RECONCILE');render();status('Method C review complete'+(rr.error?' · '+rr.error:''),rr.error?'hold':'')});
+ for(const id of ['cTol','orientationMode','euler','twist','routeA','routeB','cComponent'])$(id).onchange=()=>{clearC();for(const k of ['exportC','csvC','svgC'])$(k).disabled=true;status('Method C options changed: rerun registration','hold')};
  connect('exportC',()=>{if(!session.currentMethod('C'))throw Error('Stale Method C');download('method-C-review.json',r)});
  const requireCurrentView=()=>{if(!session.currentMethod('C')||r.parameters.projection!==projection||!!r.parameters.labels!==labels)throw Error('Stale Method C export; rerun current view')};
  connect('csvC',()=>{requireCurrentView();download('method-C-candidates.csv',r.exports.csv,'text/csv')});

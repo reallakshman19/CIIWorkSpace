@@ -12,7 +12,7 @@ async function deny(text,post,receipt={}){
  await assert.rejects(d.commit(ticket,{...receipt,source_sha256:ticket.sha,post_sha256:await shaText(post),output_text:post},{confirmed:true}),/WARNING_REDUCER_AUTHORITY/);
  assert.equal(d.getExport(),text);assert.equal(d.canUndo,false);assert.equal(d.original.sha,ticket.sha);
 }
-for(const version of [11])test('Exact mutation custody: V'+version+' same-count reducer record changes rejected with and without fitting label',async()=>{
+for(const version of [11,14])test('Exact mutation custody: V'+version+' same-count reducer record changes rejected with and without fitting label',async()=>{
  const text=read('Q_V'+version+'_CATALOGUE_TEE_WELDOLET_POLICY_REVIEW.CII'),n=inspectNativeProfile(text),owner=n.owners.find(o=>o.family==='REDUCERS'),p=parseSections(text),i=p.headers.get('REDUCERS')+1+(owner.pointer-1)*(version===14?2:1);
  p.lines[i]=patch(patch(p.lines[i],0,'500.0'),1,'10.0');const post=p.lines.join(p.eol);
  assert.equal(inspectNativeProfile(post).counts[4],n.counts[4]);

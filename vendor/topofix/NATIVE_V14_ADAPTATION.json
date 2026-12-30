@@ -1,0 +1,24 @@
+{
+  "adaptation": "native V14 TopoFix review candidate",
+  "baseline": "85158a1c46f514a45af0e10d24124fbd3e5c5c0b",
+  "frozen_source_manifest_sha256": "70e11200c6a9e351af4beb040d5d53a3dac8b8ffcd5f5afe46e52f1221c3d149",
+  "kernel_report_version": "0.1.2",
+  "rustc": "1.101.0",
+  "wasm_bindgen": "0.2.131",
+  "recipe": [
+    "cargo build --locked --release --target wasm32-unknown-unknown",
+    "wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/cii_topology_fixer.wasm",
+    "wasm-bindgen --target nodejs --out-dir pkg-node target/wasm32-unknown-unknown/release/cii_topology_fixer.wasm"
+  ],
+  "files": {
+    "src/admission.rs": "420c85316321c8ded8f25c46d5cb9e0596ca166773a4682b6387c16b79ce3ecd",
+    "src/diagnose.rs": "621446d05021903b2cfcdccfcd730c5ffdadae5d5292d7600d8a97712f14bc66",
+    "modules/native-dialect.mjs": "195f78be06ad84f5910050f82f95c540677d367e2e44d342397877a59cc655bf",
+    "modules/component-superposition.mjs": "34e8762da0b645c129ae8a7bc7ca385b3b4ab4b757599c77311419ee1aaf1c02",
+    "modules/native-fitting-pointer-writer.mjs": "2290b6644842361c72f9cbb34caa6551adccfae1f8c76c8e846bb90b34d3cd19",
+    "modules/reducer-resolution.mjs": "87edbb61bae40fdb67301aae7ad096f3e1cd717f62bebedde7877701464f34bb",
+    "modules/topology-resolver.mjs": "d85a3770a6ffda5cbced2cf27f9f71f5fa806c65eb3280352a8b60cc4743e8f2",
+    "pkg/cii_topology_fixer_bg.wasm": "75a2d1e0ba17ea8bf79783a5ad791ff520c78bc12b3f88caaa0092b7f8513f48",
+    "pkg-node/cii_topology_fixer_bg.wasm": "75a2d1e0ba17ea8bf79783a5ad791ff520c78bc12b3f88caaa0092b7f8513f48"
+  }
+}

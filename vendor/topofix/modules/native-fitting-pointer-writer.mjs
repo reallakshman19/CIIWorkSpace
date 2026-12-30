@@ -1,6 +1,7 @@
 import {inventory} from './topology-resolver.mjs';
 import {reducerResolution} from './reducer-resolution.mjs';
-// M18 explicit source-bound CII v11 fitting transaction preview.
+import {admittedProfile,dialectFromText,layoutFor} from './native-dialect.mjs';
+// M18 explicit source-bound CII V11/V14 fitting transaction preview.
 // Separate from geometry classification and closure: no inferred type or SIF.
 // Inputs are reviewed user/authority selections, not heuristic outputs.
 function invariant(ok,message){if(!ok)throw Error(message)}
@@ -20,7 +21,7 @@ async function digest(s){
 }
 export async function previewNativeFittings(text,report,actions,{sourceSha256,diagnose}={}){
  invariant(typeof diagnose==='function','Independent postimage parser required');
- invariant(report.admission==='PASS_BOUNDED_V11'&&report.scan_complete&&report.header?.profile==='V11_NATIVE_BOUNDED','Only admitted complete native V11 geometry');
+ const dialect=dialectFromText(text);invariant(admittedProfile(report,dialect),'Only admitted complete native V11/V14 geometry');const layout=layoutFor(dialect);
  const sha=await digest(text);invariant(sha===sourceSha256&&sha===report.input_sha256,'Stale/mismatched source hash');
  invariant(Array.isArray(actions)&&actions.length>0&&actions.length<=100,'Bounded explicit action list required');
  const eol=text.includes('\r\n')?'\r\n':'\n';invariant(eol==='\n'||!text.replace(/\r\n/g,'').includes('\n'),'Mixed newline profile');
@@ -52,14 +53,14 @@ export async function previewNativeFittings(text,report,actions,{sourceSha256,di
     invariant(existing.length===1&&ptr===existing[0].pointer,'Existing tee must be updated through its exact owner pointer');
     slot=existing[0].slot-1;invariant(existing[0].raw_type===a.expected_old_type,'Tee old type mismatch');
    }else if(ptr){
-    const base=(ptr-1)*10;for(let k=0;k<2;k++){const rr=sif.slice(base+k*5,base+k*5+5);if(rr.length===5&&rr.every(l=>reals(l,6).every(v=>v===0))){slot=k;break}}
+    const base=(ptr-1)*layout.sifRows;for(let k=0;k<2;k++){const rr=sif.slice(base+k*layout.sifSlotRows,base+(k+1)*layout.sifSlotRows);if(rr.length===layout.sifSlotRows&&rr.every(l=>reals(l,6).every(v=>v===0))){slot=k;break}}
     invariant(slot>=0,'No free slot; select another incident element with no SIF pointer');
    }else{
-    invariant(sif.length%10===0,'SIF raw record count');ptr=sif.length/10+1;slot=0;newRecord=true;
-    for(let k=0;k<10;k++)sif.push(realrow([0,0,0,0,0,0]));
+    invariant(sif.length%layout.sifRows===0,'SIF raw record count');ptr=sif.length/layout.sifRows+1;slot=0;newRecord=true;
+    for(let k=0;k<layout.sifRows;k++)sif.push(realrow([0,0,0,0,0,0]));
     setIel(a.element,10,ptr);setCount(2,4,ptr);
    }
-   const row=(ptr-1)*10+slot*5,old=reals(sif[row],6);
+   const row=(ptr-1)*layout.sifRows+slot*layout.sifSlotRows,old=reals(sif[row],6);
    invariant(old[0]===0||old[0]===a.node,'SIF slot node conflict');
    sif[row]=patchField(patchField(sif[row],0,fnum(a.node)),1,fnum(a.type_code));
    out.push({kind:a.kind,node:a.node,element:a.element,pointer:ptr,slot:slot+1,type_code:a.type_code,old_type:old[1],new_record:newRecord,authority:a.authority});
@@ -76,14 +77,14 @@ export async function previewNativeFittings(text,report,actions,{sourceSha256,di
    invariant(orig.every((v,k)=>Math.abs(v-a.expected_old[k])<1e-8),'Reducer old properties mismatch');
    // New record stores outlet; physical owner element stores reviewed inlet.
    el[st]=patchField(el[st],5,fnum(a.inlet[0]));el[st+1]=patchField(el[st+1],0,fnum(a.inlet[1]));
-   red.push(realrow([...a.outlet,...a.profile]));const ptr=red.length;
+   invariant(red.length%layout.reducerRows===0,'Reducer raw record count');red.push(realrow([...a.outlet,...a.profile]));if(layout.reducerRows===2)red.push(realrow([0,0,0,0,0]));const ptr=red.length/layout.reducerRows;
    setIel(a.element,12,ptr);setCount(0,4,ptr);
    out.push({kind:a.kind,element:a.element,from:e.from,to:e.to,pointer:ptr,inlet:a.inlet,outlet:a.outlet,profile:a.profile,candidate_id:candidate.id,adjacent_evidence:p,authority:a.authority});
   }else throw Error('Unknown fitting action');
  }
  const rebuilt=[];for(const h of headers){rebuilt.push(lines[h.i],...sections.get(h.name))}
  const postText=rebuilt.join(eol)+(trailing?eol:'');const post=diagnose(postText);
- invariant(post.admission==='PASS_BOUNDED_V11'&&post.scan_complete,'Postimage not independently admitted');
+ invariant(admittedProfile(post,dialect),'Postimage dialect not independently admitted');
  invariant(post.header.elements===report.header.elements&&post.header.coordinate_seeds===report.header.coordinate_seeds,'Model cardinality changed');
  const prevSegs=new Map(report.segments.map(e=>[e.index,e]));
  invariant(post.segments.every(e=>{const p=prevSegs.get(e.index);return p&&e.from===p.from&&e.to===p.to&&JSON.stringify(e.a)===JSON.stringify(p.a)&&JSON.stringify(e.b)===JSON.stringify(p.b)}),'Fitting transaction changed geometry');
@@ -92,5 +93,9 @@ export async function previewNativeFittings(text,report,actions,{sourceSha256,di
   invariant(post.owners.some(o=>o.family===family&&o.pointer===a.pointer&&o.element_index===a.element),'Postimage pointer/owner missing');
   if(a.kind==='set_tee')invariant(post.node_references.some(r=>r.family===family&&r.pointer===a.pointer&&r.slot===a.slot&&r.node===a.node&&r.raw_type===a.type_code),'Postimage tee semantic slot missing');
  }
- return {status:'EXPLICIT_FITTING_POINTER_PREVIEW_ONLY',source_sha256:sha,post_sha256:await digest(postText),actions:out,output_text:postText,write_authority:'REVIEW_ONLY',native_caesar_verified:false};
+ // All pre-existing unselected pointer records/owners keep their exact bytes.
+ const touched=new Set(out.map(a=>(a.kind==='set_tee'?'SIF&TEES':'REDUCERS')+'|'+a.pointer));
+ const afterOwners=new Map(post.owners.map(o=>[o.family+'|'+o.pointer+'|'+o.element_index,o]));
+ for(const o of report.owners){const k=o.family+'|'+o.pointer,after=afterOwners.get(k+'|'+o.element_index);invariant(after&&after.from===o.from&&after.to===o.to,'Existing native owner moved or lost');if(!touched.has(k))invariant(after.block_sha256===o.block_sha256,'Untouched native owner bytes changed');}
+ return {dialect,extensionAuthority:dialect==='V14'?'Existing V14 extension fields retained; new fitting slots contain qualified zero placeholders, not B31J engineering qualification.':null,status:'EXPLICIT_FITTING_POINTER_PREVIEW_ONLY',source_sha256:sha,post_sha256:await digest(postText),actions:out,output_text:postText,write_authority:'REVIEW_ONLY',native_caesar_verified:false};
 }
