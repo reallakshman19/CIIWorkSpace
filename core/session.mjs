@@ -1,3 +1,4 @@
+import {guardNewReducerPostimage} from './reducer-write-guard.mjs';
 import {createScopedProfile,profileKey} from './scoped-review-profile.mjs';
 import {shaText,inspectNativeProfile} from './native-profile.mjs';
 export const DEFAULT_OPTIONS=Object.freeze({probe_length_mm:25,probe_lateral_mm:1,port_angle_deg:2,gap_mm:7,carrier_perp_mm:1,overlap_mm:1,angle_deg:.5,frame_tolerance_mm:.1,max_pair_checks:500000,dry_run:true});
@@ -16,7 +17,7 @@ export class DocumentSession{
  async acceptValidation(ticket,report){must(await this.currentTicket(ticket),'Stale validation receipt');must(report.sourceSha===ticket.sha,'Validation digest mismatch');const inherited=this.history.slice(0,this.cursor+1).filter(h=>h.receipt?.engineeringHold===true);this.validation={ticket,report:inherited.length?{...report,engineeringHold:true,revisionReviewHold:inherited.map(h=>({sha:h.sha,reason:h.reason,basis:h.receipt.basis}))}:report};return this.validation}
  async commit(ticket,preview,{confirmed=false,reason='Reviewed repair'}={}){
   must(confirmed===true,'Explicit reviewed confirmation required');must(await this.currentTicket(ticket),'Stale write preview');must(preview.source_sha256===ticket.sha&&typeof preview.output_text==='string','Preview source or output missing');const hash=await shaText(preview.output_text);must(hash===preview.post_sha256,'Postimage digest mismatch');must(hash!==ticket.sha,'No change in working copy');
-  const native=inspectNativeProfile(preview.output_text,{frameTol:this.options.frame_tolerance_mm});must(native.ok&&native.geometryOk,'Postimage native admission or geometry gate failed');must(await this.currentTicket(ticket),'Source changed during commit');
+  const native=inspectNativeProfile(preview.output_text,{frameTol:this.options.frame_tolerance_mm});must(native.ok&&native.geometryOk,'Postimage native admission or geometry gate failed');guardNewReducerPostimage(this.current.text,preview.output_text,preview);must(await this.currentTicket(ticket),'Source changed during commit');
   this.history.splice(this.cursor+1);this.history.push(Object.freeze({text:preview.output_text,sha:hash,parent:ticket.sha,reason:String(reason),kind:preview.kind??'reviewed-repair',receipt:copy({...preview,output_text:undefined}),at:new Date().toISOString()}));this.cursor++;this.invalidate();return this.current
  }
  undo(){must(this.canUndo,'Nothing to undo');this.cursor--;this.invalidate();return this.current}

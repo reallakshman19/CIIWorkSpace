@@ -1,3 +1,4 @@
+import {guardNewReducerPostimage} from '../core/reducer-write-guard.mjs';
 import {batchTopologyPreview} from '../core/batch-topology-preview.mjs';
 import {routeUniqueness} from '../core/route-review.mjs';
 import {snapshotMethodCAutoEvidence,methodCAutoEvidence} from '../vendor/method-c/cii-workspace-method-c-auto-registration.js';
@@ -87,7 +88,7 @@ self.onmessage=async({data:m})=>{try{if(['batch_topology_preview','topology_prev
  case 'batch_topology_preview':receipt=await batchTopologyPreview(m.text,{sourceSha:m.sourceSha,candidateIds:m.candidateIds,explicit:m.explicit===true,inspect:t=>topoInspection(t,options),preview:(t,base,candidate,sha)=>topologyPreview(t,base,candidate,{sourceSha:sha,diagnose:x=>diagnose(x,options),reviewed:true,options})});break;
  case 'topology_preview':{const base=topoInspection(m.text,options),candidate=base.issues.find(x=>x.id===m.candidateId);if(!candidate)throw Error('Proposal missing/stale');receipt=await topologyPreview(m.text,base,candidate,{sourceSha:m.sourceSha,diagnose:t=>diagnose(t,options),reviewed:m.explicit===true,options});break}
  case 'protected_rigid_preview':{const base=topoInspection(m.text,options),candidate=base.issues.find(x=>x.id===m.candidateId);if(!candidate)throw Error('Proposal missing/stale');receipt=await protectedRigidPreview(m.text,base,candidate,{sourceSha:m.sourceSha,diagnose:t=>diagnose(t,options),reviewed:m.explicit===true,options,massPolicy:m.massPolicy});break}
- case 'fitting_preview':if(m.explicit!==true)throw Error('Explicit reviewed fitting selection required');receipt=await previewNativeFittings(m.text,diagnose(m.text,options),m.actions,{sourceSha256:m.sourceSha,diagnose:t=>diagnose(t,options)});break;
+ case 'fitting_preview':if(m.explicit!==true)throw Error('Explicit reviewed fitting selection required');receipt=await previewNativeFittings(m.text,diagnose(m.text,options),m.actions,{sourceSha256:m.sourceSha,diagnose:t=>diagnose(t,options)});guardNewReducerPostimage(m.text,receipt.output_text,receipt);break;
  case 'delete_preview':{const base=diagnose(m.text,options),t=topologyReview(base,m.text,options);if(!permittedNativeActions(base,t).some(a=>a.id===m.actionId))throw Error('Deletion gated');const p=preview_cii_action(m.text,JSON.stringify(options),m.actionId);receipt=p;break}
  case 'delete_apply':{const base=diagnose(m.text,options),t=topologyReview(base,m.text,options);if(!permittedNativeActions(base,t).some(a=>a.id===m.actionId))throw Error('Deletion gated');receipt=apply_cii_action(m.text,JSON.stringify(options),m.actionId,m.previewSha,m.explicit===true);break};
  case 'closure':receipt=previewLoopClosure(diagnose(m.text,options),m.text,options,m.closureOptions,m.explicit===true);break;
