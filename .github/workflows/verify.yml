@@ -22,6 +22,7 @@ jobs:
       - run: node tests/pipeline-workspace-browser.mjs
       - name: Compare cold and warm tabs against exact deployed baseline
         run: |
+          set -o pipefail
           git worktree add --detach "$RUNNER_TEMP/cii-ui-baseline" 16b414f1b380ff11183fcd639d2e4e8394df22d9
           node tests/tab-performance-browser.mjs "$RUNNER_TEMP/cii-ui-baseline" | tee tab-performance.json
       - uses: actions/upload-artifact@v4
