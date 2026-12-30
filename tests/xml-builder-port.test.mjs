@@ -15,7 +15,7 @@ test('native XML Builder entry exported; source sample emits 3 physical stations
  const r=buildXmlBuilder(SAMPLE);
  assert.deepEqual(r.summary,{branches:1,nodes:3,restraints:1,dtxr:1,missingPos:0});
  assert.equal(r.hold.length,0);assert.equal(r.uxmlHold.length,0);
- assert.equal(r.inputDiagnostics.elementCount,2);assert.equal(r.inputDiagnostics.rigidCount,1);assert.equal(r.inputDiagnostics.supportSlots,1);
+ assert.equal(r.inputDiagnostics.elementCount,2);assert.equal(r.inputDiagnostics.rigidCount,1);assert.match(r.inputXmlText,/RIGID WEIGHT="117\.679800"/);assert.equal(r.inputDiagnostics.supportSlots,1);
  assert.match(r.inputXmlText,/<RESTRAINT NUM="1" NODE="100\.000000" TYPE="17\.000000"[^>]+FRIC_COEF="0\.300000"/);
  assert.match(r.psiXmlText,/<Type>\+Y<\/Type>/);assert.match(r.psiXmlText,/<DistanceUnits>mm<\/DistanceUnits>/);
  assert.equal(count(r.xmlText,/<Node>/g),3);
@@ -86,4 +86,53 @@ test('fitting source data retained but incomplete native fitting/unsupported PSI
  const r=buildXmlBuilder(a);
  assert.match(r.xmlText,/<ComponentType>TEE<\/ComponentType>/);assert.equal(r.inputXmlText,'');
  assert.ok(r.uxmlHold.some(x=>x.includes('port group')));
+});
+
+test('XB01 explicit coordinate row order, finite decimal syntax and zero pressure authority',async()=>{
+ const {coordinateSourceLine}=await import('../ports/xml-builder/builder.mjs');
+ const data=table([[0,0,0],[100,0,0],[200,0,0]]);
+ data.coordinateRows='BranchName\tNodeNumber\tX\tY\tZ\n/B1\t10\t0\t0\t0\n\n/B1\t30\t100\t0\t0\n/B1\t20\t200\t0\t0';
+ data.branchRows='BranchName\tNodeNumber\tBoreMm\tWallThickness\tOutsideDiameter\tP1\n/B1\t10\t100\t6\t114.3\t0';
+ const r=buildXmlBuilder(data);assert.equal(r.hold.length,0);assert.deepEqual(r.canvasModel.native.elements.map(e=>[e.from,e.to]),[['10','30'],['30','20']]);
+ assert.deepEqual([...r.inputXmlText.matchAll(/FROM_NODE="([^"]+)" TO_NODE="([^"]+)"/g)].map(m=>[Number(m[1]),Number(m[2])]),[[10,30],[30,20]]);
+ assert.match(r.inputXmlText,/PRESSURE1="0\.000000"/);assert.equal(coordinateSourceLine(data.coordinateRows,'/B1','30'),3);
+ assert.throws(()=>buildXmlBuilder({...data,branchRows:data.branchRows.replace('114.3','0x72')}),/invalid number/);
+ assert.throws(()=>buildXmlBuilder({...data,coordinateRows:data.coordinateRows.replace('100\t0\t0','0x64\t0\t0')}),/invalid number/);
+ const unsupported=buildXmlBuilder({...data,weightRows:'BranchName\tNodeNumber\tComponentType\n/B1\t30\tUNRECOGNIZED'});
+ assert.equal(unsupported.inputXmlText,'');assert.ok(unsupported.uxmlHold.some(x=>x.includes('unsupported component')));
+});
+test('XB02 incomplete supports, undefined bends/intersections and stale generated lengths are explicit',()=>{
+ const data=table([[0,0,0],[4,0,0],[100,0,0]]);
+ const drop=buildXmlBuilder(data,{dropShort:true,applyDrop:true});
+ assert.match(drop.xmlText,/<ElementLengthMm>100\.000000<\/ElementLengthMm>/);
+ const missed=buildXmlBuilder({...data,restraintRows:'BranchName\tNodeNumber\tNodeName\tRestraintType\tGap\tStiffness\tFriction\tDirection\n/B1\t10\tPS\tREST\t\t\t\t+Y'});
+ assert.ok(missed.uxmlHold.some(x=>x.includes('incomplete restraint')));
+ const bend=buildXmlBuilder(table([[0,0,0],[100,0,0],[100,100,0]]));
+ assert.ok(bend.hold.some(x=>x.includes('direction change')));assert.ok(bend.uxmlHold.length);assert.equal(bend.detections.bends[0].angleDeg,90);
+});
+test('XB03 rich sample independently verifies 18 source stations, 16 member vectors, 10 restraint slots and source-exact UXML recovery',async()=>{
+ const {RICH_SAMPLE}=await import('../ports/xml-builder/samples.mjs');const {convertRoute,fromUxmlXml}=await import('../ports/converters/core.mjs');
+ const r=buildXmlBuilder(RICH_SAMPLE);
+ assert.deepEqual(r.summary,{branches:2,nodes:18,restraints:10,dtxr:5,missingPos:0});assert.deepEqual(r.hold,[]);assert.deepEqual(r.uxmlHold,[]);
+ assert.equal(r.inputDiagnostics.elementCount,16);assert.equal(r.inputDiagnostics.rigidCount,5);assert.equal(r.inputDiagnostics.supportSlots,10);
+ const expected=[];for(const line of RICH_SAMPLE.coordinateRows.split('\n').slice(1)){const [branch,id,...xyz]=line.split('\t');expected.push({branch,id,xyz:xyz.map(Number)})}
+ const known=new Map(expected.map(x=>[x.id,x]));const pairs=expected.slice(1).flatMap((x,i)=>expected[i].branch===x.branch?[[expected[i].id,x.id]]:[]);
+ assert.deepEqual(r.canvasModel.native.elements.map(x=>[x.from,x.to]),pairs);
+ const elements=[...r.inputXmlText.matchAll(/<PIPINGELEMENT\b([^>]+)>/g)].map(m=>Object.fromEntries([...m[1].matchAll(/(\w+)="([^"]+)"/g)].map(x=>[x[1],x[2]])));
+ assert.equal(elements.length,16);
+ for(const [i,e] of elements.entries()){
+   const [a,b]=pairs[i].map(id=>known.get(id).xyz);const caesar=p=>[p[0],p[2],-p[1]];assert.deepEqual(['FROM_X','FROM_Y','FROM_Z'].map(k=>Number(e[k])),caesar(a));
+   assert.deepEqual(['TO_X','TO_Y','TO_Z'].map(k=>Number(e[k])),caesar(b));
+ }
+ const out=await convertRoute('xml-to-uxml',r.psiXmlText,'builder.xml',{xmlBuilderReview:true,analysisRelease:'BLOCKED'});assert.equal(out.ok,true);assert.equal(out.reviewOnly,true);
+ const xml=out.outputs.find(x=>x.name.endsWith('.uxml')).text,doc=fromUxmlXml(xml);
+ assert.equal(doc.header.analysisRelease,'BLOCKED');assert.equal(doc.segments.length,16);assert.equal(doc.supports.length,9);
+ const slots=doc.supports.flatMap(x=>[x.restraint,...(x.restraint.additionalRestraints||[])]);assert.equal(slots.length,10);assert.ok(slots.some(x=>x.kind==='GUIDE'&&x.gap===2));assert.ok(slots.every(x=>x.sourcePsi116.stiffness===1e12));
+ const restore=await convertRoute('uxml-to-xml',xml,'builder.uxml');assert.equal(restore.ok,true);assert.equal(restore.outputs.find(x=>x.name.endsWith('.xml')).text,r.psiXmlText);
+});
+test('XB04 fitting review sample retains topology candidates, reducer, tee, elbow and original supports without native promotion',async()=>{
+ const {FITTING_REVIEW_SAMPLE}=await import('../ports/xml-builder/samples.mjs');const r=buildXmlBuilder(FITTING_REVIEW_SAMPLE);
+ assert.equal(r.summary.nodes,24);assert.equal(r.summary.restraints,11);assert.equal(r.canvasModel.native.elements.length,21);
+ assert.ok(r.detections.tees.some(x=>x.degree===3));assert.ok(r.detections.reducers.length);assert.ok(r.detections.bends.some(x=>x.defined));assert.ok(r.detections.coincident.length);
+ assert.equal(r.inputXmlText,'');assert.ok(r.uxmlHold.length);assert.match(r.xmlText,/<ComponentType>REDU<\/ComponentType>/);
 });

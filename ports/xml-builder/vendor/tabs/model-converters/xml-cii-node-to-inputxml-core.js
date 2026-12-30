@@ -177,7 +177,7 @@ function fluidDensityForInputXml(value) {
 }
 function pressureValue(raw) {
   const n = Number(raw);
-  if (!text(raw) || !Number.isFinite(n) || Math.abs(n + 100000) < 1e-9 || Math.abs(n) < 1e-12) return SENTINEL;
+  if (!text(raw) || !Number.isFinite(n) || Math.abs(n + 100000) < 1e-9) return SENTINEL;
   return n;
 }
 function temperatureValue(raw) {
@@ -253,7 +253,7 @@ function attrsToText(attrs) {
 }
 function rigidWeight(row) {
   const weight = Number(row?.weight);
-  return Number.isFinite(weight) && weight > 0 ? weight * 10 : SENTINEL;
+  return text(row?.weight) && Number.isFinite(weight) && weight >= 0 ? weight * 9.80665 : SENTINEL;
 }
 function emitSifSlots(node, typeCode) {
   return [

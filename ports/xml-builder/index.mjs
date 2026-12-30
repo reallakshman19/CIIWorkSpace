@@ -1,128 +1,169 @@
 import {adaptReview} from '../../core/review-adapters.mjs';
 import {renderReviewPanel} from '../../ui/review-panel.mjs';
 import {createScopedProfile,profileKey} from '../../core/scoped-review-profile.mjs';
-import {TABLES,SAMPLE,buildXmlBuilder} from './builder.mjs';
-import {renderBuilderTopology,disposeBuilderTopology} from './vendor/tabs/model-converters/xml-cii-topology-5b-panel.js';
+import {TABLES,SAMPLE,RICH_SAMPLE,FITTING_REVIEW_SAMPLE,buildXmlBuilder,coordinateSourceLine} from './builder.mjs';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const empty=()=>Object.fromEntries(Object.keys(TABLES).map(k=>[k,'']));
+const pages=[['input','Input tables'],['canvas','Topology canvas'],['review','Review & export'],['ports','5B port evidence']];
+const rowCount=raw=>String(raw||'').split(/\r?\n/).filter(l=>l.trim()).length;
 const style=`
-.xml-builder-port{display:grid;gap:12px;min-width:0}
-.xml-builder-port .xb-card,.xml-builder-port .xml-cii-native-card{background:var(--panel,#162437);border:1px solid var(--border,#2d435b);border-radius:9px;padding:12px;min-width:0;overflow:auto}
-.xml-builder-port .xb-head,.xml-builder-port .xb-actions,.xml-builder-port .xml-cii-native-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.xml-builder-port .xb-head{justify-content:space-between}
-.xml-builder-port h2,.xml-builder-port h3{margin:0 0 5px}
-.xml-builder-port .xb-caption,.xml-builder-port .model-converters-workflow-detail-note,.xml-builder-port .model-converters-workflow-detail-text{font-size:12px;color:var(--muted,#adc0d1);margin:4px 0}
-.xml-builder-port textarea{box-sizing:border-box;width:100%;min-height:200px;resize:vertical;color:var(--text,#e5eefb);background:var(--bg,#0f1825);border:1px solid var(--border,#2d435b);font:12px ui-monospace,Consolas,monospace;white-space:pre}
-.xml-builder-port .xb-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.xml-builder-port .xb-input{min-height:270px}
-.xml-builder-port .xb-sticky-note{border-left:3px solid var(--accent,#60dbff);padding:6px 10px;color:var(--muted,#a6b6c9)}
-.xml-builder-port button[data-tab].active{background:var(--control-hover,#1e4c70);border-color:var(--accent,#6dceec)}
-.xml-builder-port .xb-error{color:var(--danger,#ff9490);white-space:pre-wrap}
-.xml-builder-port .xb-warnings{color:var(--hold,#ffd38a);white-space:pre-wrap;overflow-wrap:anywhere}
-.xml-builder-port .xb-count{color:var(--accent,#54dbff)}
+.xml-builder-port{display:grid;gap:8px;min-width:0;color:var(--text,#e5eefb)}
+.xml-builder-port .xb-card,.xml-builder-port .xml-cii-native-card{background:var(--panel,#162437);border:1px solid var(--border,#2d435b);border-radius:8px;padding:10px;min-width:0;overflow:hidden}
+.xml-builder-port .xb-head,.xml-builder-port .xb-actions,.xml-builder-port .xml-cii-native-toolbar{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+.xml-builder-port .xb-head{justify-content:space-between}.xml-builder-port h2,.xml-builder-port h3,.xml-builder-port h4{margin:0 0 6px}
+.xml-builder-port .xb-caption,.xml-builder-port .model-converters-workflow-detail-note,.xml-builder-port .model-converters-workflow-detail-text{font-size:12px;color:var(--muted,#adc0d1);margin:4px 0;overflow-wrap:anywhere}
+.xml-builder-port textarea{box-sizing:border-box;width:100%;min-height:200px;resize:vertical;color:var(--text,#e5eefb);background:var(--bg,#0f1825);border:1px solid var(--border,#2d435b);font:12px ui-monospace,Consolas,monospace;white-space:pre;overflow:auto}
+.xml-builder-port .xb-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.xml-builder-port .xb-grid>*{min-width:0}
+.xml-builder-port .xb-input{min-height:clamp(280px,calc(100vh - 370px),660px)}
+.xml-builder-port .xb-tabs{display:flex;flex-wrap:wrap;gap:5px;position:sticky;top:64px;z-index:2;background:var(--bg);padding:5px 0}
+.xml-builder-port button[aria-selected=true],.xml-builder-port button.active{background:#176c9c;color:white;border-color:#38bdf8}
+.xml-builder-port [hidden]{display:none!important}.xml-builder-port .xb-status{font-weight:600;color:var(--text);margin:5px 0}
+.xml-builder-port .xb-error{color:var(--danger,#ff9490);white-space:pre-wrap;overflow-wrap:anywhere}
+.xml-builder-port .xb-warnings{color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere}
+.xml-builder-port .xb-count{color:var(--text);font-weight:650}
 .xml-builder-port .model-converters-workflow-section-title{font-size:12px;font-weight:650;letter-spacing:.04em;text-transform:uppercase}
-.xml-builder-port .xml-cii-native-table-wrap{overflow:auto;max-height:340px}
+.xml-builder-port .xml-cii-native-table-wrap,.xml-builder-port .xb-scroll{overflow:auto;max-height:calc(100vh - 340px);min-height:80px}
 .xml-builder-port .xml-cii-native-table,.xml-builder-port .xb-table{width:100%;border-collapse:collapse;font-size:12px}
-.xml-builder-port .xml-cii-native-table td,.xml-builder-port .xml-cii-native-table th,.xml-builder-port .xb-table td,.xml-builder-port .xb-table th{padding:6px 8px;text-align:left;border-bottom:1px solid var(--border,#2d435b)}
-.xml-builder-port .xb-list{max-height:150px;overflow:auto;margin:5px 0}
-.xml-builder-port .xb-output{min-height:240px}
-@media(max-width:950px){.xml-builder-port .xb-grid{grid-template-columns:1fr}.xml-builder-port section[style*="420px"]{display:block!important}}
+.xml-builder-port .xml-cii-native-table td,.xml-builder-port .xml-cii-native-table th,.xml-builder-port .xb-table td,.xml-builder-port .xb-table th{padding:5px;text-align:left;border-bottom:1px solid var(--border,#2d435b);overflow-wrap:anywhere}
+.xml-builder-port .xb-list{max-height:220px;overflow:auto;margin:5px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.xml-builder-port .xb-output{min-height:240px}.xml-builder-port .xb-inputlayout{display:grid;grid-template-columns:minmax(170px,220px) minmax(0,1fr);gap:8px}
+.xml-builder-port .xb-inputlayout nav{display:flex;flex-direction:column;gap:5px}.xml-builder-port .xb-inputlayout nav button{text-align:left}
+.xml-builder-port .xb-workspace{display:grid;grid-template-columns:minmax(0,var(--xb-left,330px)) minmax(200px,1fr) minmax(0,var(--xb-right,310px));gap:8px;align-items:start}
+.xml-builder-port .xb-workspace aside{min-width:0;overflow:auto;max-height:calc(100vh - 240px)}.xml-builder-port .xb-workspace aside input,.xml-builder-port .xb-workspace aside select{max-width:100%}
+.xml-builder-port .xb-canvas{width:100%;height:clamp(430px,calc(100vh - 245px),850px);display:block;background:var(--bg);touch-action:none;border:1px solid var(--border);border-radius:6px}
+.xml-builder-port .xb-toolbar label{display:inline-flex;align-items:center;gap:4px}.xml-builder-port .xb-toolbar input[type=range]{width:94px}
+.xml-builder-port[data-focus=true] .xb-workspace{grid-template-columns:minmax(0,1fr)}.xml-builder-port[data-focus=true] .xb-workspace aside{display:none}
+.xml-builder-port .xb-node{display:block;width:100%;text-align:left;padding:5px;overflow-wrap:anywhere}.xml-builder-port .xb-node[aria-pressed=true]{outline:2px solid #0284c7}
+.xml-builder-port .xb-inspect{display:grid;grid-template-columns:82px minmax(0,1fr);gap:4px 8px;font-size:12px;overflow-wrap:anywhere}.xml-builder-port .xb-inspect dt{color:var(--muted)}
+.xml-builder-port .xb-inspect dd{margin:0;min-width:0}
+.xml-builder-port section[style*="420px"]{grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important}
+@media(max-width:1050px){.xml-builder-port .xb-workspace,.xml-builder-port .xb-inputlayout,.xml-builder-port .xb-grid{grid-template-columns:1fr}.xml-builder-port .xb-workspace aside{max-height:none}.xml-builder-port .xb-inputlayout nav{flex-direction:row;flex-wrap:wrap}.xml-builder-port section[style*="420px"]{display:block!important}}
 `;
 function fallbackDownload(name,text,mime){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:mime}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500)}
-const memory={tables:empty(),active:'branchRows',drop:false,threshold:'6',radiusDefault:'1.5',result:null};
+const memory={tables:empty(),active:'branchRows',pane:'input',drop:false,threshold:'6',radiusDefault:'1.5',result:null,sample:'none'};
 export function mount(root,{onUseXml,download=fallbackDownload,status=()=>{}}={}){
  const state=memory;
- let disposed=false,building=false,error='',topologyInitialized=false;
+ let disposed=false,building=false,exporting=false,visible=true,error='',message='Ready for input',revision=0,activeBuild=null,canvas=null,sceneResult=null,portModule=null,portResult=null,nodePage=0,dropPage=0,selected=null;
  root.innerHTML=`<section class="xml-builder-port"><style>${style}</style>
- <div class="xb-head"><div><h2>XML Builder</h2><div class="xb-caption">Native table builder · generated node XML / PSI XML / Caesar InputXML · independent topology review</div></div><span>Review only</span></div>
- <section class="xb-card"><h3>Custom input</h3><div class="xb-caption">Paste Excel TSV or CSV tables. Source units: XYZ (Z up), OD/WT/gaps mm; pressure kPa, temperature °C, weight kg, stiffness N/cm, fluid density kg/m³. Support axes explicitly use CAESAR frame (+Y up). Enter actual outside diameter separately from nominal bore.</div><div class="xb-actions" data-xb-tabs></div><div data-xb-editor></div></section>
- <section class="xb-card"><h3>Build output</h3><div class="xb-caption">Generated XML, InputXML and geometry derive from the same reviewed table snapshot. No implicit source file or working-copy mutation.</div><div class="xb-actions"><button data-xb-source>Download source tables</button><button data-xb-build>Build XML + InputXML + Geometry</button><button data-xb-dl="xml">Download XML</button><button data-xb-dl="psi">Download PSI XML</button><button data-xb-dl="inputxml">Download InputXML</button><button data-xb-use>Use as XML input</button><button data-xb-uxml>Export UXML</button><button data-xb-dl="receipt">Export review receipt</button></div><div data-xb-results></div></section>
- <section class="xb-card"><h3>Topology canvas</h3><div class="xb-caption">Upstream 5B topology calculation, visual review only. Proposed port connections are not certified physical connections and never write to CSV/XML.</div><div data-xb-topology></div></section>
+ <section class="xb-card"><div class="xb-head"><div><h2>XML Builder</h2><div class="xb-caption">Review-only source tables → geometry → XML / InputXML / UXML</div></div><div class="xb-actions"><button data-xb-rich>Load rich sample</button><button data-xb-fitting>Fitting review sample</button><button data-xb-build>Build XML + InputXML + Geometry</button><button data-xb-cancel disabled>Cancel build</button></div></div>
+ <div class="xb-toolbar xb-actions"><button data-xb-source>Save source draft</button><label>Open draft <input type="file" data-xb-load-draft accept=".json,application/json"></label><span data-xb-sample-label></span><span role="status" data-xb-status class="xb-status">Ready</span></div></section>
+ <nav class="xb-tabs" role="tablist" aria-label="XML Builder workspace">${pages.map(([k,label])=>'<button role="tab" data-xb-pane="'+k+'" aria-selected="false">'+label+'</button>').join('')}</nav>
+ <section class="xb-card" data-xb-page="input"><div class="xb-inputlayout"><nav data-xb-tabs aria-label="Source table sections"></nav><div><div class="xb-caption">Paste Excel TSV/CSV. Coordinate rows define route order; IDs are labels. Source XYZ (+Z up), OD/WT/gaps mm, pressure kPa, temperature °C, weight kg, stiffness N/cm, density kg/m³. Supports use CAESAR axes (+Y up). Explicit OD required.</div><div data-xb-editor></div></div></div></section>
+ <section class="xb-card" data-xb-page="canvas" hidden><div class="xb-actions xb-toolbar"><h3>Topology canvas</h3><select data-xb-projection aria-label="Projection"><option>ISO</option><option value="XZ">XZ · Plan</option><option value="XY">XY · Elevation</option><option value="YZ">YZ · Elevation</option></select><button data-xb-pan aria-pressed="true">Pan / select</button><button data-xb-orbit aria-pressed="false">Orbit</button><button data-xb-zoom-out>−</button><button data-xb-zoom-in>+</button><button data-xb-fit>Fit</button><button data-xb-focus-node>Focus selection</button><label><input type="checkbox" data-xb-labels checked>Labels</label><label><input type="checkbox" data-xb-supports checked>Supports</label><label><input type="checkbox" data-xb-components checked>Components</label><label><input type="checkbox" data-xb-grid checked>Grid</label><label>Explorer <input data-xb-left type="range" min="260" max="520" value="330"></label><label>Inspector <input data-xb-right type="range" min="240" max="420" value="310"></label><button data-xb-focus aria-pressed="false">Focus canvas</button></div>
+ <div class="xb-caption">CAESAR display XYZ = source X,Z,−Y. Review graphics use source dimensions and explicit supports; incomplete fitting groups remain schematic. Click any node to inspect, wheel to zoom, drag to pan, right/Shift-drag to orbit.</div>
+ <div class="xb-workspace"><aside class="xb-card"><h4>Source explorer</h4><div data-xb-count></div><label>Find node / branch / name <input data-xb-find placeholder="Node ID or name"></label><div class="xb-actions"><button data-xb-prev>Previous</button><button data-xb-next>Next</button><span data-xb-page-count></span></div><div class="xb-scroll" data-xb-nodes></div></aside><canvas data-xb-canvas tabindex="0" class="xb-canvas" aria-label="XML Builder topology review canvas"></canvas><aside class="xb-card"><h4>Selection inspector</h4><div data-xb-choices></div><div data-xb-inspector>Select a node or member.</div><div class="xb-actions"><button data-xb-edit-row disabled>Open source row</button></div><h4>Review findings</h4><div data-xb-canvas-issues></div><button data-xb-review-open>Review & export</button></aside></div></section>
+ <section class="xb-card" data-xb-page="review" hidden><h3>Review & export</h3><div class="xb-actions"><button data-xb-dl="xml">Download XML</button><button data-xb-dl="psi">Download PSI XML</button><button data-xb-dl="inputxml">Download InputXML</button><button data-xb-use>Use as XML input</button><button data-xb-uxml>Export UXML</button><button data-xb-dl="receipt">Export review receipt</button></div><div data-xb-results></div></section>
+ <section class="xb-card" data-xb-page="ports" hidden><h3>5B topology port evidence</h3><div class="xb-caption">Independent upstream port evidence, not a geometry editor. Paired PSI records (when admitted); incomplete fitting source shown raw. Main topology canvas always uses the sequential source route.</div><div data-xb-topology></div></section>
  </section>`;
- const $=sel=>root.querySelector(sel);const host=$('[data-xb-topology]');
- const tabs=$('[data-xb-tabs]'),editor=$('[data-xb-editor]'),results=$('[data-xb-results]');
- function cleanupTopo(){disposeBuilderTopology(host);host.innerHTML='<p class="xb-caption">Build XML to inspect the route.</p>';topologyInitialized=false}
- function notice(s,kind=''){error=s;showResults(false);status(s,kind)}
- function invalidate(){state.result=null;error='Input changed. Build again; prior exports disabled.';cleanupTopo();showResults(false);}
+ const $=sel=>root.querySelector(sel),q=k=>$('[data-xb-'+k+']'),shell=$('.xml-builder-port'),host=q('topology'),tabs=q('tabs'),editor=q('editor'),results=q('results');
+ let mode='pan',viewSelectionRow=null;
+ const frame=()=>new Promise(r=>requestAnimationFrame(r));
+ function say(s,kind=''){message=s;error=kind==='hold'?s:'';q('status').textContent=s;q('status').classList.toggle('xb-error',!!error);status(s,kind);}
+ function syncSample(){q('sample-label').textContent=state.sample==='rich'?'Synthetic rich export demo':state.sample==='fitting'?'Synthetic incomplete fitting review':state.sample==='basic'?'Basic sample':state.sample==='edited'?'Edited source draft':'Source draft';}
+ function cleanupPorts(){portModule?.disposeBuilderTopology(host);host.replaceChildren();portResult=null;}
+ function clearScene(){sceneResult=null;selected=null;viewSelectionRow=null;nodePage=0;q('choices').replaceChildren();q('inspector').textContent='Source changed; build again.';q('edit-row').disabled=true;if(canvas)canvas.set([],{selected:[]});renderNodeList();}
+ function invalidate(s='Input changed; build again. Prior exports disabled.'){revision++;dropPage=0;if(activeBuild!==null){activeBuild=null;building=false;}state.result=null;state.sample=state.sample==='none'?'none':'edited';cleanupPorts();clearScene();say(s,'hold');syncSample();showResults();}
+ function loadSample(sample,kind){state.tables={...sample};state.drop=false;state.threshold='6';invalidate();state.sample=kind;syncSample();renderTabs();renderEditor();say(kind==='fitting'?'Fitting review sample loaded. Some native exports will HOLD until ports and junctions are reviewed.':'Synthetic sample loaded. Click Build, then review the geometry.');}
  function renderTabs(){
-   tabs.innerHTML=[...Object.entries(TABLES).map(([k,entry])=>[k,entry.label]),['build','Build XML']].map(([k,label])=>`<button type="button" data-tab="${k}" class="${state.active===k?'active':''}">${label}</button>`).join('');
+   tabs.innerHTML=[...Object.entries(TABLES).map(([k,entry])=>[k,entry.label+' · '+rowCount(state.tables[k])+' lines']),['build','Build settings']].map(([k,label])=>`<button type="button" data-tab="${k}" class="${state.active===k?'active':''}">${esc(label)}</button>`).join('');
    tabs.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{state.active=b.dataset.tab;renderTabs();renderEditor()});
  }
  function renderEditor(){
    if(state.active==='build'){
-     editor.innerHTML=`<div class="xb-actions"><label><input type="checkbox" data-xb-drop ${state.drop?'checked':''}> Review short-element deletion</label><label>Threshold mm <input type="number" min=".001" max="1000" step="any" value="${esc(state.threshold)}" data-xb-threshold></label><label>Missing piping bend proposal (D)<input data-xb-radius type="number" min=".001" max="1000" step="any" value="${esc(state.radiusDefault)}"></label><button data-xb-gen>Generate XML</button><button data-xb-sampleall>Load complete sample</button><button data-xb-clearall>Clear all tables</button></div><p class="xb-caption">Drop policy is off by default. Explicit preview and confirmation are required; endpoints, named/support/fitting and shared stations remain protected.</p><textarea readonly data-xb-raw class="xb-output">${esc(state.result?.xmlText||'')}</textarea>`;
-     editor.querySelector('[data-xb-drop]').onchange=e=>{state.drop=e.target.checked;invalidate()};
-     editor.querySelector('[data-xb-threshold]').oninput=e=>{state.threshold=e.target.value;invalidate()};
-     editor.querySelector('[data-xb-radius]').oninput=e=>{state.radiusDefault=e.target.value;invalidate()};
-     editor.querySelector('[data-xb-gen]').onclick=()=>run(false,false);
-     editor.querySelector('[data-xb-sampleall]').onclick=()=>{state.tables={...SAMPLE};invalidate();notice('Complete demonstration sample loaded. Review values before Build.')};
-     editor.querySelector('[data-xb-clearall]').onclick=()=>{state.tables=empty();invalidate()};
+     editor.innerHTML=`<div class="xb-actions"><label><input type="checkbox" data-xb-drop ${state.drop?'checked':''}> Review short-element deletion</label><label>Threshold mm <input type="number" min=".001" max="1000" step="any" value="${esc(state.threshold)}" data-xb-threshold></label><label>Missing piping bend proposal (D)<input data-xb-radius type="number" min=".001" max="1000" step="any" value="${esc(state.radiusDefault)}"></label><button data-xb-gen>Generate XML only</button><button data-xb-sampleall>Load complete basic sample</button><button data-xb-clearall>Clear all tables</button></div><p class="xb-caption">Drop policy is off by default. Review exact candidates before Apply. Existing endpoints, named/support/fitting and shared stations remain protected.</p><textarea readonly data-xb-raw class="xb-output">${esc(state.result?.xmlText||'')}</textarea>`;
+     q('drop').onchange=e=>{state.drop=e.target.checked;invalidate()};q('threshold').oninput=e=>{state.threshold=e.target.value;invalidate()};q('radius').oninput=e=>{state.radiusDefault=e.target.value;invalidate()};
+     q('gen').onclick=()=>run(false,false);q('sampleall').onclick=()=>loadSample(SAMPLE,'basic');q('clearall').onclick=()=>{state.tables=empty();invalidate();renderEditor();renderTabs()};
    }else{
      const spec=TABLES[state.active];
-     editor.innerHTML=`<div class="xb-caption">Headerless column order: ${esc(spec.headers.join(' | '))}<br>Optional explicit headings: ${esc(spec.extra.join(' | ')||'none')}</div><div class="xb-actions"><button data-xb-sample>Load sample</button><button data-xb-clear>Clear table</button><button data-xb-sampleall>Load complete sample</button></div><textarea class="xb-input" data-xb-table spellcheck="false" aria-label="${esc(spec.label)} source table">${esc(state.tables[state.active]||'')}</textarea>`;
-     editor.querySelector('[data-xb-table]').oninput=e=>{state.tables[state.active]=e.target.value;invalidate()};
-     editor.querySelector('[data-xb-sample]').onclick=()=>{state.tables[state.active]=SAMPLE[state.active];invalidate();renderEditor()};
-     editor.querySelector('[data-xb-clear]').onclick=()=>{state.tables[state.active]='';invalidate();renderEditor()};
-     editor.querySelector('[data-xb-sampleall]').onclick=()=>{state.tables={...SAMPLE};invalidate();renderEditor();notice('Complete demonstration sample loaded. Review values before Build.')};
+     editor.innerHTML=`<h3>${esc(spec.label)}</h3><details><summary>Column order and optional headings</summary><div class="xb-caption">Headerless order: ${esc(spec.headers.join(' | '))}<br>Optional explicit headings: ${esc(spec.extra.join(' | ')||'none')}</div></details><div class="xb-actions"><button data-xb-sample>Load basic table</button><button data-xb-clear>Clear table</button><button data-xb-sampleall>Load complete sample</button></div><textarea class="xb-input" data-xb-table spellcheck="false" aria-label="${esc(spec.label)} source table">${esc(state.tables[state.active]||'')}</textarea>`;
+     q('table').oninput=e=>{state.tables[state.active]=e.target.value;invalidate();renderTabs()};
+     q('sample').onclick=()=>{state.tables[state.active]=SAMPLE[state.active];invalidate();renderEditor();renderTabs()};
+     q('clear').onclick=()=>{state.tables[state.active]='';invalidate();renderEditor();renderTabs()};
+     q('sampleall').onclick=()=>loadSample(SAMPLE,'basic');
    }
  }
  const button=(s,can)=>{$(s).disabled=!can||building};
- function showResults(renderTopo=true){
-   const r=state.result;
-   const previewDrop=!!r?.shortPlan?.length&&!r?.applied?.length&&state.drop&&r.shortPlan.some(x=>x.eligible);
-   const pending=previewDrop&&!r?.dropDecision;
+ const currentIssues=r=>r?[...new Set([...r.hold,...r.uxmlHold,...r.warnings])]:[];
+ function showResults(){
+   const r=state.result;dropPage=Math.max(0,Math.min(dropPage,Math.ceil((r?.shortPlan.length||0)/100)-1));const pending=!!r&&state.drop&&r.shortPlan.some(x=>x.eligible)&&!r.dropDecision;
    button('[data-xb-dl="xml"]',!!r);button('[data-xb-dl="psi"]',r&&!pending&&!r.uxmlHold.length);button('[data-xb-dl="inputxml"]',r?.inputXmlText&&!pending);
-   button('[data-xb-use]',r&&!pending&&!r.uxmlHold.length&&typeof onUseXml==='function');
-   button('[data-xb-uxml]',r&&!pending&&!r.uxmlHold.length&&typeof onUseXml==='function');button('[data-xb-dl="receipt"]',!!r);
-   results.innerHTML=`<div role="status" class="${error?'xb-error':'xb-caption'}">${esc(error||'Ready')}</div>`+
-   (r?`<p class="xb-count">Branches ${r.summary.branches} · Nodes ${r.summary.nodes} · Restraints ${r.summary.restraints} · DTXR ${r.summary.dtxr}</p>
-     <div class="xb-warnings">${esc([...r.warnings,...(r.hold.length?['InputXML HOLD:',...r.hold]:[]),...(r.uxmlHold.length?['PSI/UXML export HOLD:',...r.uxmlHold]:[])].join('\n'))}</div>
-     ${r.bendProposals?.length?`<details open><summary>Missing bend radius proposals (${r.bendProposals.length})</summary><p>Review only. To accept a proposed radius, enter the exact value in bendRadius in Nodes/components and rebuild. No source row changed automatically.</p><pre class="xb-list">${esc(JSON.stringify(r.bendProposals,null,2))}</pre></details>`:''}
-     ${r.shortPlan.length?`<details open><summary>Short-element candidate review (${r.shortPlan.length})</summary><table class="xb-table"><thead><tr><th>Branch</th><th>Node</th><th>Length mm</th><th>Decision</th></tr></thead><tbody>${r.shortPlan.map(x=>`<tr><td>${esc(x.branch)}</td><td>${esc(x.node)}</td><td>${x.elementLengthMm}</td><td>${esc(x.reason)}</td></tr>`).join('')}</tbody></table>${pending?'<div class="xb-actions"><label><input type="checkbox" data-xb-approve> I reviewed all eligible drops in this exact preview</label><button data-xb-apply>Apply eligible drops</button><button data-xb-keep>Keep all original stations</button></div>':''}</details>`:''}
-     <details><summary>Geometry detections (review only; source proposals not applied)</summary><pre class="xb-list">${esc(JSON.stringify(r.detections,null,2))}</pre></details>
-     <div class="xb-grid"><div><h3>Generated XML</h3><textarea readonly class="xb-output">${esc(r.xmlText)}</textarea></div><div><h3>CAESAR InputXML</h3><div class="xb-caption">${esc(r.inputDiagnostics?JSON.stringify(r.inputDiagnostics):'Not generated / hold. Native export requires a separate complete-build review.')}</div><textarea readonly class="xb-output">${esc(r.inputXmlText)}</textarea></div></div>`: '');
-   if(r){const reviewHost=document.createElement('div');results.append(reviewHost);renderReviewPanel(reviewHost,adaptReview('xml-builder',r,{profile:r.scopedProfile}));}
-   const approve=results.querySelector('[data-xb-apply]');
-   if(approve)approve.onclick=()=>{if(!results.querySelector('[data-xb-approve]').checked){notice('Check the exact drop-preview approval first.','hold');return;}run(true,true)};
-   const keep=results.querySelector('[data-xb-keep]');if(keep)keep.onclick=()=>{run(true,false,true)};
-   if(renderTopo&&r&&!topologyInitialized){
-      try{const anchor=r.xmlText.match(/<NodeNumber>([^<]+)<\/NodeNumber>/)?.[1];renderBuilderTopology(host,r.xmlText,anchor);topologyInitialized=true;}
-      catch(e){host.innerHTML=`<p class="xb-error">Topology visualization HOLD: ${esc(e.message)}</p>`;}
-   }
+   button('[data-xb-use]',r&&!pending&&!r.uxmlHold.length&&typeof onUseXml==='function');button('[data-xb-uxml]',r&&!pending&&!r.uxmlHold.length&&typeof onUseXml==='function');button('[data-xb-dl="receipt"]',!!r);
+   q('build').disabled=building;q('cancel').disabled=!building||exporting;
+   results.innerHTML=r?`<p class="xb-count">${r.summary.branches} branches · ${r.summary.nodes} source stations · ${r.canvasModel.native.elements.length} members · ${r.summary.restraints} restraint slots · ${r.summary.dtxr} DTXR</p>
+   <div class="xb-actions"><span>Raw XML: READY</span><span>InputXML: ${r.inputXmlText&&!pending?'REVIEW READY':'HOLD'}</span><span>PSI/UXML: ${!pending&&!r.uxmlHold.length?'REVIEW READY':'HOLD'}</span></div>
+   ${r.bendProposals?.length?`<details open><summary>Missing bend radius proposals (${r.bendProposals.length})</summary><p>Review only. Enter an approved radius in Nodes/components and rebuild.</p><pre class="xb-list">${esc(JSON.stringify(r.bendProposals,null,2))}</pre></details>`:''}
+   ${r.shortPlan.length?`<details open><summary>Short-element candidate review (${r.shortPlan.length})</summary><div class="xb-scroll"><table class="xb-table"><thead><tr><th>Branch</th><th>Node</th><th>Length mm</th><th>Decision</th></tr></thead><tbody>${r.shortPlan.slice(dropPage*100,dropPage*100+100).map(x=>`<tr><td>${esc(x.branch)}</td><td>${esc(x.node)}</td><td>${x.elementLengthMm}</td><td>${esc(x.reason)}</td></tr>`).join('')}</tbody></table></div><div class="xb-actions"><button data-xb-drop-prev ${dropPage?'':'disabled'}>Previous</button><span>${dropPage*100+1}–${Math.min(dropPage*100+100,r.shortPlan.length)} / ${r.shortPlan.length}</span><button data-xb-drop-next ${(dropPage+1)*100<r.shortPlan.length?'':'disabled'}>Next</button></div>${pending?'<div class="xb-actions"><label><input type="checkbox" data-xb-approve> I reviewed all eligible drops in this exact preview</label><button data-xb-apply>Apply eligible drops</button><button data-xb-keep>Keep all original stations</button></div>':r.applied?.length?'<button data-xb-undo-drop>Undo reviewed removal</button>':''}</details>`:''}
+   <details><summary>Geometry detections (review only)</summary><pre class="xb-list">${esc(JSON.stringify(r.detections,null,2))}</pre></details>
+   <details><summary>Generated XML / InputXML preview</summary><div class="xb-grid"><div><h3>Generated XML</h3><textarea readonly class="xb-output">${esc(r.xmlText.slice(0,150000))}</textarea></div><div><h3>InputXML</h3><p class="xb-caption">${esc(r.inputDiagnostics?JSON.stringify(r.inputDiagnostics):'Not generated / HOLD')}</p><textarea readonly class="xb-output">${esc(r.inputXmlText.slice(0,150000))}</textarea></div></div><small>Preview limited to 150,000 characters per format; downloads contain complete bytes.</small></details>`:'<p class="xb-caption">Build the source tables first.</p>';
+   if(r){const reviewHost=document.createElement('div');results.append(reviewHost);renderReviewPanel(reviewHost,adaptReview('xml-builder',r,{profile:r.scopedProfile,revision}),{onSelect:ref=>{if(ref?.id&&r.canvasModel.rows.some(x=>x.node===String(ref.id)))selectPane('canvas').then(()=>inspect(String(ref.id)));}});}
+   const approve=q('apply');if(approve)approve.onclick=()=>{if(!q('approve').checked){say('Check the exact drop-preview approval first.','hold');return;}run(true,true)};
+   const keep=q('keep');if(keep)keep.onclick=()=>run(true,false,true);const undo=q('undo-drop');if(undo)undo.onclick=()=>run(true,false,true);const prev=q('drop-prev'),next=q('drop-next');if(prev)prev.onclick=()=>{dropPage--;showResults()};if(next)next.onclick=()=>{dropPage++;showResults()};
+   q('canvas-issues').innerHTML=r?`<b>${currentIssues(r).length} unique review messages</b><p>${r.hold.length} InputXML holds · ${r.uxmlHold.length} PSI/UXML holds</p>`:'No current review.';
  }
- function run(full=true,apply=false,keep=false){
+ async function run(full=true,apply=false,keep=false){
    if(disposed||building)return;
-   cleanupTopo();state.result=null;error='';
-   try{
-     const r=buildXmlBuilder(state.tables,{scopedProfile:createScopedProfile('xml-builder',state.radiusDefault==='1.5'?{}:{bendRadiusD:state.radiusDefault}),dropShort:state.drop,thresholdMm:state.threshold,applyDrop:apply,buildInputXml:full});
-     r.dropDecision=apply?'APPLY_EXPLICIT':keep?'KEEP_ALL':null;
-     state.result=r;status(full?'Build complete; review diagnostics':'XML generated','');
-   }catch(e){error=e.message;status(error,'hold');}
-   renderEditor();showResults();
+   const previous=state.result,token=++revision;
+   if((apply||keep)&&(!previous||!state.drop||!previous.shortPlan.some(x=>x.eligible)))return;
+   const input={...state.tables},opts={scopedProfile:null,dropShort:state.drop,thresholdMm:state.threshold,applyDrop:apply,buildInputXml:full};
+   building=true;activeBuild=token;state.result=null;cleanupPorts();clearScene();say('Building current source revision…');showResults();
+   try{await frame();await frame();if(token!==revision||disposed)return;
+     opts.scopedProfile=createScopedProfile('xml-builder',state.radiusDefault==='1.5'?{}:{bendRadiusD:state.radiusDefault});
+     const r=buildXmlBuilder(input,opts);if(token!==revision||disposed)return;
+     r.dropDecision=apply?'APPLY_EXPLICIT':keep?'KEEP_ALL':null;r.sourceTables=input;r.revision=token;state.result=r;
+     say(`Build complete: ${r.summary.nodes} source stations, ${r.canvasModel.native.elements.length} members. Review before export.`);
+   }catch(e){if(token===revision)say(e.message,'hold');}finally{if(activeBuild===token){activeBuild=null;building=false;renderEditor();showResults();renderNodeList();}}
+   if(state.result&&visible){if(state.drop&&state.result.shortPlan.some(x=>x.eligible)&&!state.result.dropDecision)await selectPane('review');else if(state.pane==='input')await selectPane('canvas');else await refreshPane();}
  }
- function resultReady(kind){
-   const r=state.result;if(!r)throw Error('Build again before export');
-   if(!['receipt','xml'].includes(kind)&&state.drop&&r.shortPlan.some(x=>x.eligible)&&!r.dropDecision)throw Error('Review short-element candidates first');
-   return r;
+ function renderNodeList(){
+   const r=state.result,filter=q('find').value.trim().toLowerCase(),rows=r?.canvasModel.rows||[],filtered=rows.filter(x=>[x.node,x.branch,x.nodeName,x.componentType].some(v=>String(v??'').toLowerCase().includes(filter)));
+   nodePage=Math.max(0,Math.min(nodePage,Math.ceil(filtered.length/100)-1));const from=nodePage*100;
+   q('count').textContent=r?`${r.canvasModel.native.nodes.length} unique nodes · ${r.canvasModel.native.elements.length} members · ${r.summary.restraints} restraint slots`:'No current model';
+   q('nodes').innerHTML=filtered.slice(from,from+100).map(x=>`<button class="xb-node" data-xb-node="${esc(x.node)}" data-xb-branch="${esc(x.branch)}" aria-pressed="${selected===x.node}">${esc(x.node)} · ${esc(x.componentType)} ${esc(x.nodeName||'')}<br><small>${esc(x.branch)}</small></button>`).join('');
+   q('page-count').textContent=`${filtered.length?from+1:0}–${Math.min(from+100,filtered.length)} / ${filtered.length}`;q('prev').disabled=!nodePage;q('next').disabled=from+100>=filtered.length;
  }
- $('[data-xb-build]').onclick=()=>run();
- $('[data-xb-source]').onclick=()=>download('xml-builder-source-tables.json',JSON.stringify({tables:state.tables,radiusDefault:state.radiusDefault,authority:'DRAFT_ONLY'},null,2),'application/json');
- root.querySelectorAll('[data-xb-dl]').forEach(b=>b.onclick=()=>{
-   try{const kind=b.dataset.xbDl,r=resultReady(kind);
-    if(kind==='xml')download('xml-builder-generated.xml',r.xmlText,'application/xml');
-    if(kind==='psi'&&!r.uxmlHold.length)download('xml-builder-psi.xml',r.psiXmlText,'application/xml');
-    if(kind==='inputxml'&&r.inputXmlText)download('xml-builder-inputxml.xml',r.inputXmlText,'application/xml');
-    if(kind==='receipt')download('xml-builder-review.json',JSON.stringify(r,null,2),'application/json');
-   }catch(e){notice(e.message,'hold')}
- });
- async function handoff(exportUxml){
-   try{const r=resultReady('psi');if(r.uxmlHold.length)throw Error('PSI/UXML admission held: '+r.uxmlHold[0]);if(typeof onUseXml!=='function')throw Error('Shared converters unavailable');
-     building=true;showResults(false);status(exportUxml?'Converting current XML to UXML…':'Staging XML');
-     await onUseXml(r.psiXmlText,'xml-builder-psi.xml',{exportUxml,reviewMetadata:{profileKey:profileKey(r.scopedProfile),sourceModelRevision:r.source}});
-   }catch(e){if(!disposed)notice(e.message,'hold')}finally{building=false;if(!disposed)showResults(false)}
+ function inspect(id,branch){
+   const rows=state.result?.canvasModel.rows.filter(x=>x.node===id)||[];if(!rows.length)return;selected=id;const all=state.result.canvasModel.rows,at=all.findIndex(x=>x.node===id&&(!branch||x.branch===branch));if(q('find').value&&!(q('find').value.toLowerCase().includes(id.toLowerCase())))q('find').value='';nodePage=Math.max(0,Math.floor(Math.max(at,0)/100));const row=rows.find(x=>x.branch===branch)||rows[0];viewSelectionRow=row;
+   q('choices').innerHTML=rows.length>1?rows.map(x=>`<button data-xb-node="${esc(x.node)}" data-xb-branch="${esc(x.branch)}">${esc(x.branch)}</button>`).join(''):'';
+   const data={Node:row.node,Branch:row.branch,'Source XYZ (mm)':row.sourceXYZ.join(', '),'CAESAR XYZ (mm)':row.caesarXYZ.join(', '),Type:row.componentType,Name:row.nodeName,'OD / WT (mm)':row.od+' / '+row.wall,'Bend radius (mm)':row.bendRadius,Weight:row.weight,Reference:row.componentRef,DTXR:row.dtxr,Restraints:row.restraints.map(x=>x.type+' · '+x.direction+' · gap '+x.gap+' · μ '+x.friction+' · k '+x.stiffness).join('\n')};
+   q('inspector').innerHTML='<dl class="xb-inspect">'+Object.entries(data).map(([k,v])=>'<dt>'+esc(k)+'</dt><dd>'+esc(v||'—')+'</dd>').join('')+'</dl>';q('edit-row').disabled=false;
+   if(canvas){canvas.selected=[{side:'A',kind:'node',id,node:id}];canvas.draw();}renderNodeList();
  }
- $('[data-xb-use]').onclick=()=>handoff(false);$('[data-xb-uxml]').onclick=()=>handoff(true);
- renderTabs();renderEditor();showResults();
- if(!state.result)cleanupTopo();
- return ()=>{disposed=true;disposeBuilderTopology(host);root.innerHTML=''};
+ function inspectMember(el){const e=state.result?.canvasModel.native.elements.find(x=>x.index===el.index);if(!e)return;selected=null;viewSelectionRow=null;q('choices').replaceChildren();q('edit-row').disabled=true;q('inspector').innerHTML='<dl class="xb-inspect">'+Object.entries({Member:e.from+' → '+e.to,Branch:e.lineName,Type:e.componentType,'Length mm':e.lengthMm,'OD / WT mm':e.od+' / '+e.wall}).map(([k,v])=>'<dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl>';if(canvas){canvas.selected=[{side:'A',kind:'element',id:String(e.index)}];canvas.draw();}}
+ async function ensureCanvas(){
+   if(canvas)return canvas;const {ModelCanvas}=await import('../../ui/model-canvas.mjs');if(canvas)return canvas;
+   canvas=new ModelCanvas(q('canvas'),{onPick:p=>{const ids=[...new Set((p.candidates||[]).map(x=>String(x.node)))];if(ids.length===1)inspect(ids[0]);else if(ids.length>1){q('choices').innerHTML=ids.map(id=>`<button data-xb-node="${esc(id)}">${esc(id)}</button>`).join('');q('inspector').textContent='Multiple projected nodes; choose the exact one.';}else if(p.element)inspectMember(p.element);}});
+   const cv=q('canvas');let down=null,moved=false;
+   cv.addEventListener('pointerdown',e=>{down=e.button===0?{x:e.clientX,y:e.clientY}:null;moved=false;});cv.addEventListener('pointermove',e=>{if(down&&Math.hypot(e.clientX-down.x,e.clientY-down.y)>4)moved=true;});cv.addEventListener('pointercancel',()=>{down=null;moved=true;});cv.addEventListener('click',e=>{if(down&&!moved&&e.button===0){const b=cv.getBoundingClientRect();canvas.pick([e.clientX-b.left,e.clientY-b.top]);}down=null;});
+   return canvas;
+ }
+ function modelOptions(){return {projection:q('projection').value,labels:q('labels').checked,showSupports:q('supports').checked,showComponents:q('components').checked,showGrid:q('grid').checked,interactionMode:mode,selected:canvas?.selected||[]};}
+ async function refreshPane(){
+   if(!visible||disposed)return;
+   if(state.pane==='canvas'){const m=await ensureCanvas();if(!visible||state.pane!=='canvas'){m.observer?.disconnect();return;}m.observer?.observe(q('canvas'));const r=state.result;if(sceneResult!==r){m.set(r?[{side:'A',native:r.canvasModel.native}]:[],modelOptions());sceneResult=r;}else m.draw();renderNodeList();}
+   else if(state.pane==='ports'&&state.result&&portResult!==state.result){const r=state.result;if(!portModule)portModule=await import('./vendor/tabs/model-converters/xml-cii-topology-5b-panel.js');if(!visible||state.pane!=='ports'||r!==state.result)return;
+      const source=r.uxmlHold.length?r.xmlText:r.psiXmlText;const anchor=r.canvasModel.rows[0]?.node;portModule.renderBuilderTopology(host,source,anchor);portResult=r;}
+ }
+ function pause(){canvas?.observer?.disconnect();if(portResult){cleanupPorts();}}
+ async function selectPane(k){pause();state.pane=k;root.querySelectorAll('[data-xb-page]').forEach(e=>e.hidden=e.dataset.xbPage!==k);root.querySelectorAll('[data-xb-pane]').forEach(e=>{e.setAttribute('aria-selected',String(e.dataset.xbPane===k));e.tabIndex=e.dataset.xbPane===k?0:-1;});await frame();await refreshPane();}
+ const tabButtons=[...root.querySelectorAll('[data-xb-pane]')];tabButtons.forEach((b,i)=>{b.onclick=()=>selectPane(b.dataset.xbPane);b.onkeydown=e=>{const j=e.key==='Home'?0:e.key==='End'?tabButtons.length-1:e.key==='ArrowRight'?(i+1)%tabButtons.length:e.key==='ArrowLeft'?(i+tabButtons.length-1)%tabButtons.length:-1;if(j>=0){e.preventDefault();tabButtons[j].focus();tabButtons[j].click();}};});
+ q('rich').onclick=()=>{loadSample(RICH_SAMPLE,'rich');selectPane('input');};q('fitting').onclick=()=>{loadSample(FITTING_REVIEW_SAMPLE,'fitting');selectPane('input');};
+ q('build').onclick=()=>run();q('cancel').onclick=()=>{revision++;activeBuild=null;building=false;state.result=null;clearScene();showResults();say('Build cancelled. Source draft retained.');};
+ q('source').onclick=()=>download('xml-builder-source-tables.json',JSON.stringify({schema:'CiiWorkbench.XmlBuilderDraft.v1',tables:state.tables,radiusDefault:state.radiusDefault,drop:state.drop,threshold:state.threshold,authority:'DRAFT_ONLY'},null,2),'application/json');
+ q('load-draft').onchange=async()=>{try{const f=q('load-draft').files[0];if(!f||f.size>40_000_000)throw Error('Draft missing or too large');const token=revision,d=JSON.parse(await f.text());if(token!==revision||q('load-draft').files[0]!==f)throw Error('Draft load superseded');if(d.schema!=='CiiWorkbench.XmlBuilderDraft.v1'||Object.keys(TABLES).some(k=>typeof d.tables?.[k]!=='string'||d.tables[k].length>5_000_000))throw Error('Invalid XML Builder draft');state.tables={...d.tables};state.radiusDefault=String(d.radiusDefault??1.5);state.drop=d.drop===true;state.threshold=String(d.threshold??6);invalidate();renderTabs();renderEditor();await selectPane('input');say('Draft restored; fresh Build required.');}catch(e){say(e.message,'hold')}finally{q('load-draft').value='';}};
+ q('review-open').onclick=()=>selectPane('review');q('find').oninput=()=>{nodePage=0;renderNodeList()};q('prev').onclick=()=>{nodePage--;renderNodeList()};q('next').onclick=()=>{nodePage++;renderNodeList()};
+ for(const el of [q('nodes'),q('choices')])el.onclick=e=>{const b=e.target.closest('[data-xb-node]');if(b)inspect(b.dataset.xbNode,b.dataset.xbBranch)};
+ q('edit-row').onclick=async()=>{if(!viewSelectionRow)return;const row=viewSelectionRow;state.active='coordinateRows';renderTabs();renderEditor();await selectPane('input');const field=q('table'),lines=field.value.split(/\r?\n/);const i=coordinateSourceLine(field.value,row.branch,row.node);if(i!==null){const offset=lines.slice(0,i).reduce((n,line)=>n+line.length+1,0);field.focus();field.setSelectionRange(offset,offset+lines[i].length);}};
+ q('canvas').onkeydown=e=>{const rows=state.result?.canvasModel.native.nodes||[];if(!rows.length)return;const i=rows.findIndex(x=>x.id===selected);const j=e.key==='Home'?0:e.key==='End'?rows.length-1:e.key==='PageUp'?Math.max(0,i-1):e.key==='PageDown'?Math.min(rows.length-1,i+1):-1;if(e.key==='Escape'){selected=null;canvas.selected=[];canvas.draw();q('inspector').textContent='Select a node or member.';q('edit-row').disabled=true;renderNodeList();}else if(j>=0){e.preventDefault();inspect(rows[j].id);}};
+ q('fit').onclick=()=>canvas?.fit();q('focus-node').onclick=()=>canvas?.focusSelection();q('zoom-in').onclick=()=>canvas?.zoomBy(1.2);q('zoom-out').onclick=()=>canvas?.zoomBy(1/1.2);
+ for(const k of ['pan','orbit'])q(k).onclick=()=>{mode=k;q('pan').setAttribute('aria-pressed',String(k==='pan'));q('orbit').setAttribute('aria-pressed',String(k==='orbit'));if(canvas)canvas.interactionMode=k;};
+ q('projection').onchange=()=>{if(canvas&&state.result)canvas.set([{side:'A',native:state.result.canvasModel.native}],modelOptions());};
+ for(const [k,field] of [['labels','label'],['supports','showSupports'],['components','showComponents'],['grid','showGrid']])q(k).onchange=()=>{if(canvas){canvas[field]=q(k).checked;canvas.draw();}};
+ for(const [k,prop] of [['left','--xb-left'],['right','--xb-right']]){try{const value=Number(localStorage.getItem('xml-builder-'+k));if(value>=Number(q(k).min)&&value<=Number(q(k).max))q(k).value=value;}catch{}shell.style.setProperty(prop,q(k).value+'px');q(k).oninput=()=>{shell.style.setProperty(prop,q(k).value+'px');try{localStorage.setItem('xml-builder-'+k,q(k).value)}catch{}canvas?.draw();};}
+ q('focus').onclick=()=>{shell.dataset.focus=String(shell.dataset.focus!=='true');q('focus').setAttribute('aria-pressed',shell.dataset.focus);canvas?.draw()};
+ function resultReady(kind){const r=state.result;if(!r||building)throw Error('Build again before export');if(!['receipt','xml'].includes(kind)&&state.drop&&r.shortPlan.some(x=>x.eligible)&&!r.dropDecision)throw Error('Review short-element candidates first');return r;}
+ root.querySelectorAll('[data-xb-dl]').forEach(b=>b.onclick=()=>{try{const k=b.dataset.xbDl,r=resultReady(k);if(k==='xml')download('xml-builder-generated.xml',r.xmlText,'application/xml');if(k==='psi'&&!r.uxmlHold.length)download('xml-builder-psi.xml',r.psiXmlText,'application/xml');if(k==='inputxml'&&r.inputXmlText)download('xml-builder-inputxml.xml',r.inputXmlText,'application/xml');if(k==='receipt')download('xml-builder-review.json',JSON.stringify(r,null,2),'application/json');}catch(e){say(e.message,'hold')}});
+ async function handoff(exportUxml){try{const r=resultReady('psi');if(r.uxmlHold.length||typeof onUseXml!=='function')throw Error('PSI/UXML admission held');building=true;exporting=true;showResults();say(exportUxml?'Converting exact reviewed source revision…':'Staging reviewed XML…');await onUseXml(r.psiXmlText,'xml-builder-psi.xml',{exportUxml,xmlBuilderReview:true,analysisRelease:'BLOCKED',reviewMetadata:{profileKey:profileKey(r.scopedProfile),sourceModelRevision:r.source,sourceRevision:r.revision}});if(r===state.result)say(exportUxml?'UXML review copy exported. Engineering release not qualified.':'Reviewed PSI staged in Converters.');}catch(e){if(!disposed)say(e.message,'hold')}finally{building=false;exporting=false;if(!disposed)showResults()}}
+ q('use').onclick=()=>handoff(false);q('uxml').onclick=()=>handoff(true);
+ syncSample();renderTabs();renderEditor();showResults();renderNodeList();selectPane(state.pane);
+ return {setVisible(v){visible=v;if(!v)pause();else refreshPane().catch(e=>say(e.message,'hold'));},dispose(){disposed=true;pause();root.innerHTML='';}};
 }

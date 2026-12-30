@@ -26,7 +26,7 @@ function nodeXml(branch,node,options){
 }
 export function buildCustomInputXml(model,options={}){
   const work=JSON.parse(JSON.stringify(model||{branches:[]}));
-  recalcCustomInputElementLengths(work); dropShortCustomInputNodes(work,{enabled:options.dropShortElementLengthNodes!==false,thresholdMm:Number(options.shortElementLengthDropThresholdMm||6)});
+  if(!options.preserveElementLengths)recalcCustomInputElementLengths(work); dropShortCustomInputNodes(work,{enabled:options.dropShortElementLengthNodes!==false,thresholdMm:Number(options.shortElementLengthDropThresholdMm||6)});
   const out=['<?xml version="1.0" encoding="UTF-8"?>','<Root>'];
   for(const b of work.branches||[]){out.push('<Branch>',tag('Branchname',b.branchName),tag('LineNo',b.lineKey||''),'<Pressure>',tag('Pressure1',b.p1||''),tag('HydroPressure',b.hydroPressure||''),'</Pressure>','<Temperature>',tag('Temperature1',b.t1||''),tag('Temperature2',b.t2||''),tag('Temperature3',b.t3||''),'</Temperature>',tag('FluidDensity',b.fluidDensity||'')); for(const nd of b.nodes||[]) out.push(nodeXml(b,nd,options)); out.push('</Branch>');}
   out.push('</Root>'); return out.join('\n');

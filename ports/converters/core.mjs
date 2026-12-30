@@ -74,6 +74,10 @@ async function xmlProjection(text,name,sourceSha,missingLengthUnit){
   return {result,review};
 }
 
+function builderReviewGraph(doc){
+  if(!doc)return doc;
+  return {...doc,header:{...doc.header,analysisRelease:'BLOCKED',reviewKind:'XML_BUILDER_SOURCE_REVIEW',purpose:'geometry-review-only',notes:'Authored XML Builder source review. Engineering release remains unqualified; recover exact embedded source, not regenerated CII.'}};
+}
 async function xmlToUxml(bytes,name,options){
   const text=decode(bytes),sourceSha=await hash(bytes);
   const {looksLikeCaesarInputXml,mapCaesarInputXmlReview}=await import('./inputxml.mjs');
@@ -86,7 +90,9 @@ async function xmlToUxml(bytes,name,options){
   // The audit uses upstream diagnostic and repair scanner; never commit a
   // topology/support suggestion during converter export.
   const outputs=[];
-  if(!result.releaseBlocked&&doc)outputs.push({name:stem(name)+'.uxml',text:toUxmlXml(doc),mime:'application/xml;charset=utf-8'});
+  const builderReview=options.xmlBuilderReview===true&&options.analysisRelease==='BLOCKED';
+  if(builderReview)report.analysisReleaseBlocked=true;
+  if(!result.releaseBlocked&&doc)outputs.push({name:stem(name)+(builderReview?'.builder-review.uxml':'.uxml'),text:toUxmlXml(builderReview?builderReviewGraph(doc):doc),mime:'application/xml;charset=utf-8'});
   if(review)outputs.push({name:stem(name)+'.geometry-review.uxml',text:toUxmlXml(review),mime:'application/xml;charset=utf-8'});
   const graph=result.releaseBlocked?review:doc;
   if(graph){
@@ -97,7 +103,7 @@ async function xmlToUxml(bytes,name,options){
   }
   outputs.push(audit(stem(name)+'.xml-to-uxml.audit.json',report));
   if(!outputs.some(o=>/\.uxml$/i.test(o.name)))return held(name,'PSI116 source conversion blocked; download the audit. No UXML emitted.',outputs);
-  return {ok:true,reviewOnly:result.releaseBlocked,reviewMessage:review?.header.notes??'Source mapping completed; engineering release remains subject to review.',outputs,
+  return {ok:true,reviewOnly:result.releaseBlocked||builderReview,reviewMessage:builderReview?'XML Builder source review; engineering release HOLD.':review?.header.notes??'Source mapping completed; engineering release remains subject to review.',outputs,
     logs:{stdout:[JSON.stringify(result.summary)],stderr:result.diagnostics.filter(d=>d.severity==='error').map(d=>d.code+': '+d.message)}};
 }
 const stable=value=>JSON.stringify(value,(_k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
@@ -130,7 +136,7 @@ async function uxmlToXml(bytes,name,options){
       return held(name,'Original XML source hash mismatch; no export.');
     const {result,review}=await xmlProjection(raw,source.name||'model.xml',source.hash,doc.header.reviewLengthUnit??options.missingLengthUnit);
     const matches=[(!result.releaseBlocked&&result.doc)||null,review].filter(Boolean)
-      .some(g=>stableProjection(fromUxmlXml(toUxmlXml(g)))===stableProjection(doc));
+      .some(g=>stableProjection(fromUxmlXml(toUxmlXml(doc.header?.reviewKind==='XML_BUILDER_SOURCE_REVIEW'?builderReviewGraph(g):g)))===stableProjection(doc));
     if(matches||mode==='original'){
       const note=matches?'Unchanged source-backed model; exact embedded XML recovered.':'Original source only; edited model fields not applied.';
       return {ok:true,reviewOnly:true,reviewMessage:note,outputs:[{name:stem(source.name||name)+(matches?'':'-original')+'.xml',text:raw,mime:'application/xml;charset=utf-8'},

@@ -23,6 +23,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: node tests/static-browser-smoke.mjs
       - run: node tests/pipeline-workspace-browser.mjs
+      - run: node tests/xml-builder-workspace-browser.mjs
       - run: node tests/unified-review-browser.mjs
       - run: node tests/native-v14-topofix-browser.mjs
       - run: node tests/component-compare-browser.mjs

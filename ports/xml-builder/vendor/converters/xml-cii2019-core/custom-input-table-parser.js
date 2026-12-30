@@ -26,7 +26,7 @@ export function parseCustomInputTable(text,{defaultHeaders=[]}={}){
   const lines=String(text||'').split(/\r?\n/).filter(l=>l.trim());
   if(!lines.length) return [];
   const first=split(lines[0]).map(s=>s.trim());
-  const hasHeader=first.some(c=>Object.values(ALIAS).flat().map(key).includes(key(c)));
+  const recognized=first.map(canonical);const hasHeader=recognized.includes('branchName')&&(recognized.includes('nodeNumber')||recognized.filter((c,i)=>Object.hasOwn(ALIAS,c)&&i>0).length>=2);
   const headers=(hasHeader?first:defaultHeaders).map(h=>key(h)==='type'&&defaultHeaders.includes('restraintType')?'restraintType':canonical(h));
   if(new Set(headers).size!==headers.length)throw Error('Duplicate or ambiguous table headings');
   const data=hasHeader?lines.slice(1):lines;
