@@ -40,6 +40,8 @@ Run python fixture restore, npm test, and tests/native-v14-topofix-browser.mjs f
 
 Local regression: 102/102 tests; strengthened four-pointer/extension replay separately passed 1/1.
 
+Synthetic straight-run scale: run `node tests/native-v14-scale.mjs`. Both 10,000 and 50,000 elements admitted and scanned completely, zero findings, 20,000 / 100,000 pair checks. Local WASM times 3.530 / 4.863 s, RSS 189 / 341 MiB (not full browser timing). Raw receipt: `docs/evidence/native-v14-scale.jsonl`.
+
 ## Remaining items
 - Native flange node semantics and original BUD/SYS coordinate consistency need independent source authority before geometry mutations.
 - Engineering validity, CAESAR II V14 owner import and Windows trial remain unverified.

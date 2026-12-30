@@ -1,0 +1,2 @@
+{"n":10000,"bytes":10057729,"generatedMs":207,"diagnosisMs":3530,"admission":"PASS_BOUNDED_V14","status":"DIAGNOSTIC_COMPLETE_NOT_ENGINEERING_QUALIFIED","scanComplete":true,"issues":0,"pairChecks":20000,"rssMiB":189}
+{"n":50000,"bytes":50284397,"generatedMs":1424,"diagnosisMs":4863,"admission":"PASS_BOUNDED_V14","status":"DIAGNOSTIC_COMPLETE_NOT_ENGINEERING_QUALIFIED","scanComplete":true,"issues":0,"pairChecks":100000,"rssMiB":341}
