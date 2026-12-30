@@ -69,7 +69,8 @@ export function reducerResolution(inv,report,text,{angle=2,axialTolerance=1,offs
    const safeClass=geometryClass(inv,e.index)==='PIPE';
    const nativeForward=e.from===n; // no automatic reversal of native row owner fields
    const eligible=safeClass&&nativeForward&&sh.axial_mm>0&&matching.length>0&&profileCount===1&&(far?same(far.od_mm,b.od_mm):terminalAnchor(e,end));
-   hypotheses.push({element:e.index,from:n,to:end,geometry_class:geometryClass(inv,e.index),inlet:a,outlet:b,far_connected_port:far,shape:sh,template_matches:matches,eligible_for_review:eligible,proposed_raw_reducer:eligible?[b.od_mm,b.wt_mm,...matching[0].raw.slice(2)]:null,provisional_template_only:eligible,wall_disagreement_with_templates:matching.some(m=>!m.wall_match)});
+   const reviewedOutlet=far&&same(far.od_mm,b.od_mm)?far:b;
+   hypotheses.push({element:e.index,from:n,to:end,geometry_class:geometryClass(inv,e.index),inlet:a,outlet:reviewedOutlet,original_span_outlet:b,far_connected_port:far,shape:sh,template_matches:matches,eligible_for_review:eligible,proposed_raw_reducer:eligible?[reviewedOutlet.od_mm,reviewedOutlet.wt_mm,...matching[0].raw.slice(2)]:null,provisional_template_only:eligible,wall_disagreement_with_templates:matching.some(m=>!m.wall_match),wall_disagreement_at_far_port:!!far&&!same(far.wt_mm,b.wt_mm)});
   }
   const candidates=hypotheses.filter(h=>h.eligible_for_review);
   const r={id:'M15:TRANSITION:'+n,kind:'REDUCER_TRANSITION_TEMPLATE_REVIEW',disposition:'HOLD',nodes:[n],elements:t.incident_members,distance_mm:null,detail:candidates.length===1?'Unique geometric analogue on existing plain span. Native reducer parameters remain template-derived and require owner review.':'No unique source-backed plain span/reducer shape. Retain transition and obtain fitting authority.',transition_node:n,hypotheses,selected_review:candidates.length===1?candidates[0]:null,write_authority:'NONE'};

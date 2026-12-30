@@ -21,6 +21,7 @@ jobs:
       - run: node tests/static-browser-smoke.mjs
       - run: node tests/pipeline-workspace-browser.mjs
       - run: node tests/unified-review-browser.mjs
+      - run: node tests/reducer-authority-browser.mjs
       - name: Compare cold and warm tabs against exact deployed baseline
         run: |
           set -o pipefail
