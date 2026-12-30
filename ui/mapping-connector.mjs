@@ -10,8 +10,8 @@ export function nodeAt(canvas, clientX, clientY, preferred) {
   return {point: chosen ?? (candidates.length === 1 ? candidates[0] : null), ambiguous: !chosen && candidates.length > 1};
 }
 export class MappingConnector {
-  constructor({split,svg,canvases,pending,pairs,enabled,canStart,onDrop,onMessage}) {
-    Object.assign(this,{split,svg,canvases,pending,pairs,enabled,canStart,onDrop,onMessage});
+  constructor({split,svg,canvases,pending,pairs,enabled,canStart,onDrop,onMessage,reviewLinks=[],onSelect=null}) {
+    Object.assign(this,{split,svg,canvases,pending,pairs,enabled,canStart,onDrop,onMessage,reviewLinks,onSelect});
     this.abort = new AbortController();
     this.drag = null;
     this.frame = 0;
@@ -29,7 +29,7 @@ export class MappingConnector {
     this.schedule();
   }
   schedule(){if(!this.frame)this.frame=requestAnimationFrame(()=>{this.frame=0;this.paint()});}
-  setEnabled(enabled){this.enabled=enabled;if(!enabled)this.cancel();for(const c of Object.values(this.canvases))c.canvas.classList.toggle('map-mode',enabled);}
+  setEnabled(enabled){this.enabled=enabled;this.svg.classList.toggle('connect-active',enabled);if(!enabled)this.cancel();for(const c of Object.values(this.canvases))c.canvas.classList.toggle('map-mode',enabled);}
   start(side,e){
     if(!this.enabled || !this.canStart() || e.button!==0 || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || this.drag) return;
     const hit=nodeAt(this.canvases[side],e.clientX,e.clientY,this.pending[side]);
@@ -84,6 +84,19 @@ export class MappingConnector {
     this.svg.querySelector('[data-link="pending"]').setAttribute('d',proposed);
     this.svg.querySelector('[data-link="dragging"]').setAttribute('d',dragging);
     this.svg.dataset.visibleConfirmed=String(n);
+    const group=this.svg.querySelector('[data-review-links]');
+    if(group){
+      const rows=[...this.reviewLinks,...(this.onSelect?this.pairs.map(p=>({...p,kind:'confirmed'})):[])];
+      const elements=[];let count=0;
+      for(const p of rows){
+        const d=path(screen.A.get(p.nodeA),screen.B.get(p.nodeB));if(!d)continue;
+        const e=document.createElementNS('http://www.w3.org/2000/svg','path');
+        e.setAttribute('d',d);e.dataset.reviewLink=p.kind;e.dataset.nodeA=p.nodeA;e.dataset.nodeB=p.nodeB;
+        if(this.onSelect){e.setAttribute('tabindex','0');e.setAttribute('role','button');const label=p.kind+' '+p.nodeA+' → '+p.nodeB+' · '+(p.status??'reviewed');e.setAttribute('aria-label',label);const title=document.createElementNS(e.namespaceURI,'title');title.textContent=label;e.append(title);e.onclick=()=>this.onSelect(p);e.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();this.onSelect(p);}};}
+        elements.push(e);count++;
+      }
+      group.replaceChildren(...elements);this.svg.dataset.visibleReview=String(count);
+    }
   }
   destroy(){this.abort.abort();const d=this.drag;this.drag=null;if(d?.el.hasPointerCapture(d.pointer))d.el.releasePointerCapture(d.pointer);if(this.frame)cancelAnimationFrame(this.frame);for(const c of Object.values(this.canvases))c.onDraw=null;}
 }

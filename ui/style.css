@@ -558,3 +558,16 @@ header{gap:12px}
 .mapping-split canvas.map-mode{cursor:crosshair}
 .mapping-links [data-drop-ring]{fill:none;stroke:#f59e0b;stroke-width:3}
 .mapping-links [data-drop-label]{fill:#a65b00;stroke:#fff;stroke-width:3;paint-order:stroke;font:600 12px ui-monospace,monospace}
+
+/* Non-modal, browser-viewport floating warning review; canvas remains interactive. */
+.common-review-panel.review-floating{position:fixed;z-index:1000;top:5rem;right:1rem;width:min(550px,90vw);height:min(620px,75vh);min-width:260px;min-height:150px;max-width:96vw;max-height:85vh;resize:both;overflow:auto;box-shadow:0 12px 38px #0007;margin:0}
+.common-review-panel.review-floating .common-review-list{max-height:none;overflow:visible}
+.mapping-links [data-review-link]{pointer-events:stroke;cursor:pointer;stroke-width:3;filter:none}
+.mapping-links [data-review-link="candidate"]{stroke:#94a3b8;stroke-dasharray:2 6;opacity:.8}
+.mapping-links [data-review-link="anchor"]{stroke:#a78bfa;stroke-width:3.5;stroke-dasharray:9 3}
+.mapping-links [data-review-link="confirmed"]{stroke:#0d9488;opacity:.85}
+.mapping-links [data-review-link="unselected"]{stroke:#94a3b8;stroke-dasharray:5 4;opacity:.65}
+.mapping-links [data-review-link]:hover,.mapping-links [data-review-link]:focus{stroke:#f59e0b;stroke-width:6;opacity:1;outline:none}
+.mapping-links.connect-active [data-review-link]{pointer-events:none}
+.common-review-issue.review-actionable{cursor:pointer}
+.common-review-issue.review-actionable:hover{border-color:#f59e0b}

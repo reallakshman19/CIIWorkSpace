@@ -1,12 +1,18 @@
 // Reusable review presentation. Does not modify source records or enable writers.
 const el=(doc,tag,value)=>{const n=doc.createElement(tag);if(value!=null)n.textContent=String(value);return n;};
 const memory=new WeakMap();
-export function renderReviewPanel(host,envelope,{onSelect=null}={}){
+export function renderReviewPanel(host,envelope,{onSelect=null,floating=false,onFloatingChange=null}={}){
  if(!host?.ownerDocument?.createElement)return;
  const doc=host.ownerDocument,old=memory.get(host),state=old?.envelope===envelope?old:{envelope,query:old?.query??'',page:0};
  memory.set(host,state);
  const root=el(doc,'details');root.open=true;root.className='common-review-panel';root.dataset.reviewScope=envelope.scope;
  root.append(el(doc,'summary','Review · '+envelope.summary.warnings+' warnings / '+envelope.summary.information+' notes'));
+ if(onFloatingChange){
+  const title=el(doc,'div');title.className='row review-popup-controls';
+  const toggle=el(doc,'button',floating?'Dock review':'Pop out review');toggle.type='button';
+  const set=value=>{root.classList.toggle('review-floating',value);toggle.textContent=value?'Dock review':'Pop out review';onFloatingChange(value);if(value)root.open=true;};
+  toggle.onclick=()=>set(!root.classList.contains('review-floating'));title.append(toggle);root.append(title);set(floating);
+ }
  const note=el(doc,'p','Proceed with warning. Available operations remain accessible; each unavailable result is labelled separately. Original source and engineering authority are unchanged.');note.className='muted';root.append(note);
  const toolbar=el(doc,'div');toolbar.className='row';const search=el(doc,'input');search.type='search';search.placeholder='Filter warning, object or code';search.setAttribute('aria-label','Filter common review issues');search.value=state.query;
  const prev=el(doc,'button','Previous'),next=el(doc,'button','Next'),count=el(doc,'span');prev.type=next.type='button';toolbar.append(search,prev,next,count);root.append(toolbar);
@@ -23,7 +29,11 @@ export function renderReviewPanel(host,envelope,{onSelect=null}={}){
    for(const ref of i.refs){const label=(ref.side?ref.side+': ':'')+ref.kind+' '+ref.id;
     if(onSelect&&['node','element','source-row'].includes(ref.kind)){const b=el(doc,'button',label);b.type='button';b.dataset.issueRef=ref.id;b.onclick=()=>onSelect(ref,i);refs.append(b);}
     else refs.append(el(doc,'span',label));
-   }item.append(refs);list.append(item);
+   }
+   if(onSelect&&i.refs.some(r=>['node','element','source-row'].includes(r.kind))){
+    item.classList.add('review-actionable');item.onclick=e=>{if(e.target.closest('button'))return;for(const ref of i.refs.filter(r=>['node','element','source-row'].includes(r.kind)))onSelect(ref,i);};
+   }
+   item.append(refs);list.append(item);
   }
  };
  search.oninput=()=>{state.query=search.value;state.page=0;draw();};prev.onclick=()=>{state.page--;draw()};next.onclick=()=>{state.page++;draw()};draw();
