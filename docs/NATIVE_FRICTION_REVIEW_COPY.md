@@ -36,3 +36,10 @@ validation and approval prior to merge/deploy. Broader restraint types including
 anchors, guides, CNODE, new pointers, gap/stiffness edits and unit/frame conversion
 are deliberately outside this qualified subset. Warning rows remain visible in the
 existing proposal ledger. No claim of engineering agreement or zero CAESAR errors.
+
+Third proposed anchor 4300→945 and 350 mm numeric review replay (test assumptions,
+not owner-confirmed): 53/57 candidates, 106 proposal rows, two friction fields.
+A5190→B1115 target pointer 74 slot 1; A4560→B1000 target pointer 121 slot 1.
+Both 0→0.30. Target preimage SHA abfa3ffc9281fe75d4170b2d885d554cb1f120dadedae7c7ab609548b63cc060;
+two-token candidate SHA 34807ed5077d81c807f9a73fb9e8cb811bf977c2583514590869eb8c58d9c07c.
+The terminal anchor is not in the selected scope.

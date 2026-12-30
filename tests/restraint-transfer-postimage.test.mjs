@@ -34,3 +34,14 @@ test('Exact preview and explicit axes, no terminal anchor, unsupported slot or d
  }
  await run('invalidate_mapping',{method:'C'});assert.match((await run('restraint_review_copy',{a,b,options,reviewCopy})).error,/Untrusted or stale/);
 });
+test('Actual 57-node third-anchor benchmark: 53 reviewed candidates, exactly two eligible friction fields, no inferred terminal anchor',async()=>{
+ const {reviewedCandidates}=await import('../ui/mapping-review.mjs');
+ const h={sourceSha,targetSha},first=[['3870','870'],['4960','1060'],['4300','945']].map(([nodeA,nodeB])=>({nodeA,nodeB,...h,confirmed:true})),anchors=first.map(p=>({source:p.nodeA,target:p.nodeB,...h})),tolerance={x:350,y:350,z:350};
+ const start=await call('compareC',{a,b,options:{anchors,pairs:first,tolerance}});assert.equal(start.candidates.rows.length,57);
+ const chosen=[...first,...reviewedCandidates(start,first,anchors,new Set()).accepted.map(p=>({...p,...h,confirmed:true}))];assert.equal(chosen.length,53);assert.ok(!chosen.some(p=>p.nodeA==='5229'));
+ const mappingReceipt=await call('compareC',{a,b,options:{anchors,pairs:chosen,tolerance}}),options={...h,mappingReceipt,confirmedPairs:chosen,properties:['nodeRestraints','nodeName'],acknowledged:true,direction:'A_TO_B'};
+ const preview=await call('transfer_preview',{a,b,options});assert.equal(preview.counts.rows,106);
+ const candidates=frictionCandidates(preview);assert.equal(candidates.length,2);assert.deepEqual(candidates.map(p=>p.targetNode).sort(),['1000','1115']);
+ const out=await call('restraint_review_copy',{a,b,options,reviewCopy:{previewSha:preview.receiptSha256,selectedPairs:candidates.map(p=>({...p,confirmed:true})),commonGlobalAxesReviewed:true,acknowledged:true}});
+ assert.equal(out.changes.length,2);assert.equal(out.postSha256,'34807ed5077d81c807f9a73fb9e8cb811bf977c2583514590869eb8c58d9c07c');assert.equal(out.undoSha256,targetSha);
+});
