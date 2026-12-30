@@ -1,0 +1,34 @@
+import {createRequire} from 'node:module';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+const require=createRequire(import.meta.url),{chromium}=require('playwright'),root=fileURLToPath(new URL('..',import.meta.url));
+const server=spawn('python3',['launch_preview.py','--no-open','--port','8142'],{cwd:root,stdio:['ignore','pipe','ignore']});
+let browser;
+try{
+ const [chunk]=await once(server.stdout,'data'),url=String(chunk).match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0];assert.ok(url);
+ browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+ const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(url);
+ const wait=async text=>{await page.waitForFunction(t=>document.querySelector('#status')?.textContent.includes(t)||document.querySelector('#status')?.classList.contains('error'),text,{timeout:60000});assert.match(await page.locator('#status').innerText(),new RegExp(text));};
+ for(const [side,file] of [['A','S1.CII'],['B','T.CII']]){
+  await page.locator('#file'+side).setInputFiles(root+'/benchmarks/method-c/'+file);
+  await page.waitForFunction(({side,file})=>{const m=document.querySelector('#registry .file.'+side.toLowerCase()+' .meta');return m?.querySelector('strong')?.textContent===file&&m.textContent.includes('Not promoted')&&!m.textContent.includes('unvalidated')&&document.querySelector('#status')?.textContent.includes('Validation complete')&&!!document.querySelector('[data-review-scope="prepare:'+side+'"]')},{side,file},{timeout:60000});
+  await page.locator('#promote').click();await page.locator('#ack').check();await page.locator('#confirmPromote').click();await page.locator('#dialog').waitFor({state:'hidden'});
+ }
+ await page.locator('[data-tab="compare"]').click();await page.locator('#methodC').click();
+ for(const [a,b]of [['3870','870'],['4960','1060']]){
+  await page.locator('#nodeA').fill(a);await page.locator('#selectA').click();await page.locator('#nodeB').fill(b);await page.locator('#selectB').click();await page.locator('#pairConfirm').click();await page.locator('#anchorAdd').click();
+ }
+ await page.locator('#cTol').fill('100,100,100');await page.locator('#runC').click();await wait('Method C review complete');
+ const download=async id=>{const d=page.waitForEvent('download');await page.locator(id).click();return JSON.parse(await fs.readFile(await(await d).path(),'utf8'))};
+ const before=await download('#exportC');assert.equal(before.candidates.rows.length,57);assert.equal(before.anchors.length,2);
+ await page.locator('#confirmCandidates').click();await wait('Method C review complete');const mapped=await download('#exportC');assert.equal(mapped.pairs.length,41);
+ await page.locator('[data-tab="transfer"]').click();await page.locator('#trMethod').selectOption('C');await page.locator('#trSelectAll').click();
+ await page.waitForFunction(()=>document.querySelector('#main').textContent.includes('41 explicitly selected'));
+ await page.locator('#trF-nodeName').check();await page.locator('#trF-nodeRestraints').check();await page.locator('#trAck').check();await page.locator('#trGenerate').click();await wait('Read-only transfer preview');
+ const r=await download('#trJSON');assert.equal(r.sourceSha,'9a9cb14db4c13f5aac41cc74a60e7e528722eb5003d09f07192762ab6bfb1a2b');assert.equal(r.targetSha,'abfa3ffc9281fe75d4170b2d885d554cb1f120dadedae7c7ab609548b63cc060');assert.equal(r.counts.rows,82);
+ const row=r.rows.find(x=>x.property==='nodeRestraints'&&x.source.node==='4560');assert.equal(row.target.node,'1000');assert.equal(row.proposed.actions[0].target.friction,0);assert.equal(row.proposed.actions[0].source.friction,.3);assert.equal(row.proposed.actions[0].status,'CONDITIONAL_EXISTING_SLOT_CHANGE');assert.ok(row.proposed.retainedTargetSlots.some(x=>x.type===8));assert.equal(r.write_authority,'NONE');assert.equal(r.output_text,undefined);assert.deepEqual(errors,[]);
+ console.log('Pinned actual S1/T browser: 57 source nodes, two anchors, 41 unique mapped, 82 transfer rows, 4560→1000 conditional friction 0→0.3; guide retained, no writer.');
+}finally{if(browser)await browser.close();server.kill()}

@@ -1,0 +1,50 @@
+// Native restraint review only. No pointer assignment, CII mutation, or write authority.
+// Basis: core/native-profile.mjs (24-row RESTRANT blocks), pinned vendor/dialect/
+// cii_v11_v14_records.py (4-row slots), core/cii-graphic-bridge.mjs (raw terms).
+const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+function fixed(row,n){
+ if(typeof row!=='string'||row.length<2+13*n||row.slice(0,2).trim()||row.slice(2+13*n).trim())throw Error('Invalid fixed restraint row width');
+ const tokens=Array.from({length:n},(_,i)=>row.slice(2+13*i,15+13*i));
+ const values=tokens.map(t=>{const s=t.trim();if(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][+-]?\d+)?$/.test(s))throw Error('Invalid restraint field');const v=Number(s.replace(/[dD]/g,'E'));if(!Number.isFinite(v))throw Error('Nonfinite restraint field');return v;});
+ return {tokens,values};
+}
+export function restraintIndex(native){
+ const result=new Map(),byPtr=new Map(),physical=new Map(native.nodes.map(n=>[n.id,n]));
+ for(const o of native.owners.filter(o=>o.family==='RESTRANT')){
+  if(!byPtr.has(o.pointer))byPtr.set(o.pointer,{pointer:o.pointer,rawRows:o.rawRows,owners:[]});
+  const q=byPtr.get(o.pointer);q.owners.push({element:o.element,from:o.from,to:o.to});
+  if(!equal(q.rawRows,o.rawRows))throw Error('Conflicting restraint owner records');
+ }
+ for(const q of byPtr.values()){
+  if(q.rawRows.length!==24)throw Error('Unexpected native restraint record size');
+  for(let i=0;i<24;i+=4){
+   const rawRows=q.rawRows.slice(i,i+4),first=fixed(rawRows[0],6),cos=fixed(rawRows[1],3),[node,type,stiffness,gap,friction,cnode]=first.values;
+   if(node===0)continue; // Inactive native slots may contain defaults; never treat them as free for insertion.
+   if(!Number.isSafeInteger(node)||node<1||!Number.isSafeInteger(type)||!Number.isSafeInteger(cnode)||cnode<0)throw Error('Invalid restraint identity');
+   const id=String(node),record={node:id,type,stiffness,gap,friction,cnode:cnode?String(cnode):null,cos:cos.values,pointer:q.pointer,slot:i/4+1,ownerElements:q.owners,rawRows,rawFields:first.tokens,physical:physical.has(id),incidentOwner:q.owners.some(o=>o.from===id||o.to===id)};
+   if(!result.has(id))result.set(id,[]);result.get(id).push(record);
+  }
+ }
+ return result;
+}
+const knownAxis=r=>r.type===14&&equal(r.cos,[0,1,0])&&r.cnode===null&&r.physical&&r.incidentOwner&&r.ownerElements.length===1&&r.stiffness>=0&&r.gap>=0&&r.friction>=0;
+const law=r=>[r.stiffness,r.gap,r.friction];
+const fmt=r=>r.type===14?'type 14 (+Y), k(raw) '+r.stiffness+', gap(raw) '+r.gap+', μ '+r.friction:'type '+r.type+', k(raw) '+r.stiffness+', gap(raw) '+r.gap+', μ '+r.friction;
+export function reviewRestraints({sourceModel,targetModel,sourceIndex,targetIndex,sourceNode,targetNode,frameStatus='UNQUALIFIED'}){
+ const from=sourceIndex.get(sourceNode)??[],to=targetIndex.get(targetNode)??[],sameNative=sourceModel.profile===targetModel.profile&&sourceModel.izup===targetModel.izup&&equal(sourceModel.units,targetModel.units),actions=[],warnings=[];
+ if(!sameNative)warnings.push('Native dialect, vertical-axis convention or UNITS differ; no raw transfer.');
+ for(const r of from){
+  const candidates=to.filter(t=>t.type===r.type&&equal(t.cos,r.cos)&&t.cnode===r.cnode);
+  if(!sameNative||!knownAxis(r)||from.filter(x=>x.type===r.type&&equal(x.cos,r.cos)).length!==1||candidates.length!==1||!knownAxis(candidates[0])){
+   actions.push({source:r,target:candidates.length===1?candidates[0]:null,status:'HOLD_UNQUALIFIED_OR_MISSING_SLOT',reason:'Only a unique existing, same-dialect metric +Y slot with no CNODE and verified incident owner is in this proof scope.'});continue;
+  }
+  const t=candidates[0],changed=law(r).map((v,i)=>v!==law(t)[i]);
+  actions.push({source:r,target:t,status:changed.some(Boolean)?'CONDITIONAL_EXISTING_SLOT_CHANGE':'RAW_LAW_EQUAL_REVIEW_ONLY',changedFields:['stiffness','gap','friction'].filter((_,i)=>changed[i]),conditional:changed.some(Boolean),reason:changed.some(Boolean)?'Requires independently confirmed common axes and explicit physical mapping; preserve all target pointers, other slots and tags.':'Raw numeric terms match; no physical equivalence claim.'});
+ }
+ if(!from.length)warnings.push('Source has no native restraint here: preserve all target restraints; no inferred deletion.');
+ if(actions.some(x=>x.status==='CONDITIONAL_EXISTING_SLOT_CHANGE'))warnings.push('Direction/frame remains '+frameStatus+'; conditional difference is not authorized for native write.');
+ if(actions.some(x=>x.status.startsWith('HOLD')))warnings.push('Missing, ambiguous or unsupported restraint law remains reviewed warning; no new slot or deletion.');
+ const kept=to.filter(t=>!actions.some(a=>a.target?.pointer===t.pointer&&a.target?.slot===t.slot));
+ if(kept.length)warnings.push('Retain '+kept.length+' other target restraint slot(s), including guides/line stops; source absence is not deletion.');
+ return {before:{value:to.length?to.map(fmt).join(' | '):null,owners:to},proposed:{value:from.length?from.map(fmt).join(' | '):null,owners:from,actions,retainedTargetSlots:kept.map(({pointer,slot,type})=>({pointer,slot,type})),frameStatus,sameNative},status:actions.some(a=>a.status==='CONDITIONAL_EXISTING_SLOT_CHANGE')?'WARNING_REVIEW_ONLY':'UNASSESSED',warnings,writeAuthority:'NONE',basis:'Exact fixed-field RESTRANT slot/IEL ownership; same raw UNITS and IZUP, unique existing +Y scope; no frame or native write authority.'};
+}
