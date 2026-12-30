@@ -11,6 +11,7 @@ import {mappingCsv,intervalCsv,differenceCsv} from '../core/csv-export.mjs';
 import {WorkbenchSession,DEFAULT_OPTIONS} from '../core/session.mjs';
 import {inspectNativeProfile} from '../core/native-profile.mjs';
 import {ModelCanvas} from './model-canvas.mjs';
+import {MappingConnector} from './mapping-connector.mjs';
 import {repairBasis} from '../vendor/topofix/modules/repair-basis.mjs';
 import {
  esc as escHtml,
@@ -50,6 +51,7 @@ const transferView=new TransferPreviewView();
 let tab='prepare',step=0,side='A',method='A',issueId=null,selection=null;
 let projection='ISO',labels=false,showSupports=true,showComponents=true,showNodes=true,showGrid=true,showLegend=true,interactionMode='pan';
 let modelCanvas=null,canvasA=null,canvasB=null,worker=null,busy=false,request=0,job=null;
+let mappingConnector=null,mapMode=false;
 let pending={A:null,B:null},pairs=[],anchors=[],decisions={},preview=null,closure=null,filter='';
 let basisSearch='',basisArea='ALL',basisStatusFilter='ALL';
 let compareOptions={tolerance:1,offset:[0,0,0]};
@@ -109,7 +111,7 @@ function invoke(kind,args){
 }
 $('cancel').onclick=()=>{if(worker)worker.terminate();worker=null;busy=false;job?.reject(Error('Operation cancelled; original and working revision unchanged'));job=null;$('cancel').disabled=true;status('Cancelled')};
 function invalidateMappingWorker(method='ALL'){if(worker)worker.postMessage({kind:'invalidate_mapping',method,request:0})}
-function invalidate(){invalidateMappingWorker();session.invalidateMethods();pending={A:null,B:null};pairs=[];anchors=[];decisions={};preview=null;closure=null}
+function invalidate(){invalidateMappingWorker();session.invalidateMethods();pending={A:null,B:null};pairs=[];anchors=[];decisions={};preview=null;closure=null;mapMode=false}
 
 async function validate(d=doc()){
  const ticket=await d.ticket(),r=await invoke('validate',{text:d.current.text,options:d.options});
@@ -181,6 +183,7 @@ async function usePortArtifact(kind,data,filename,options={},sourceScope='conver
  return {filename:name,staged:true,handoffReceipt:receipt};
 }
 function render(){
+ mappingConnector?.destroy();mappingConnector=null;
  document.querySelectorAll('#main canvas').forEach(x=>{
   const c=x._workbenchCanvas;
   if(c){
@@ -490,10 +493,11 @@ function componentSelectorC(){
 function renderC(p,r){
  return '<div class="toolbar">'+btn('pairConfirm','Confirm selected pair',!p||!pending.A||!pending.B,'primary')+btn('anchorAdd','Use selected pair as registration anchor',!p||!pending.A||!pending.B)+btn('runC','Register / review',!p,'primary')+btn('exportC','Export receipt',!r)+btn('saveMapping','Save mapping session',!p)+'<label>Reload mapping <input type="file" id="loadMapping" accept=".json" '+(!p?'disabled':'')+'></label>'+btn('csvC','CSV',!r?.exports)+btn('svgC','SVG',!r?.exports)+'</div>'+
   '<section class="panel canvasbox">'+canvasTools()+
-   '<div class="split">'+
+   '<div class="map-toolbar">'+btn('mapMode','Connect nodes',!p,mapMode?'active':'')+'<span>Enable, then drag a node to the opposite canvas. Amber dashed = pending; teal solid = confirmed review pair. Confirm selected pair to save.</span></div>'+
+   '<div class="split mapping-split" id="mappingSplit">'+
     '<div class="split-pane"><div class="split-head"><h3>Source A · '+esc(pending.A??'select physical node')+'</h3><div class="row"><label>Node ID <input id="nodeA" aria-label="Source physical node ID" value="'+esc(pending.A??'')+'"></label>'+btn('selectA','Select')+'</div></div><canvas id="canA"></canvas></div>'+
     '<div class="split-pane"><div class="split-head"><h3>Target B · '+esc(pending.B??'select physical node')+'</h3><div class="row"><label>Node ID <input id="nodeB" aria-label="Target physical node ID" value="'+esc(pending.B??'')+'"></label>'+btn('selectB','Select')+'</div></div><canvas id="canB"></canvas></div>'+
-   '</div>'+
+   '<svg id="mappingLinks" class="mapping-links" aria-hidden="true"><path data-link="confirmed"/><path data-link="pending"/><path data-link="dragging"/><circle data-drop-ring r="9" visibility="hidden"/><text data-drop-label visibility="hidden"/></svg></div>'+
   '</section>'+
   '<div class="cards group"><section class="panel"><h2>Manual correspondences</h2><p class="muted compact-note">Selection is not a match until explicitly confirmed.</p>'+table(['Source A','Target B','Action'],pairs.map((p,i)=>['<span class="num">'+esc(p.nodeA)+'</span>','<span class="num">'+esc(p.nodeB)+'</span>',btn('removeP'+i,'Remove',false,'mini-btn')]),{emptyText:'No confirmed pairs yet — select a node on Source A and Target B.'})+'</section><section class="panel"><h2>Registration anchors</h2><p class="muted compact-note">1 point: orientation unknown · 2: twist unknown · 3+ non-collinear: rigid fit review.</p>'+table(['A','B','Action'],anchors.map((p,i)=>['<span class="num">'+esc(p.sourceNode??p.source)+'</span>','<span class="num">'+esc(p.targetNode??p.target)+'</span>',btn('removeH'+i,'Remove',false,'mini-btn')]),{emptyText:'No registration anchors added.'}) +componentSelectorC()+renderMethodCSettingsTable(cOptions)+'</section><section class="panel"><h2>Registration receipt</h2>'+renderMethodCReceipt(r)+'</section></div>'+
   (r?.scene?'<section class="panel group registered-wrap"><div class="titleline"><h2>Registered overlay</h2><div class="row">'+(r.routeReview?'<small class="muted">Route candidates '+r.routeReview.nearSourceCount+'/'+r.routeReview.sourceNodeCount+' · Δ developed '+esc(r.routeReview.developedDifferenceMm?.toFixed(3)??'—')+' mm · review only</small>':'')+btn('fitReg','Fit overlay',false,'cad-btn')+'</div></div><canvas id="registered"></canvas>'+renderMethodCCandidatesTable(r.candidates)+'</section>':'');
@@ -505,6 +509,15 @@ function wireC(p,r){
  canvasA=mountCanvas('canA',[{side:'A',native:native(session.A)}],{onPick:x=>pick(x,pickNode),selected});
  canvasB=mountCanvas('canB',[{side:'B',native:native(session.B)}],{onPick:x=>pick(x,pickNode),selected});
  const canvases=[canvasA,canvasB];
+ if(p&&canvasA&&canvasB){
+  mappingConnector=new MappingConnector({split:$('mappingSplit'),svg:$('mappingLinks'),canvases:{A:canvasA,B:canvasB},pending,pairs,enabled:mapMode,canStart:()=>{if(busy||tab!=='compare'||method!=='C')return false;try{const t=session.pair();return t.a.sha===p.a.sha&&t.b.sha===p.b.sha&&t.generations.every((g,i)=>g===p.generations[i])}catch{return false}},onMessage:m=>status(m,'hold'),onDrop:q=>{
+   if(!native(session.A)?.nodes.some(n=>n.id===q.A)||!native(session.B)?.nodes.some(n=>n.id===q.B))return status('Exact physical nodes no longer available','hold');
+   pending=q;render();const conflict=pairs.some(x=>x.nodeA===q.A||x.nodeB===q.B);status('Pending mapping '+q.A+' → '+q.B+(conflict?' · Node already paired; remove existing pair first':' · Confirm selected pair to save'),'hold');
+  }});
+  mappingConnector.setEnabled(mapMode);
+  $('mapMode').setAttribute('aria-pressed',String(mapMode));
+  connect('mapMode',()=>{mapMode=!mapMode;mappingConnector.setEnabled(mapMode);$('mapMode').classList.toggle('active',mapMode);$('mapMode').setAttribute('aria-pressed',String(mapMode));status(mapMode?'Connect nodes enabled · left-drag node to opposite canvas':'Connect nodes disabled · normal navigation')});
+ }
  let rc=null;
  if($('registered')&&r?.transform?.rotation){
   rc=mountCanvas('registered',[
