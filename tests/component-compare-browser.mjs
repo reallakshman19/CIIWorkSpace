@@ -9,12 +9,12 @@ const server=spawn('python3',['launch_preview.py','--no-open','--port','8138'],{
 let browser;
 try{
  const [chunk]=await once(server.stdout,'data'),url=String(chunk).match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0];assert.ok(url);
- browser=await chromium.launch({headless:true,args:['--no-sandbox']});const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true});
+ browser=await chromium.launch({headless:true,args:['--no-sandbox'],...(process.env.CII_CHROMIUM_PATH?{executablePath:process.env.CII_CHROMIUM_PATH}:{})});const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(url);
  for(const [side,file] of [['A','SOURCE 3.CII'],['B','TARGET 3-1.CII']]){
   await page.locator('#file'+side).setInputFiles(root+'/benchmarks/compare-source/'+file);
   await page.locator('[data-review-scope="prepare:'+side+'"]').waitFor({timeout:60000});
-  await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('Validation complete'),{},{timeout:60000});
+  await page.waitForFunction(({side,file})=>{const m=document.querySelector('#registry .file.'+side.toLowerCase()+' .meta');return m?.querySelector('strong')?.textContent===file&&m.textContent.includes('Not promoted')&&!m.textContent.includes('unvalidated')&&document.querySelector('#status')?.textContent.includes('Validation complete')},{side,file},{timeout:60000});
   await page.locator('#promote').click();await page.locator('#ack').check();await page.locator('#confirmPromote').click();await page.locator('#dialog').waitFor({state:'hidden'});
  }
  await page.locator('[data-tab="compare"]').click();
@@ -25,6 +25,34 @@ try{
  const a=await download('#exportA');assert.equal(a.geometry.pairs.length,126);assert.equal(a.registration.fullRegistration,true);assert.equal(a.write_authority,'NONE');assert.equal(a.registration.physicalIdentityQualified,false);
  const scope=await page.locator('#overlay').evaluate(c=>c._workbenchCanvas.models.map(m=>[m.side,m.component]));assert.deepEqual(scope,[['A',0],['B',0],['A',1],['B',1]]);
  await page.locator('#methodC').click();
+ // Real pointer gestures on two independent native-model canvases.
+ await page.locator('#mapMode').click();
+ const point=async (side,id)=>page.locator('#can'+side).evaluate((el,id)=>{
+   const c=el._workbenchCanvas,r=el.getBoundingClientRect();
+   const pts=c.points.filter(p=>p.xy[0]>20&&p.xy[0]<r.width-20&&p.xy[1]>20&&p.xy[1]<r.height-20&&r.top+p.xy[1]>0&&r.top+p.xy[1]<innerHeight);
+   const q=id?pts.find(p=>p.node===id):pts.find(p=>c.points.filter(k=>Math.hypot(k.xy[0]-p.xy[0],k.xy[1]-p.xy[1])<11).length===1);
+   return q?{id:q.node,x:r.left+q.xy[0],y:r.top+q.xy[1]}:null;
+ },id??null);
+ await page.locator('#mappingSplit').scrollIntoViewIfNeeded();
+ const pa=await point('A'),pb=await point('B');assert.ok(pa&&pb,'unique visible physical nodes in both fixtures');
+ const drag=async (a,b)=>{await page.mouse.move(a.x,a.y);await page.mouse.down();await page.mouse.move(b.x,b.y,{steps:12});await page.mouse.up()};
+ const links=kind=>page.locator('#mappingLinks [data-link="'+kind+'"]');
+ await page.mouse.move(pa.x,pa.y);await page.mouse.down();await page.mouse.move((pa.x+pb.x)/2,(pa.y+pb.y)/2,{steps:4});
+ await page.waitForFunction(()=>document.querySelector('[data-link="dragging"]').getAttribute('d')?.length>0);
+ await page.keyboard.press('Escape');await page.mouse.up();assert.equal(await page.locator('#pairConfirm').isDisabled(),true);
+ await drag(pa,pb);
+ await page.waitForFunction(()=>document.querySelector('[data-link="pending"]').getAttribute('d')?.length>0);
+ assert.equal(await page.locator('#nodeA').inputValue(),pa.id);assert.equal(await page.locator('#nodeB').inputValue(),pb.id);
+ assert.equal(await page.locator('[id^="removeP"]').count(),0,'drop is pending only');
+ await page.locator('#pairConfirm').click();await page.waitForFunction(()=>document.querySelector('#mappingLinks').dataset.visibleConfirmed==='1');
+ assert.equal(await links('pending').getAttribute('d'),'');assert.equal(await page.locator('[id^="removeP"]').count(),1);
+ const saved=await download('#saveMapping');assert.equal(saved.pairs[0].nodeA,pa.id);assert.equal(saved.pairs[0].nodeB,pb.id);
+ // Projection redraw keeps DOM overlay bound to projected points; removal clears the confirmed visual.
+ await page.locator('[data-proj="XZ"]').click();await page.waitForFunction(()=>document.querySelector('#mappingLinks').dataset.visibleConfirmed==='1');
+ await page.locator('#removeP0').click();await page.waitForFunction(()=>document.querySelector('#mappingLinks').dataset.visibleConfirmed==='0');
+ await page.locator('[data-proj="ISO"]').click();await page.locator('#mapMode').click();
+ console.log('Method C pointer gesture: Esc cancels, drag selects exact A/B IDs, confirmation and saved mapping, projection redraw, removal; no writer.');
+
  for(const [x,y]of [['20030','7030'],['5010','7430']]){
   await page.locator('#nodeA').fill(x);await page.locator('#selectA').click();await page.locator('#nodeB').fill(y);await page.locator('#selectB').click();
   await page.locator('#anchorAdd').click();await page.locator('#pairConfirm').click();

@@ -872,6 +872,7 @@ export class ModelCanvas {
     if (this.hover && !this.drag) {
       this.drawHoverTooltip(ctx, w, h, this.hover, theme, supPalette);
     }
+    this.onDraw?.();
   }
 
   resolveComponentColor(meta, ir, multiModel, theme) {
