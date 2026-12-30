@@ -1,3 +1,4 @@
+import {admittedProfile,dialectFromText} from './native-dialect.mjs';
 // M08/M09: immutable interval and second-pass semantic pointer review.
 // Uses the admitted WASM report; never writes or guesses native records.
 export const sub=(a,b)=>a.map((x,i)=>x-b[i]);
@@ -11,7 +12,7 @@ const key=(p,d)=>p.map(x=>Math.floor(x/d));
 const grids=(p,d)=>{const a=key(p,d),out=[];for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)for(let z=-1;z<=1;z++)out.push([a[0]+x,a[1]+y,a[2]+z].join(','));return out};
 export function inventory(report,text){
  const graph=report.original_graph,pg=report.port_graph;
- if(report.admission!=='PASS_BOUNDED_V11'||!report.scan_complete||!graph||!pg||report.display_truncated||pg.ports_truncated||report.segments.length!==graph.element_count||pg.port_count!==pg.ports.length||graph.world_node_count!==graph.node_count)
+ if(!admittedProfile(report,dialectFromText(text))||!graph||!pg||report.display_truncated||pg.ports_truncated||report.segments.length!==graph.element_count||pg.port_count!==pg.ports.length||graph.world_node_count!==graph.node_count)
    return {complete:false,reason:'Admitted complete world geometry and full untruncated port inventory required.'};
  const segs=report.segments, nodes=new Map(), ports=new Map(), owners=new Map(), component=new Map(), refs=new Map(), seeds=new Set();
  for(const c of graph.components){for(const n of c.nodes)component.set(n,c.id);for(const n of c.seed_nodes)seeds.add(n);}

@@ -3,11 +3,7 @@
 import {sub,dot,norm,unit,scale} from './topology-resolver.mjs';
 import {geometryClass} from './same-class-spatial-order.mjs';
 const same=(a,b,t=.01)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=t;
-function rawReducers(text){
- const ls=text.split(/\r?\n/),a=ls.findIndex(l=>l.trim()==='#$ REDUCERS');if(a<0)return [];
- let b=ls.findIndex((l,k)=>k>a&&l.trim().startsWith('#$'));if(b<0)b=ls.length;
- return ls.slice(a+1,b).map(l=>{const v=l.trim().split(/\s+/).map(x=>Number(x.replace(/[dD]/,'E')));return v.length===5&&v.every(Number.isFinite)&&v[0]>0&&v[1]>0?{outlet_od_mm:v[0],outlet_wt_mm:v[1],raw:v}:null});
-}
+import {rawReducerBlocks as rawReducers} from './native-dialect.mjs';
 export function reducerResolution(inv,report,text,{angle=2,axialTolerance=1,offsetTolerance=1,budget=500000}={}){
  if(!inv.complete||!report.scan_complete||!Number.isFinite(budget)||budget<1)return {complete:false,findings:[],outliers:[],transition_reviews:[]};
  const by=new Map(inv.segs.map(e=>[e.index,e])),raw=rawReducers(text),missing=report.port_graph.diameter_transitions.filter(t=>t.fitting_authority==='HOLD_MISSING_REDUCER_DEFINITION'),missingNodes=new Set(missing.map(t=>t.node));

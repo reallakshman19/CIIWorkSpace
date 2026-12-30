@@ -1,11 +1,16 @@
-//! Strict, bounded V11 neutral text admission. Byte-spans retain original line endings.
+//! Strict bounded native V11/V14 neutral text admission. Byte-spans retain original line endings.
 use serde::{Serialize,Deserialize};
 use std::collections::{BTreeMap,BTreeSet};
 use sha2::{Sha256,Digest};
 pub const SECTIONS:&[&str]=&["VERSION","CONTROL","ELEMENTS","AUX_DATA","NODENAME","BEND","RIGID","EXPJT","RESTRANT","DISPLMNT","FORCMNT","UNIFORM","WIND","OFFSETS","ALLOWBLS","SIF&TEES","REDUCERS","FLANGES","EQUIPMNT","HANGERS","MISCEL_1","UNITS","COORDS"];
 pub const FAMILIES:[&str;15]=["BEND","RIGID","EXPJT","RESTRANT","DISPLMNT","FORCMNT","UNIFORM","WIND","OFFSETS","ALLOWBLS","SIF&TEES","NODENAME","REDUCERS","FLANGES","EQUIPMNT"];
 pub const WIDTH:[usize;15]=[3,1,1,24,20,20,6,1,1,26,10,1,1,12,6];
-const COUNT:[usize;15]=[6,7,8,9,10,11,12,13,14,15,16,3,4,5,19];
+const COUNT_V11:[usize;15]=[6,7,8,9,10,11,12,13,14,15,16,3,4,5,19];
+const COUNT_V14:[usize;15]=[6,7,8,9,10,11,12,13,14,15,16,3,4,5,18];
+// Native format envelope: V14 has 28 ALLOWBLS rows, 14 SIF rows (two
+// independent 7-row slots), 2 REDUCERS rows, and EQUIPMNT at CONTROL[18].
+// Read and hash the complete original block, never project to V11.
+pub const WIDTH_V14:[usize;15]=[3,1,1,24,20,20,6,1,1,28,14,1,2,12,6];
 pub const MAX_BYTES:usize=128*1024*1024;
 pub const MAX_ELEMENTS:usize=60_000;
 pub const MAX_NODE:i32=99_999_999;
@@ -66,26 +71,27 @@ pub fn parse(text:&str)->R<Source<'_>>{
  for n in ["VERSION","CONTROL","ELEMENTS","MISCEL_1","UNITS"]{if !section_map.contains_key(n){return Err(err("MISSING_SECTION",n,"required native text section absent"));}}
  let rows=|n:&str|->&[Line]{section_map.get(n).map(|&(a,b)|&ls[a..b]).unwrap_or(&[])};
  let v=rows("VERSION").first().ok_or_else(||err("VERSION","VERSION","empty version"))?;
- let vv=nums(*v,text,"VERSION")?;if vv.len()!=3||vv[0].value!=5.||vv[1].value!=11.||vv[2].value<=0.||vv[2].value.fract()!=0.||vv[2].value>100000.{return Err(err("UNSUPPORTED_PROFILE","VERSION","only observed native 5/11 neutral text supported; V14/XML/unknown HOLD"));}
- let version=[5,11,vv[2].value as i32];
- let cr=rows("CONTROL");if cr.len()!=4{return Err(err("CONTROL_ROWS","CONTROL","V11 requires four count rows"));}
+ let vv=nums(*v,text,"VERSION")?;if vv.len()!=3||vv[0].value!=5.||!matches!(vv[1].value,11.|14.)||vv[2].value<=0.||vv[2].value.fract()!=0.||vv[2].value>100000.{return Err(err("UNSUPPORTED_PROFILE","VERSION","only observed native 5/11 and 5/14 neutral text supported; XML/unknown HOLD"));}
+ let dialect=vv[1].value as i32;let version=[5,dialect,vv[2].value as i32];let widths=if dialect==14{WIDTH_V14}else{WIDTH};let count_slots=if dialect==14{COUNT_V14}else{COUNT_V11};let sif_slot=widths[10]/2;
+ let cr=rows("CONTROL");if cr.len()!=4{return Err(err("CONTROL_ROWS","CONTROL","Native V11/V14 requires four count rows"));}
  let mut ct=Vec::new();for(i,l)in cr.iter().enumerate(){let t=ints(*l,text,"CONTROL")?;if t.len()!=if i<3{6}else{1}{return Err(err("CONTROL_CARDINALITY","CONTROL","expected 6/6/6/1 lexical counts"));}ct.extend(t);}
  let counts:Vec<usize>=ct.iter().map(|x|x.value as usize).collect();
  let n=counts[0];if n==0||n>MAX_ELEMENTS{return Err(err("ELEMENT_LIMIT","CONTROL","zero or >60k elements outside admitted scope"));}
- if counts[17]!=0||counts[18]!=0{return Err(err("PROFILE_COUNT_VARIANT","CONTROL","unqualified V11 alternate counts at slots 17/18"));}
+ if dialect==11&&(counts[17]!=0||counts[18]!=0){return Err(err("PROFILE_COUNT_VARIANT","CONTROL","unqualified V11 alternate counts at slots 17/18"));}
+ if dialect==14&&counts[17]>1{return Err(err("PROFILE_COUNT_VARIANT","CONTROL","V14 IZUP must be zero (Y up) or one (Z up)"));}
  if counts[1]!=0{return Err(err("NOZZLE_LAYOUT","MISCEL_1","nozzle-bearing miscellaneous layout requires source qualification"));}
  if !rows("HANGERS").is_empty()||!rows("AUX_DATA").is_empty(){return Err(err("UNKNOWN_AUX_LAYOUT","AUX_DATA/HANGERS","nonempty opaque section requires qualification"));}
  let u=rows("UNITS");if u.len()!=28{return Err(err("UNITS_ROWS","UNITS","expected 28 rows"));}
  for(i,l)in u.iter().take(4).enumerate(){let q=nums(*l,text,"UNITS")?;if (i==0&&(q.first().map(|x|(x.value-25.4).abs()>1e-5).unwrap_or(true)))||q.len()!=if i<3{6}else{4}{return Err(err("UNITS_FIELDS","UNITS","invalid unit conversion rows"));}}
  if !matches!(u[4].content(text).trim().to_ascii_uppercase().as_str(),"METRIC"|"SI (MM)")||!u[6].content(text).trim().eq_ignore_ascii_case("mm."){return Err(err("UNSUPPORTED_UNITS","UNITS","only explicitly labelled metric mm geometry; other unit provenance HOLD"));}
- let nc=|j:usize|->usize{counts.get(COUNT[j]).copied().unwrap_or(0)};
- for j in 0..15{let expected=nc(j).checked_mul(WIDTH[j]).ok_or_else(||err("COUNT_OVERFLOW",FAMILIES[j],"count overflow"))?;if rows(FAMILIES[j]).len()!=expected{return Err(err("AUX_CARDINALITY",FAMILIES[j],format!("{} rows vs expected {}",rows(FAMILIES[j]).len(),expected)));}}
+ let nc=|j:usize|->usize{counts.get(count_slots[j]).copied().unwrap_or(0)};
+ for j in 0..15{let expected=nc(j).checked_mul(widths[j]).ok_or_else(||err("COUNT_OVERFLOW",FAMILIES[j],"count overflow"))?;if rows(FAMILIES[j]).len()!=expected{return Err(err("AUX_CARDINALITY",FAMILIES[j],format!("{} rows vs expected {}",rows(FAMILIES[j]).len(),expected)));}}
  let er=rows("ELEMENTS");if er.len()!=n*15{return Err(err("ELEMENT_CARDINALITY","ELEMENTS",format!("{} rows vs {}",er.len(),n*15)));}
  let mr=rows("MISCEL_1");let mrn=n.div_ceil(6);if mr.len()<mrn+4{return Err(err("RRMAT_ROWS","MISCEL_1","insufficient material or execution rows"));}
  let mut materials=Vec::new();let mut material_rows=Vec::new();
  for(i,l)in mr.iter().take(mrn).enumerate(){let t=nums(*l,text,"MISCEL_1")?;let exp=(n-i*6).min(6);if t.len()!=exp||t.iter().any(|x|x.value.fract()!=0.||x.value<0.||x.value>MAX_NODE as f64){return Err(err("RRMAT_CARDINALITY","MISCEL_1",format!("row {} material count/integer invalid; expected {exp}",i+1)));}material_rows.extend(std::iter::repeat_n(i,t.len()));materials.extend(t);}
  let mut elements=Vec::with_capacity(n);let mut physical=BTreeSet::new();let mut owners=Vec::new();let mut owned=BTreeSet::new();
- let aux_hashes:Vec<Vec<String>>=(0..15).map(|j|rows(FAMILIES[j]).chunks(WIDTH[j]).map(|block|sha(&text[block[0].start..block.last().unwrap().end])).collect()).collect();
+ let aux_hashes:Vec<Vec<String>>=(0..15).map(|j|rows(FAMILIES[j]).chunks(widths[j]).map(|block|sha(&text[block[0].start..block.last().unwrap().end])).collect()).collect();
  for(i,ch)in er.chunks_exact(15).enumerate(){
   let mut vals=Vec::with_capacity(53);for(j,l)in ch[..9].iter().enumerate(){let t=nums(*l,text,"ELEMENTS")?;if t.len()!=if j<8{6}else{5}{return Err(err("ELEMENT_FIELDS","ELEMENTS",format!("element {} row {} must contain exact 6/5 numeric fields",i+1,j+1)));}vals.extend(t.into_iter().map(|v|v.value));}
   let a=id(vals[0],"ELEMENTS")?;let b=id(vals[1],"ELEMENTS")?;if vals[2..5].iter().any(|x|x.abs()>1e10){return Err(err("GEOMETRY_RANGE","ELEMENTS","delta exceeds supported bounds"));}
@@ -106,7 +112,7 @@ pub fn parse(text:&str)->R<Source<'_>>{
  let known=|id:i32|physical.contains(&id)||aux_nodes.contains(&id);
  let mut refs=Vec::new();
  for (bp,blk) in rows("RESTRANT").chunks(24).enumerate(){for (slot,l) in blk.iter().step_by(4).enumerate(){let t=nums(*l,text,"RESTRANT")?;if t.len()<6{return Err(err("RESTRAINT_FIELDS","RESTRANT","restraint slot lacks NODE/CNODE"));}if let Some(n)=opt_id(t[0].value,"RESTRANT")?{refs.push(("RESTRANT",n));protected.insert(n);node_refs.push(NodeRef{family:"RESTRANT".into(),pointer:bp+1,slot:slot+1,role:"PRIMARY".into(),node:n,raw_type:Some(t[1].value),raw_stiffness:Some(t[2].value),raw_gap:Some(t[3].value),raw_friction:Some(t[4].value)});}if let Some(n)=opt_id(t[5].value,"RESTRANT")?{protected.insert(n);node_refs.push(NodeRef{family:"RESTRANT".into(),pointer:bp+1,slot:slot+1,role:"CNODE".into(),node:n,raw_type:Some(t[1].value),raw_stiffness:Some(t[2].value),raw_gap:Some(t[3].value),raw_friction:Some(t[4].value)});if !known(n){external.insert(n);}}}}
- for (sec,width,slots) in [("SIF&TEES",10,vec![0,5]),("DISPLMNT",20,vec![0,10]),("FORCMNT",20,vec![0,10]),("FLANGES",12,vec![0]),("EQUIPMNT",6,vec![0])]{for (bp,blk) in rows(sec).chunks(width).enumerate(){for (slot,&idx) in slots.iter().enumerate(){let t=nums(blk[idx],text,sec)?;if t.is_empty(){return Err(err("AUX_NODE_FIELDS",sec,"empty node field"));}if let Some(n)=opt_id(t[0].value,sec)?{refs.push((sec,n));protected.insert(n);node_refs.push(NodeRef{family:sec.into(),pointer:bp+1,slot:slot+1,role:"PRIMARY".into(),node:n,raw_type:if sec=="SIF&TEES"{t.get(1).map(|x|x.value)}else{None},raw_stiffness:None,raw_gap:None,raw_friction:None});}}}}
+ for (sec,width,slots) in [("SIF&TEES",widths[10],vec![0,sif_slot]),("DISPLMNT",20,vec![0,10]),("FORCMNT",20,vec![0,10]),("FLANGES",12,vec![0]),("EQUIPMNT",6,vec![0])]{for (bp,blk) in rows(sec).chunks(width).enumerate(){if dialect==14&&sec=="FLANGES"{issues.push(err("V14_FLANGE_NODE_LAYOUT_UNQUALIFIED",sec,format!("raw flange block {} preserved with exact IEL owner/endpoints; no node-field authority",bp+1)));continue;}for (slot,&idx) in slots.iter().enumerate(){let t=nums(blk[idx],text,sec)?;if t.is_empty(){return Err(err("AUX_NODE_FIELDS",sec,"empty node field"));}if let Some(n)=opt_id(t[0].value,sec)?{refs.push((sec,n));protected.insert(n);node_refs.push(NodeRef{family:sec.into(),pointer:bp+1,slot:slot+1,role:"PRIMARY".into(),node:n,raw_type:if sec=="SIF&TEES"{t.get(1).map(|x|x.value)}else{None},raw_stiffness:None,raw_gap:None,raw_friction:None});}}}}
  for (sec,n)in refs{if !known(n){issues.push(err("UNRESOLVED_AUX_NODE",sec,format!("node {n} has no physical/bend owner")));}}
  let mut hangers=Vec::new();let tail=&mr[mrn..];if counts[2]>0{
   if counts[2]>6||tail.len()<7{return Err(err("HANGER_LAYOUT","MISCEL_1","only observed single packed IHGRNODE row layout admitted"));}
@@ -116,6 +122,6 @@ pub fn parse(text:&str)->R<Source<'_>>{
  // Preserve unparsed fields as opaque. No destructive write of any other auxiliary family.
  for n in seeds.keys(){protected.insert(*n);}
  let aux_counts=BTreeMap::from_iter((0..15).map(|j|(FAMILIES[j].into(),nc(j))));
- let header=SourceHeader{version,profile:"V11_NATIVE_BOUNDED".into(),length_unit:"mm".into(),elements:n,coordinate_seeds:seeds.len(),referenced_keys:owned.len(),owner_occurrences:owners.len(),auxiliary_counts:aux_counts,hanger_nodes:hangers};
+ let header=SourceHeader{version,profile:format!("V{}_NATIVE_BOUNDED",dialect),length_unit:"mm".into(),elements:n,coordinate_seeds:seeds.len(),referenced_keys:owned.len(),owner_occurrences:owners.len(),auxiliary_counts:aux_counts,hanger_nodes:hangers};
  Ok(Source{text,lines:ls,sections:section_map,elements,seeds,owners,protected,node_refs,external_cnodes:external,issues,header,control_token:ct[0].clone(),material_tokens:materials,material_rows,counts})
 }

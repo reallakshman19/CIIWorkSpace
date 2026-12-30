@@ -44,10 +44,10 @@ function topoInspection(text,options){
 }
 async function validate(text,options){
  const sourceSha=await shaText(text),native=inspectNativeProfile(text,{frameTol:options.frame_tolerance_mm??.1});let topo=null,legacy=null,internalAdapter=null;
- if(native.profile==='V11'&&native.ok&&native.geometryOk){await needTopo();topo=topoInspection(text,options);}
+ if(native.ok&&(native.profile==='V14'||native.profile==='V11'&&native.geometryOk)){await needTopo();topo=topoInspection(text,options);}
  if(native.ok&&native.geometryOk){try{await needDiff();const v=legacyDiffView(text,native);legacy=validate_cii_auto(v.text);internalAdapter={originalSha:sourceSha,viewSha:await shaText(v.text),changed:v.changed,originalControl:v.originalControl,nativeOrientation:v.nativeOrientation,reason:v.reason}}catch(e){legacy={ok:false,issues:[{message:String(e)}]}}}
- const topoGate=topo?.topology_review?.gate??'NOT_EVALUATED_NATIVE_V14_REQUIRES_EXPLICIT_PREPARATION_CONVERSION';
- return {sourceSha,native,topo,legacyValidation:legacy,internalAdapter,topologyGate:topoGate,engineeringHold:!native.ok||!native.geometryOk||topoGate!=='TOPOFIX_CHECKS_PASS'||legacy?.ok!==true,scope:native.profile==='V14'?'Native geometry/structure intake; explicit converter for V11 repair':'V11 frozen TopoFix + independent native admission'};
+ const topoGate=topo?.topology_review?.gate??'NOT_EVALUATED_NATIVE_SOURCE_GEOMETRY';
+ return {sourceSha,native,topo,legacyValidation:legacy,internalAdapter,topologyGate:topoGate,engineeringHold:!native.ok||!native.geometryOk||topoGate!=='TOPOFIX_CHECKS_PASS'||legacy?.ok!==true,scope:native.profile==='V14'?'Native V14 TopoFix + independent native admission; unchanged source dialect':'Native V11 TopoFix + independent native admission'};
 }
 async function compareA(textA,textB,options){
  const a=inspectNativeProfile(textA,{frameTol:options.frameTol??.1}),b=inspectNativeProfile(textB,{frameTol:options.frameTol??.1}),sourceSha=await shaText(textA),targetSha=await shaText(textB);
