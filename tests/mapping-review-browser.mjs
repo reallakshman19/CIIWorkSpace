@@ -34,7 +34,7 @@ try{
  await page.locator('#confirmCandidates').click();await wait('Method C review complete');
  const mapped=await download('#exportC');const count=mapped.pairs.length;assert.ok(count>20&&count<=40);assert.equal(new Set(mapped.pairs.map(p=>p.nodeA)).size,count);assert.equal(new Set(mapped.pairs.map(p=>p.nodeB)).size,count);
  const review=page.locator('[data-review-scope="compare"]');await review.getByRole('button',{name:'Pop out review'}).click();assert.equal(await review.evaluate(e=>getComputedStyle(e).position),'fixed');assert.equal(await review.evaluate(e=>getComputedStyle(e).resize),'both');
- const ref=review.locator('[data-issue-ref]').first();if(await ref.count()){await ref.click();assert.ok(await page.locator('#canA').evaluate(e=>e._workbenchCanvas.selected.length)||await page.locator('#canB').evaluate(e=>e._workbenchCanvas.selected.length));}
+ const ref=review.locator('[data-issue-ref]').filter({hasText:/^[AB]: (node|element) /}).first();assert.ok(await ref.count(),'warning must expose an exact sided physical ref');const label=await ref.innerText();const m=label.match(/^([AB]): (node|element) (.+)$/);assert.ok(m);await ref.click();assert.ok(await page.locator('#can'+m[1]).evaluate((e,{side,kind,id})=>e._workbenchCanvas.selected.some(x=>x.side===side&&x.kind===kind&&String(x.id)===id),{side:m[1],kind:m[2],id:m[3]}));
  await review.getByRole('button',{name:'Dock review'}).click();
  await page.locator('[data-tab="transfer"]').click();await page.locator('#trMethod').selectOption('C');await page.locator('#trSelectAll').click();
  await page.waitForFunction(n=>Number(document.querySelector('#trLinks').dataset.visibleConfirmed)>0&&document.querySelector('#main').textContent.includes(n+' explicitly selected'),count);

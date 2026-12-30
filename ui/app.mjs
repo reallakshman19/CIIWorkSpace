@@ -455,7 +455,7 @@ function compare(){
  if(method==='A')wireA(pair,a);
  if(method==='C')wireC(pair,c);
  if(method==='R')wireR(pair,a,c,rec);
- const current=method==='A'?a:method==='C'?c:rec;if(current)renderReviewPanel($('commonCompareReview'),adaptReview('compare',current),{floating: floatingReview,onFloatingChange:v=>floatingReview=v,onSelect:ref=>{const canvas=$(method==='C'?'can'+ref.side:'overlay')?._workbenchCanvas;if(canvas&&ref.side){canvas.selected=[{side:ref.side,kind:ref.kind,id:ref.id}];canvas.focusSelection();canvas.canvas.scrollIntoView({block:'nearest'});}}});
+ const current=method==='A'?a:method==='C'?c:rec;if(current)renderReviewPanel($('commonCompareReview'),adaptReview('compare',current),{floating: floatingReview,onFloatingChange:v=>floatingReview=v,onSelect:ref=>{const canvas=$(method==='C'?'can'+ref.side:'overlay')?._workbenchCanvas;if(canvas&&['A','B'].includes(ref.side)&&['node','element'].includes(ref.kind)){const exists=ref.kind==='node'?canvas.points.some(p=>p.side===ref.side&&String(p.node)===ref.id):canvas.lines.some(l=>l.side===ref.side&&String(l.index)===ref.id);if(!exists){status('Referenced physical object is not visible in the current comparison scope','hold');return;}canvas.selected=[{side:ref.side,kind:ref.kind,id:ref.kind==='element'?Number(ref.id):ref.id}];canvas.focusSelection();canvas.canvas.scrollIntoView({block:'nearest'});}else status('Warning has no qualified physical canvas reference','hold');}});
 }
 
 function table(headers,rows,opts={}){return renderTable(headers,rows,opts)}

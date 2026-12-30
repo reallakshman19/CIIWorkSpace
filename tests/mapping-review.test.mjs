@@ -41,3 +41,14 @@ test('Pinned S1/T benchmark matching 57 and 1619 nodes: two reviewed anchors, 41
  const reversed=await run('compareC',{a,b,options:{anchors:[...anchors].reverse(),pairs,tolerance:{x:100,y:100,z:100}}});
  assert.equal(reversed.error,undefined);assert.match(reversed.receipt.transform.status,/TWIST_UNDETERMINED/);assert.equal(reversed.receipt.candidates.counts.COORDINATE_NEAR_CANDIDATE,42);
 });
+
+test('compare warning references retain exact A/B attachment and member authority',async()=>{
+ const {normalizeIssue}=await import('../core/review-contract.mjs');
+ const a=normalizeIssue('compare',{kind:'UNMAPPED_ATTACHMENT_A',node:'4960'});
+ assert.deepEqual(a.refs.map(({side,kind,id})=>({side,kind,id})),[{side:'A',kind:'node',id:'4960'}]);
+ const b=normalizeIssue('compare',{kind:'UNMAPPED_ATTACHMENT_B',node:'1060'});
+ assert.deepEqual(b.refs.map(r=>r.side),['B']);
+ const e=normalizeIssue('compare',{kind:'MEMBER_CORRESPONDENCE_UNASSESSED',elementA:0,elementB:17});
+ assert.deepEqual(e.refs.map(({side,kind,id})=>({side,kind,id})),[{side:'A',kind:'element',id:'0'},{side:'B',kind:'element',id:'17'}]);
+ assert.equal(normalizeIssue('compare',{kind:'UNQUALIFIED',node:'1060'}).refs[0].side,undefined);
+});
