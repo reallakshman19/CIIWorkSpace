@@ -127,7 +127,7 @@ function registry(){
 const portInstances=new Map();
 async function showPort(key){
  const root=$('portWorkspace');
- for(const x of root.children)x.hidden=x.dataset.port!==key;
+ for(const x of root.children){x.hidden=x.dataset.port!==key;portInstances.get(x.dataset.port)?.lifecycle?.setVisible?.(!x.hidden);}
  let slot=portInstances.get(key);
  if(slot){await slot.ready;return slot;}
  const port=PORTS[key];if(!port)throw Error('Unknown native utility');
@@ -140,7 +140,8 @@ async function showPort(key){
   try{
    const module=await port.load();if(typeof module.mount!=='function')throw Error('Native module entry point missing');
    slot.module=module;panel.innerHTML='';
-   await module.mount(panel,{download,status,onUseXml:(data,name,options)=>usePortArtifact('xml',data,name,options),onUseCii:(data,name,options)=>usePortArtifact('cii',data,name,options),onUseUxml:(data,name,options)=>usePortArtifact('uxml',data,name,options)});
+   slot.lifecycle=await module.mount(panel,{download,status,onUseXml:(data,name,options)=>usePortArtifact('xml',data,name,options),onUseCii:(data,name,options)=>usePortArtifact('cii',data,name,options),onUseUxml:(data,name,options)=>usePortArtifact('uxml',data,name,options)});
+   slot.lifecycle?.setVisible?.(tab===key);
    return slot;
   }catch(e){panel.innerHTML='<h2>'+esc(port.label)+'</h2><p class="callout">Could not mount this native module: '+esc(e.message??String(e))+'</p>';portInstances.delete(key);throw e;}
  })();
@@ -178,7 +179,7 @@ function render(){
  });
  const isPort=Object.hasOwn(PORTS,tab);
  $('main').hidden=isPort; $('portWorkspace').hidden=!isPort; $('registry').hidden=isPort;
- if(!isPort)registry();
+ if(!isPort){for(const slot of portInstances.values())slot.lifecycle?.setVisible?.(false);registry();}
  document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
  if(isPort){showPort(tab).catch(e=>status(e.message??String(e),'error'));return;}
  if(tab==='prepare')prepare();
