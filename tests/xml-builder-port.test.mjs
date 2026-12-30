@@ -114,7 +114,7 @@ test('XB03 rich sample independently verifies 18 source stations, 16 member vect
  const {RICH_SAMPLE}=await import('../ports/xml-builder/samples.mjs');const {convertRoute,fromUxmlXml}=await import('../ports/converters/core.mjs');
  const r=buildXmlBuilder(RICH_SAMPLE);
  assert.deepEqual(r.summary,{branches:2,nodes:18,restraints:10,dtxr:5,missingPos:0});assert.deepEqual(r.hold,[]);assert.deepEqual(r.uxmlHold,[]);
- assert.equal(r.inputDiagnostics.elementCount,16);assert.equal(r.inputDiagnostics.rigidCount,5);assert.equal(r.inputDiagnostics.supportSlots,10);
+ assert.equal(r.inputDiagnostics.elementCount,16);assert.equal(r.inputDiagnostics.rigidCount,5);assert.equal(r.inputDiagnostics.supportSlots,10);const ports=buildBuilderTopologyModel(r.psiXmlText,'100');assert.equal(ports.topology.components.length,16);assert.equal(ports.topology.edges.length,14);
  const expected=[];for(const line of RICH_SAMPLE.coordinateRows.split('\n').slice(1)){const [branch,id,...xyz]=line.split('\t');expected.push({branch,id,xyz:xyz.map(Number)})}
  const known=new Map(expected.map(x=>[x.id,x]));const pairs=expected.slice(1).flatMap((x,i)=>expected[i].branch===x.branch?[[expected[i].id,x.id]]:[]);
  assert.deepEqual(r.canvasModel.native.elements.map(x=>[x.from,x.to]),pairs);
