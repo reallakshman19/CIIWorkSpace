@@ -1,4 +1,5 @@
 import {guardNewReducerPostimage} from '../core/reducer-write-guard.mjs';
+import {buildFrictionPostimage} from '../core/restraint-transfer-postimage.mjs';
 import {createWorkerTransferAuthority} from '../core/transfer-preview.mjs';
 const mappingAuthority=createWorkerTransferAuthority();
 import {batchTopologyPreview} from '../core/batch-topology-preview.mjs';
@@ -105,6 +106,7 @@ self.onmessage=async({data:m})=>{try{if(m.kind==='invalidate_mapping'){mappingAu
  case 'delete_preview':{const base=diagnose(m.text,options),t=topologyReview(base,m.text,options);if(!permittedNativeActions(base,t).some(a=>a.id===m.actionId))throw Error('Deletion gated');const p=preview_cii_action(m.text,JSON.stringify(options),m.actionId);receipt=p;break}
  case 'delete_apply':{const base=diagnose(m.text,options),t=topologyReview(base,m.text,options);if(!permittedNativeActions(base,t).some(a=>a.id===m.actionId))throw Error('Deletion gated');receipt=apply_cii_action(m.text,JSON.stringify(options),m.actionId,m.previewSha,m.explicit===true);break};
  case 'closure':receipt=previewLoopClosure(diagnose(m.text,options),m.text,options,m.closureOptions,m.explicit===true);break;
+ case 'restraint_review_copy':{const request=structuredClone(m.reviewCopy),result=await mappingAuthority.build(m.a,m.b,options);receipt=await buildFrictionPostimage(m.a,m.b,result.receipt,request);deliveryToken=result.token;break;}
  case 'transfer_preview':{const result=await mappingAuthority.build(m.a,m.b,options);receipt=result.receipt;deliveryToken=result.token;break;}
  case 'compareA':{mappingAuthority.invalidate('A');const epoch=mappingAuthority.epoch('A');receipt=await compareA(m.a,m.b,options);deliveryToken=await mappingAuthority.remember(receipt,epoch);break;}
  case 'compareC':{mappingAuthority.invalidate('C');const epoch=mappingAuthority.epoch('C');receipt=await compareC(m.a,m.b,options);deliveryToken=await mappingAuthority.remember(receipt,epoch);break;}
