@@ -10,7 +10,8 @@ export const sha=async text=>Array.from(new Uint8Array(await crypto.subtle.diges
 const known=new Set(['Components','Anchors','Ports','Segments','Supports','Pipelines']);
 const metadataNames=new Set(['Header','Units','Adapter']),inventoryNames=new Set(['Sources','Mappings',...known,'TopologyHints','RayEvidence','LossContract','Diagnostics']),reserved=new Set([...metadataNames,...inventoryNames]);
 const localName=n=>n.name.split(':').at(-1),canonicalName=(n,name)=>n.name===name&&n.uri==='';
-const canonicalData=n=>n.uri===''&&Object.keys(n.attributes).length===1&&Object.hasOwn(n.attributes,'data')&&!n.children.length&&!n.text.trim();
+const xmlWhitespace=text=>/^[ \t\r\n]*$/.test(text);
+const canonicalData=n=>n.uri===''&&Object.keys(n.attributes).length===1&&Object.hasOwn(n.attributes,'data')&&!n.children.length&&xmlWhitespace(n.text);
 const distance=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]));
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 function validateXmlEnvelope(text){
@@ -28,7 +29,7 @@ export async function discover(bytes,name='model.uxml'){
  // unknown root data, mixed (including non-XML-whitespace) root text, and
  // unsupported profile cannot claim authored engineering custody.
  const rootData=Object.keys(root.attributes).filter(k=>k!=='xmlns'&&!k.startsWith('xmlns:'));
- const canonicalRoot=root.uri===''&&/^[ \t\r\n]*$/.test(root.text)&&rootData.length===2&&rootData.every(k=>k==='schemaVersion'||k==='profile')&&root.attributes.schemaVersion==='uxml-topology-v1'&&root.attributes.profile==='UXML-TOPOLOGY-FULL';
+ const canonicalRoot=root.uri===''&&xmlWhitespace(root.text)&&rootData.length===2&&rootData.every(k=>k==='schemaVersion'||k==='profile')&&root.attributes.schemaVersion==='uxml-topology-v1'&&root.attributes.profile==='UXML-TOPOLOGY-FULL';
  let authorityValid=canonicalRoot;
  if(!canonicalRoot)warnings.push('Noncanonical root envelope or root metadata; review only');
  for(const name of metadataNames){const matches=root.children.filter(n=>localName(n)===name),n=matches[0];
@@ -53,14 +54,14 @@ export async function discover(bytes,name='model.uxml'){
   const value=Object.create(null);for(const [k,v] of Object.entries(node.attributes)){if(k!=='data')value['@'+k]=v;}
   const childCounts=new Map();for(const c of node.children)childCounts.set(c.name,(childCounts.get(c.name)??0)+1);
   for(const c of node.children)if(!c.children.length&&childCounts.get(c.name)===1)value[c.name]=c.text;
-  if(node.text.trim())value['#text']=node.text;
+  if(!xmlWhitespace(node.text))value['#text']=node.text;
   if(Object.keys(value).length)add(node,path,collection,jsonFields(JSON.stringify(value)),false);
   for(const c of node.children)if(c.children.length||Object.keys(c.attributes).length||childCounts.get(c.name)>1)visit(c,path+'/'+c.name,collection,false);
  }
  function visit(node,path,collection,canonical){
   if(Object.hasOwn(node.attributes,'data')){
    const parsed=jsonFields(node.attributes.data);
-   if(node.children.length||node.text.trim())throw Error('Ambiguous JSON object mixed markup at '+path);
+   if(node.children.length||!xmlWhitespace(node.text))throw Error('Ambiguous JSON object mixed markup at '+path);
    add(node,path,collection,parsed,canonical&&node.uri===''&&node.name==='Item'&&Object.keys(node.attributes).length===1&&/^<Item\s+data="[^"]*"\s*\/>$/.test(text.slice(node.start,node.end)));
   }else generic(node,path,collection);
  }
@@ -69,12 +70,12 @@ export async function discover(bytes,name='model.uxml'){
   if(sections.has(local)){warnings.push('Repeated section '+local+'; review only');authorityValid=false;}
   sections.add(local);
   if(reserved.has(local)&&!canonicalName(section,local)){warnings.push('Foreign namespace cannot confer '+local+' authority; review only');authorityValid=false;}
-  if(inventoryNames.has(local)&&(!canonicalName(section,local)||Object.keys(section.attributes).length||section.text.trim()||section.children.some(n=>!canonicalName(n,'Item')||!canonicalData(n)))){warnings.push('Noncanonical inventory '+local+'; review only');authorityValid=false;}
+  if(inventoryNames.has(local)&&(!canonicalName(section,local)||Object.keys(section.attributes).length||!xmlWhitespace(section.text)||section.children.some(n=>!canonicalName(n,'Item')||!canonicalData(n)))){warnings.push('Noncanonical inventory '+local+'; review only');authorityValid=false;}
   if(native&&known.has(section.name)&&!section.children.every(c=>c.name==='Item'))warnings.push('Noncanonical collection '+section.name+'; review only');
   if(section.children.length&&section.children.every(n=>Object.hasOwn(n.attributes,'data'))){for(const n of section.children)visit(n,'/UXML/'+section.name+'/'+n.name,section.name,native&&section.uri===''&&known.has(section.name));}
   else visit(section,'/UXML/'+section.name,section.name,false);
  }
- const nativeSource=rootData.some(k=>/(?:source|native|custody|cii|provenance|origin|record|pointer)/i.test(k.split(':').at(-1)))||root.children.some(n=>['Sources','Mappings','LossContract','Diagnostics','TopologyHints','RayEvidence'].includes(localName(n))&&(n.children.length||Object.keys(n.attributes).length>0||n.text.trim()));
+ const nativeSource=rootData.some(k=>/(?:source|native|custody|cii|provenance|origin|record|pointer)/i.test(k.split(':').at(-1)))||root.children.some(n=>['Sources','Mappings','LossContract','Diagnostics','TopologyHints','RayEvidence'].includes(localName(n))&&(n.children.length||Object.keys(n.attributes).length>0||!xmlWhitespace(n.text)));
  const unit=authorityValid?authorityMetadata.units?.coordinates??null:null;
  // Export scope intentionally limited to authored, canonical metadata; unknown fields retained byte-wise.
  const canonicalModel=native&&authorityValid&&!warnings.length&&root.children.filter(n=>n.name==='Sources').length===1&&root.children.filter(n=>n.name==='Mappings').length===1&&root.children.every(n=>['Header','Units','Adapter','Sources','Mappings','Pipelines','Components','Anchors','Ports','Segments','Supports','TopologyHints','RayEvidence','LossContract','Diagnostics'].includes(n.name));

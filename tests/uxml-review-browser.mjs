@@ -1,3 +1,4 @@
+import {replayR4} from './uxml-r4-browser-replay.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
@@ -62,6 +63,12 @@ try{
  const incoming=fromUxmlXml(sampleUxml('A'));incoming.segments.push({...structuredClone(incoming.segments[0]),id:'A-orphan-native',sourceRefs:[{sourceId:'cii-native-index',recordId:'E1'}]});
  const withMutation=change=>{const g=fromUxmlXml(sampleUxml('A'));change(g);return toUxmlXml(g)};
  const fresh=[
+  ['inventory-nbsp',sampleUxml('A').replace('<Sources>','<Sources>&#160;')],
+  ['structured-provenance',withMutation(g=>g.segments[0].provenance={format:'CAESAR II native CII',record:7})],
+  ['header-coupling',withMutation(g=>g.header.additionalRestraints=[{supportAnchorId:'A-NR',cnode:'REMOTE',type:14}])],
+  ['adapter-coupling',withMutation(g=>g.adapter.cnode='A-NR')],
+  ['station-precision',sampleUxml('A').split('\n').map(l=>l.includes('&quot;id&quot;:&quot;A-NR&quot;')?l.replace('&quot;x&quot;:500','&quot;x&quot;:500.0000010000000000001'):l).join('\n')],
+
   ['root-mixed',sampleUxml('A').replace(/(<UXML[^>]*>)/,'$1\nUNQUALIFIED CUSTODY\n')],
   ['root-native',sampleUxml('A').replace('<UXML ','<UXML sourceFormat="CAESAR II native CII" ')],
   ['segment-cnode',withMutation(g=>g.segments[0].cnode='REMOTE')],
@@ -79,15 +86,16 @@ try{
   await panel.locator('tbody tr').filter({hasText:'REVIEW_ONLY'}).waitFor();assert.ok(await panel.locator('.ux-row').isDisabled());await id(panel,'all').click();await id(panel,'ack').check();assert.ok(await id(panel,'copy').isDisabled());assert.equal(await id(panel,'download').count(),0);
  }
  // Actual process-field UI denial for both numeric catalogue lexical forms.
- for(const token of ['1.'+'0'.repeat(128)+'1','0e999999']){
+ for(const token of ['1.'+'0'.repeat(128)+'1','0e999999','ARRAY-CONTAINER','STRING-CONTAINER']){
   await page.locator('[data-tab="uxml-compare"]').click();panel=page.locator('[data-port="uxml-compare"]');await id(panel,'sample').click();await panel.getByText('Sample-A.uxml',{exact:false}).waitFor();await panel.getByText('Sample-B.uxml',{exact:false}).waitFor();
-  const xml=withMutation(g=>g.components[0].rawAttributes['CATALOGUE-FIELD-SOURCES']='{"wallThicknessMm":{"sourceValue":'+token+'}}');
+  const xml=withMutation(g=>{const marker={'CATALOGUE-FIELD-SOURCES':{'TEMPERATURE-1':{sourceValue:100}}};if(token==='ARRAY-CONTAINER')g.components[0].rawAttributes=[marker];else if(token==='STRING-CONTAINER')g.components[0].rawAttributes=JSON.stringify(marker);else g.components[0].rawAttributes['CATALOGUE-FIELD-SOURCES']='{"wallThicknessMm":{"sourceValue":'+token+'}}'});
   await id(panel,'fileA').setInputFiles({name:'catalogue-bad.uxml',mimeType:'application/xml',buffer:Buffer.from(xml)});await panel.getByText('catalogue-bad.uxml',{exact:false}).waitFor();
   await panel.locator('[data-stage="types"]').click();await endpoint('A','· PIPE (3)').click();await endpoint('B','· PIPE (3)').click();
   await panel.locator('[data-stage="geometry"]').click();await id(panel,'objA').selectOption({label:'A-C1'});await id(panel,'objB').selectOption({label:'B-C1'});await id(panel,'pair').click();
   await panel.locator('[data-stage="fields"]').click();await endpoint('A','/derived/engineeringAttributes/TEMPERATURE-1').click();await endpoint('B','/derived/engineeringAttributes/TEMPERATURE-1').click();
   await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');await id(panel,'generate').click();await panel.getByRole('cell',{name:/^ENGINEERING_AUTHORITY_REVIEW/}).waitFor();await id(panel,'all').click();await id(panel,'ack').check();assert.ok(await id(panel,'copy').isDisabled());assert.equal(await id(panel,'download').count(),0);
  }
+ await replayR4(page,18);
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log(JSON.stringify({status:'PASS',typeConnector:true,geometryConnectorZoom:true,fieldConnector:true,actualDownload:true,actualSupportLawCopy:true,exactUndo:true,staleInvalidation:true,malformedXmlIntakeDenied:true,heldProvenanceCopyDenied:true,residualAuthorityCopyDenied:true,external,errors}));
 
 }finally{await browser?.close();server.kill()}
