@@ -44,7 +44,7 @@ try{
  assert.equal(createHash('sha256').update(await fs.readFile(await(await od).path())).digest('hex'),receipt.inputSha256);
  await page.locator('#nav [data-tab="xml-builder"]').click();const xb=page.locator('.native-port[data-port="xml-builder"]');await xb.locator('[data-xb-sampleall]').click();await xb.locator('[data-tab="weightRows"]').click();
  await xb.locator('[data-xb-table]').fill(SAMPLE.weightRows.replace('\t110\tPIPE\t','\t110\tBEND\t'));
- await xb.locator('[data-tab="build"]').click();assert.equal(await xb.locator('[data-xb-radius]').inputValue(),'1.5');await xb.locator('[data-xb-build]').click();
+ await xb.locator('[data-tab="build"]').click();assert.equal(await xb.locator('[data-xb-radius]').inputValue(),'1.5');await xb.locator('[data-xb-build]').click();await xb.locator('[data-xb-pane="review"]').click();
  await xb.locator('[data-review-scope="xml-builder"]').waitFor();assert.match(await xb.locator('[data-review-scope="xml-builder"]').innerText(),/1.5D/);
  assert.equal(await xb.locator('[data-xb-dl="xml"]').isEnabled(),true);assert.equal(await xb.locator('[data-xb-dl="inputxml"]').isDisabled(),true);
  const sd=page.waitForEvent('download');await xb.locator('[data-xb-source]').click();const draft=JSON.parse(await fs.readFile(await(await sd).path(),'utf8'));assert.match(draft.tables.weightRows,/BEND/);

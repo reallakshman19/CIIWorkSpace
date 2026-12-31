@@ -13,9 +13,17 @@ const ALIAS = {
 function key(v){return String(v??'').trim().toLowerCase().replace(/[_\-.]+/g,' ').replace(/\s+/g,' ')}
 function split(line){
   if(line.includes('\t')) return line.split('\t');
-  const out=[]; let cur='', q=false;
-  for(let i=0;i<line.length;i++){const ch=line[i]; if(ch==='"'){if(q&&line[i+1]==='"'){cur+='"';i++;continue}q=!q; continue} if(ch===','&&!q){out.push(cur); cur=''; continue} cur+=ch; } if(q)throw Error('Unbalanced CSV quote; use TSV or a quoted field.');
-  out.push(cur); return out;
+  const out=[];let cur='',state='start';
+  for(let i=0;i<line.length;i++){
+    const ch=line[i];
+    if(state==='quoted'){if(ch==='"'){if(line[i+1]==='"'){cur+='"';i++;}else state='closed';}else cur+=ch;continue;}
+    if(ch===','){out.push(cur);cur='';state='start';continue;}
+    if(state==='closed'){if(ch===' ')continue;throw Error('Unexpected character after quoted CSV field');}
+    if(ch==='"'){if(state!=='start'||cur.trim())throw Error('Quote in unquoted CSV field');cur='';state='quoted';continue;}
+    cur+=ch;if(ch!==' ')state='plain';
+  }
+  if(state==='quoted')throw Error('Unbalanced CSV quote; use TSV or a quoted field.');
+  out.push(cur);return out;
 }
 function canonical(header){
   const h=key(header);
@@ -23,10 +31,11 @@ function canonical(header){
   return h.replace(/[^a-z0-9]+(.)/g,(_,c)=>c.toUpperCase()).replace(/[^a-zA-Z0-9]/g,'');
 }
 export function parseCustomInputTable(text,{defaultHeaders=[]}={}){
+  if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(String(text||'')))throw Error('Illegal XML control character in source table');
   const lines=String(text||'').split(/\r?\n/).filter(l=>l.trim());
   if(!lines.length) return [];
   const first=split(lines[0]).map(s=>s.trim());
-  const hasHeader=first.some(c=>Object.values(ALIAS).flat().map(key).includes(key(c)));
+  const recognized=first.map(canonical);const hasHeader=recognized.includes('branchName')&&(recognized.includes('nodeNumber')||recognized.filter((c,i)=>Object.hasOwn(ALIAS,c)&&i>0).length>=2);
   const headers=(hasHeader?first:defaultHeaders).map(h=>key(h)==='type'&&defaultHeaders.includes('restraintType')?'restraintType':canonical(h));
   if(new Set(headers).size!==headers.length)throw Error('Duplicate or ambiguous table headings');
   const data=hasHeader?lines.slice(1):lines;

@@ -177,7 +177,7 @@ function fluidDensityForInputXml(value) {
 }
 function pressureValue(raw) {
   const n = Number(raw);
-  if (!text(raw) || !Number.isFinite(n) || Math.abs(n + 100000) < 1e-9 || Math.abs(n) < 1e-12) return SENTINEL;
+  if (!text(raw) || !Number.isFinite(n) || Math.abs(n + 100000) < 1e-9) return SENTINEL;
   return n;
 }
 function temperatureValue(raw) {
@@ -253,7 +253,7 @@ function attrsToText(attrs) {
 }
 function rigidWeight(row) {
   const weight = Number(row?.weight);
-  return Number.isFinite(weight) && weight > 0 ? weight * 10 : SENTINEL;
+  return text(row?.weight) && Number.isFinite(weight) && weight >= 0 ? weight * 9.80665 : SENTINEL;
 }
 function emitSifSlots(node, typeCode) {
   return [
@@ -310,8 +310,8 @@ function elementSideLoadBlock(element) {
   for (const [key, value] of Object.entries(fields)) if (text(value)) lines.push(`${key}=${value}`);
   return lines.join('\n');
 }
-function parseNodeXml(xmlText) {
-  const doc = new DOMParser().parseFromString(text(xmlText), 'application/xml');
+function parseNodeXml(xmlText, generatedTree) {
+  const doc = generatedTree ?? new DOMParser().parseFromString(text(xmlText), 'application/xml');
   if (doc.getElementsByTagName?.('parsererror')?.length) throw new Error('Node XML parse failed.');
   const branchEls = findChildren(doc, 'Branch');
   const branches = branchEls.map((branchEl, branchIndex) => {
@@ -709,7 +709,7 @@ function createSummary(elements, diagnostics) {
   };
 }
 export function buildInputXmlFromNodeXml(xmlText, options = {}) {
-  const parsed = parseNodeXml(xmlText);
+  const parsed = parseNodeXml(xmlText, options.generatedTree);
   const { elements, diagnostics } = buildElements(parsed.branches, options);
   const coreInputXmlText = createCoreInputXml(elements, options);
   const elementSideLoadText = elements.map(elementSideLoadBlock).join('\n\n');

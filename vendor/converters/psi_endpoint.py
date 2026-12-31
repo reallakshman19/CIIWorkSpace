@@ -6,6 +6,7 @@ Temporary files are scoped to a private per-request directory and removed.
 """
 from pathlib import Path
 import hashlib, re, subprocess, sys, tempfile, os, xml.etree.ElementTree as ET
+from provenance_policy import assert_not_builder
 
 BASE=Path(__file__).resolve().parent
 WRITER=BASE/'converters'/'scripts'/'xml_to_cii2019_contracted_direction.py'
@@ -33,6 +34,8 @@ def convert_psi_request(q):
     root=ET.fromstring(raw)
     if root.tag not in NAMESPACES:
         raise ValueError('Expected verified PSI116 PipeStressExport envelope')
+    # Shared canonical codepoint policy, parsed XML simple-content markers.
+    assert_not_builder(root)
     # Writer uses the same explicit profile as the pinned app round-trip tests:
     # first coordinate point and original XML-generated rigid weight authority.
     with tempfile.TemporaryDirectory(prefix='cii-workbench-psi-') as tmp:
