@@ -1,0 +1,45 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {discover} from '../ports/uxml-review/core.mjs';
+import {intervalReview} from '../ports/uxml-review/intervals.mjs';
+import {toUxmlXml} from '../vendor/converters/converters/uxml-cii/uxml-writer.js';
+function graph(prefix,split,opts={}){
+ const o={units:{coordinates:'MM'},components:[],anchors:[],ports:[],segments:[]};
+ const add=(n,x,y,owner)=>o.anchors.push({id:prefix+n,componentId:prefix+owner,point:{x:x+(prefix==='B'?100:0),y:y+(prefix==='B'?20:0),z:0}});
+ const pipe=(n,start,end,from,to)=>{const c=prefix+n,seg=c+':S';add(from,start,0,n);add(to,end,0,n);o.components.push({id:c,type:'PIPE',anchorIds:[prefix+from,prefix+to],segmentIds:[seg],portIds:[c+':P1',c+':P2'],derived:{engineeringGeometry:{odMm:114.3,wallThicknessMm:6.02}}});o.segments.push({id:seg,componentId:c,type:'PIPE_AXIS',startAnchorId:prefix+from,endAnchorId:prefix+to});o.ports.push({id:c+':P1',componentId:c,anchorId:prefix+from,connectsTo:'ENDPOINT'},{id:c+':P2',componentId:c,anchorId:prefix+to,connectsTo:'ENDPOINT'})};
+ if(!split)pipe('L',0,1000,'start','end');else{pipe('L',0,500,'start','m1');pipe('R',500,1000,'m2','end');if(!opts.disconnect){o.ports[1].connectsTo=prefix+'R:P1';o.ports[2].connectsTo=prefix+'L:P2';}}
+ add('third',0,100,'control');if(opts.overlap)pipe('X',0,500,'x1','x2');
+ if(opts.section)o.components[1].derived.engineeringGeometry.wallThicknessMm=4;
+ if(opts.wrongPort)o.ports[2].connectsTo='ENDPOINT';
+ return o;
+}
+async function run(options={}){
+ const A=await discover(toUxmlXml(graph('A',false))),B=await discover(toUxmlXml(graph('B',true,options)));
+ const pairs=['start','end','third'].map(n=>({source:[...A.objects.values()].find(o=>o.id==='A'+n).key,target:[...B.objects.values()].find(o=>o.id==='B'+n).key}));
+ return {A,B,pairs,result:intervalReview(A,B,pairs,pairs,.001)};
+}
+test('Explicit reciprocal pipe ports establish 1:N coverage with signed station ranges; no transfer authority',async()=>{
+ const {result}=await run();assert.equal(result.authority,'READ_ONLY_NO_TRANSFER');const row=result.rows[0];assert.equal(row.status,'SPLIT_COVERAGE_REVIEW');assert.equal(row.covers.length,2);assert.ok(Math.abs(row.coveredMm-1000)<1e-6);assert.ok(Math.abs(row.covers[0].toMm-500)<1e-6);assert.equal(row.covers[1].orientation,'FORWARD');
+});
+test('Coincident but disconnected endpoints and asymmetric ports do not imply connectivity',async()=>{
+ for(const opts of [{disconnect:true},{wrongPort:true}]){const {result}=await run(opts);assert.equal(result.rows[0].status,'INCOMPLETE_OR_DISCONNECTED');assert.equal(result.rows[0].covers.length,1);}
+});
+test('Section differences remain review evidence, registration requires current reviewed anchors',async()=>{
+ const {A,B,pairs,result}=await run({section:true});assert.equal(result.rows[0].status,'SECTION_CHANGED_REVIEW');
+ assert.throws(()=>intervalReview(A,B,pairs.slice(0,2),pairs,.001),/not in reviewed/);
+ assert.throws(()=>intervalReview(A,B,pairs,pairs.slice(0,2),.001),/registration/);
+});
+test('Reverse direction does not invent intermediate source mapping',async()=>{
+ const {A,B,pairs}=await run();const reverse=intervalReview(A,B,pairs,pairs,.001,'B→A');assert.ok(reverse.rows.every(row=>row.status==='ENDPOINTS_UNREVIEWED'));assert.equal(reverse.authority,'READ_ONLY_NO_TRANSFER');
+});
+test('N:1 from opposite direction uses the same explicit endpoint chain proof',async()=>{
+ const {A,B,pairs}=await run();const reversePairs=pairs.map(p=>({source:p.target,target:p.source}));
+ const result=intervalReview(B,A,reversePairs,reversePairs,.001,'B→A');assert.equal(result.rows[0].status,'SPLIT_COVERAGE_REVIEW');assert.equal(result.rows[0].covers.length,2);
+});
+test('Competing explicit carrier is ambiguous; source overlap cannot silently share a target',async()=>{
+ const a=graph('A',false),b=graph('B',true);
+ const duplicate={...b.segments[0],id:'Bdup'};b.segments.push(duplicate);b.components[0].segmentIds.push(duplicate.id);
+ const A=await discover(toUxmlXml(a)),B=await discover(toUxmlXml(b));const pairs=['start','end','third'].map(n=>({source:[...A.objects.values()].find(o=>o.id==='A'+n).key,target:[...B.objects.values()].find(o=>o.id==='B'+n).key}));
+ assert.equal(intervalReview(A,B,pairs,pairs,.001).rows[0].status,'AMBIGUOUS_PATH');
+ a.segments.push({...a.segments[0],id:'Adup'});a.components[0].segmentIds.push('Adup');const A2=await discover(toUxmlXml(a)),B2=await discover(toUxmlXml(graph('B',true)));const p2=['start','end','third'].map(n=>({source:[...A2.objects.values()].find(o=>o.id==='A'+n).key,target:[...B2.objects.values()].find(o=>o.id==='B'+n).key}));
+ assert.ok(intervalReview(A2,B2,p2,p2,.001).rows.every(r=>r.status==='TARGET_REUSE_REVIEW'));
+});

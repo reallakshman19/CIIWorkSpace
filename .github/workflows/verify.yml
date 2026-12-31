@@ -23,6 +23,7 @@ jobs:
       - run: npm install --no-save --package-lock=false playwright
       - run: npx playwright install --with-deps chromium
       - run: node tests/uxml-review-browser.mjs
+      - run: node tests/uxml-interval-browser.mjs
       - run: node tests/static-browser-smoke.mjs
       - run: node tests/pipeline-workspace-browser.mjs
       - run: node tests/xml-builder-workspace-browser.mjs
