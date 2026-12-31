@@ -1,0 +1,113 @@
+// Field-driven correspondence candidates, never engineering or writer authority.
+import {objectPair} from './core.mjs';
+const unitScale={mm:[1n,0],m:[1n,3],in:[254n,-1],ft:[3048n,-1],unitless:[1n,0]};
+const MAX_HITS=20,MAX_COMPARISONS=1000000;
+function decimal(token){
+ if(typeof token!=='string'||token.length>256)return null;
+ token=token.replace(/^([+-]?)\./,(_,sign)=>sign+'0.').replace(/\.(?=[eE]|$)/,'.0');
+ const m=token.match(/^([+-]?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/);
+ if(!m||m[2].length+(m[3]?.length??0)>128)return null;
+ const power=Number(m[4]??0)-(m[3]?.length??0);
+ if(!Number.isInteger(power)||Math.abs(power)>512)return null;
+ return {n:BigInt((m[1]==='-'?'-':'')+m[2]+(m[3]??'')),p:power};
+}
+const scale=(x,p)=>x.n*10n**BigInt(x.p-p);
+const scalar=f=>f&&!f.arrayPath&&['string','number'].includes(f.type);
+function numeric(f,unit){
+ if(!scalar(f))return null;
+ const x=decimal(f.type==='number'?f.lexeme:f.value.trim());
+ if(!x)return null;
+ const [n,p]=unitScale[unit];return {n:x.n*n,p:x.p+p};
+}
+function cell(x,t){
+ const p=Math.min(x.p,t.p),n=scale(x,p),d=scale(t,p),q=n/d;
+ return n<0n&&n%d!==0n?q-1n:q;
+}
+function metric(a,b,t){
+ const p=Math.min(t.p,...a.map(x=>x.p),...b.map(x=>x.p));
+ const d2=a.reduce((s,x,i)=>{const d=scale(x,p)-scale(b[i],p);return s+d*d},0n);
+ const bound=scale(t,p);
+ // Exact comparison including boundary; display rounding has no authority.
+ if(d2>bound*bound)return null;
+ const digits=d2.toString(),exp=digits.length-1+2*p;
+ const distance=d2===0n?0:Math.sqrt(Number(digits[0]+'.'+digits.slice(1,16)))*10**(exp/2);
+ return {distance:Number.isFinite(distance)?distance:null,squaredExact:digits+'e'+(2*p),highConfidence:4n*d2<=bound*bound};
+}
+function validateSide(doc,type,side,mode,dimension){
+ if(!side||!Array.isArray(side.paths)||side.paths.length<1||side.paths.length>(mode==='string'?4:dimension)||mode!=='string'&&side.paths.length!==dimension)throw Error('Select the required key fields on both sides');
+ if(side.paths.some(p=>typeof p!=='string'||!type.fields.has(p))||mode!=='string'&&new Set(side.paths).size!==side.paths.length)throw Error('Missing, unknown or duplicated key field');
+ if(mode!=='string'){
+  if(!Object.hasOwn(unitScale,side.unit)||dimension===3&&side.unit==='unitless')throw Error('Choose explicit compatible units');
+  return {...side,unit:side.unit};
+ }
+ if(typeof side.separator!=='string'||side.separator.length>40||typeof side.pattern!=='string'||side.pattern.length>200||!Number.isInteger(side.group)||side.group<0||side.group>20)throw Error('Invalid string key transform');
+ let regex=null;try{if(side.pattern)regex=new RegExp(side.pattern,side.ignoreCase?'i':'')}catch{throw Error('Invalid regular expression')}
+ return {...side,regex};
+}
+function signature(o,side,mode){
+ const fs=side.paths.map(p=>o.fields.get(p));if(fs.some(f=>!scalar(f)))return {error:'MISSING_OR_ORDINAL_KEY'};
+ const raw=fs.map(f=>f.type==='number'?f.lexeme:f.value);
+ if(mode!=='string'){
+  const values=fs.map(f=>numeric(f,side.unit));return values.every(Boolean)?{raw,values}:{error:'NONDECIMAL_KEY',raw};
+ }
+ if(raw.some(x=>typeof x!=='string'||x.length>2048))return {error:'KEY_TOO_LONG',raw};
+ let key=raw.map(x=>side.trim?x.trim():x).join(side.separator);
+ if(key.length>4096)return {error:'KEY_TOO_LONG',raw};
+ if(side.regex){const m=side.regex.exec(key);if(!m||m[side.group]===undefined)return {error:'REGEX_NO_MATCH',raw};key=m[side.group];}
+ if(side.ignoreCase)key=key.toLowerCase();
+ if(!key.length||raw.some(x=>!x.trim()))return {error:'EMPTY_KEY',raw};
+ return {raw,key};
+}
+function neighbors(c){
+ if(c.length===1)return [-1n,0n,1n].map(i=>[c[0]+i]);
+ const out=[];for(const i of [-1n,0n,1n])for(const j of [-1n,0n,1n])for(const k of [-1n,0n,1n])out.push([c[0]+i,c[1]+j,c[2]+k]);return out;
+}
+export function dynamicCandidates(a,b,rule,recipe,prior=[]){
+ const ta=a.types.get(rule?.source),tb=b.types.get(rule?.target);
+ if(!ta||!tb||rule.cardinality!=='1:1')throw Error('Select a reviewed 1:1 object type rule');
+ const mode=recipe?.mode,dim=mode==='srss'?3:1;
+ if(!['string','numeric','srss'].includes(mode))throw Error('Select key comparison mode');
+ const sa=validateSide(a,ta,recipe.A,mode,dim),sb=validateSide(b,tb,recipe.B,mode,dim);
+ const tol=mode==='string'?null:decimal(recipe.tolerance);
+ if(mode!=='string'&&(!tol||tol.n<=0n||((sa.unit==='unitless')!==(sb.unit==='unitless'))))throw Error('Use a positive tolerance and compatible units');
+ const index=new Map(),invalidTarget=[],rows=[],targetCounts=new Map(),usedA=new Map(prior.map(p=>[p.source,p.target])),usedB=new Map(prior.map(p=>[p.target,p.source]));
+ for(const k of tb.objects){
+  const o=b.objects.get(k),s=signature(o,sb,mode);
+  if(s.error){invalidTarget.push({target:k,reason:s.error,raw:s.raw});continue;}
+  const key=mode==='string'?s.key:s.values.map(x=>cell(x,tol)).join(',');if(!index.has(key))index.set(key,[]);index.get(key).push({target:k,...s});
+ }
+ let budget=MAX_COMPARISONS;
+ for(const k of ta.objects){
+  const o=a.objects.get(k),s=signature(o,sa,mode),hits=[];let count=0;
+  if(s.error){rows.push({source:k,raw:s.raw,status:s.error,hits,hitCount:0});continue;}
+  const blocks=mode==='string'?[s.key]:neighbors(s.values.map(x=>cell(x,tol))).map(x=>x.join(','));
+  for(const block of blocks)for(const z of index.get(block)??[]){
+   if(--budget<0)throw Error('Candidate density limit; use more discriminating keys or lower tolerance');
+   const evidence=mode==='string'?{distance:0,highConfidence:true}:metric(s.values,z.values,tol);
+   if(evidence===null)continue;
+   count++;targetCounts.set(z.target,(targetCounts.get(z.target)??0)+1);
+   if(hits.length<MAX_HITS)hits.push({target:z.target,raw:z.raw,key:z.key,...evidence});
+  }
+  hits.sort((x,y)=>(x.distance??Infinity)-(y.distance??Infinity)||x.target.localeCompare(y.target));
+  rows.push({source:k,raw:s.raw,key:s.key,hits,hitCount:count,status:count===0?'UNMAPPED':count===1?'CANDIDATE_REVIEW':'AMBIGUOUS'});
+ }
+ for(const row of rows)if(row.status==='CANDIDATE_REVIEW'){
+  const target=row.hits[0].target;
+  row.baseStatus=targetCounts.get(target)>1?'AMBIGUOUS_TARGET_REUSE':'CANDIDATE_REVIEW';
+  if(usedA.get(row.source)===target&&usedB.get(target)===row.source)row.status='ALREADY_CONFIRMED';
+  else if(usedA.has(row.source)||usedB.has(target))row.status='EXISTING_MAPPING_CONFLICT';
+  else if(targetCounts.get(target)>1)row.status='AMBIGUOUS_TARGET_REUSE';
+ }
+ return {schema:'CIIWorkSpace.DynamicConnector/1',aSha:a.sha,bSha:b.sha,rule:rule.id,recipe:structuredClone(recipe),rows,invalidTarget,authority:'CANDIDATE_EVIDENCE_ONLY'};
+}
+export function approveDynamic(a,b,rule,result,sources,prior=[]){
+ if(result?.aSha!==a.sha||result?.bSha!==b.sha||result?.rule!==rule.id)throw Error('Candidate revision changed; recompute');
+ // Re-evaluate current recipe and occupancy against actual documents.
+ const fresh=dynamicCandidates(a,b,rule,result.recipe,prior),bySource=new Map(fresh.rows.map(r=>[r.source,r])),seen=new Set(),out=[...prior];
+ for(const k of sources){
+  const row=bySource.get(k);if(!row||row.status!=='CANDIDATE_REVIEW'||seen.has(k))throw Error('Only unique, conflict-free candidates may be confirmed');
+  seen.add(k);const hit=row.hits[0],p=objectPair(a,b,rule,k,hit.target,out);
+  out.push({...p,dynamicEvidence:{recipe:fresh.recipe,sourceRaw:row.raw,targetRaw:hit.raw,sourceKey:row.key,targetKey:hit.key,distance:hit.distance,squaredExact:hit.squaredExact,highConfidence:hit.highConfidence,aSha:a.sha,bSha:b.sha}});
+ }
+ return out;
+}
