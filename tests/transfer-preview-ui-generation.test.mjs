@@ -52,3 +52,29 @@ test('Whole-member master selects every unique candidate across pages; clearing 
   click('trMemberClear');assert.equal(view.state.nativeResult,null);assert.equal(view.state.result,null);assert.match(host.innerHTML,/id="trNativeDownload" disabled/);
  }finally{globalThis.document=oldDocument}
 });
+test('Engineering override bulk selection excludes deletion and high confidence excludes review-only mapping',async()=>{
+ const {bulkOverrideSelections,rawCell,conciseStatus}=await import('../ui/transfer-preview-view.mjs');
+ const candidates=Array.from({length:121},(_,i)=>({id:String(i),actions:i%3===0?['delete']:i%3===1?['source','custom']:['add'],confidence:i%3===1?'HIGH':'REVIEW'}));
+ const all=bulkOverrideSelections(candidates),high=bulkOverrideSelections(candidates,true);
+ assert.equal(all.size,80);assert.equal(high.size,40);assert.ok([...all.values()].every(v=>v.action!=='delete'));assert.ok([...high.values()].every(v=>v.action==='source'));
+ const cell=rawCell({value:18.3,unit:'mm',fieldWitness:{raw:'native evidence'}});assert.match(cell,/18.3 mm<details/);assert.match(cell,/native evidence/);assert.doesNotMatch(cell,/<details[^>]* open/);
+ const status=conciseStatus({status:'WARNING_REVIEW_ONLY',warnings:['Long authority warning'],nativeTransfer:{eligible:false,reason:'Full native evidence'}});assert.match(status,/2 warnings/);assert.match(status,/Long authority warning/);assert.doesNotMatch(status,/<details[^>]* open/);
+});
+test('Engineering override UI invalidates delayed preview and never enables download before exact approval',async()=>{
+ const old=globalThis.document,els=new Map();globalThis.document={getElementById:id=>{if(!els.has(id))els.set(id,{});return els.get(id)}};
+ const el=id=>document.getElementById(id),host={innerHTML:''},view=new TransferPreviewView(),a={sha:'A',text:'a'},b={sha:'B',text:'b'},mapping={method:'C',write_authority:'NONE',pairs:[{nodeA:'1',nodeB:'2'},{nodeA:'3',nodeB:'4'}]},ticket={a,b,epoch:1,methodTokens:{C:1},generations:[1,1],authority:[]};
+ const model={elements:[]},session={A:model,B:model,pair:()=>ticket,currentMethod:m=>m==='C'?mapping:null};
+ const c={id:'wall',kind:'wall',source:{element:0},target:{element:0},before:25.4,proposed:18.3,actions:['source','custom'],confidence:'HIGH',warning:'engineering review'};
+ const d={id:'delete',kind:'restraint',source:{node:'1'},target:{node:'2'},before:'type14',proposed:'delete',actions:['delete'],confidence:'REVIEW',warning:'explicit only'};
+ const r={engineeringOverrides:[c,d],rows:[],properties:['nodeAttachments'],counts:{rows:0,byStatus:{}},warnings:[],receiptSha256:'preview'};
+ const plan={overridePlanId:'issued',wallChanges:[{}],slotChanges:[]},copy={wallChanges:[{}],slotChanges:[],postSha256:'new',undoSha256:'old',output_text:'new'},
+ downloads=[];let resolve,delayed=false;
+ const ctx={session,native:x=>x,invoke:async(kind,m)=>kind==='transfer_preview'?r:m.reviewCopy.overridePhase==='preview'?(delayed?new Promise(res=>{resolve=res}):plan):copy,status:()=>{},download:(...x)=>downloads.push(x),rerender:()=>view.render(host,ctx),guard:fn=>fn()};
+ const click=id=>el(id).onclick(),check=(id,v)=>el(id).onchange({target:{checked:v}});
+ try{ctx.rerender();click('trSelectAll');check('trF-nodeAttachments',true);check('trAck',true);await click('trGenerate');click('trOverrideAll');
+  assert.equal(view.state.overrideSelection.size,1);assert.ok(!view.state.overrideSelection.has('delete'));assert.match(host.innerHTML,/trOverrideDownload" disabled/);
+  delayed=true;const pending=click('trOverridePreview');click('trOverrideClear');click('trOverrideAll');resolve(plan);await assert.rejects(pending,/Stale engineering override plan/);
+  delayed=false;await click('trOverridePreview');assert.ok(view.state.overridePrepared);assert.match(host.innerHTML,/trOverrideBuild" disabled/);check('trOverrideAck',true);await click('trOverrideBuild');assert.equal(view.state.overrideResult,copy);click('trOverrideDownload');assert.equal(downloads.length,1);
+  click('trOverrideHigh');assert.equal(view.state.overrideResult,null);assert.equal(view.state.overridePrepared,false);assert.match(host.innerHTML,/trOverrideDownload" disabled/);
+ }finally{globalThis.document=old}
+});

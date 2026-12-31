@@ -66,7 +66,7 @@ try{
  await page.locator('#trF-nodeName').uncheck();await page.locator('#trF-nodeRestraints').uncheck();
  await page.locator('#trF-nodeAttachments').check();await page.locator('#trAck').check();await page.locator('#trGenerate').click();await wait('Read-only transfer preview');
  const attachment=await download('#trJSON');assert.equal(attachment.rows.length,41);assert.equal(attachment.counts.byStatus.RESTRAINT_TERMS_EQUAL,31);assert.equal(attachment.counts.byStatus.RESTRAINT_CHANGE_REVIEW,1);
- assert.match(await page.locator('#main').innerText(),/RESTRAINT_TERMS_EQUAL/);assert.match(await page.locator('#main').innerText(),/Decoded physical node restraint slots/);
+ assert.match(await page.locator('#main').innerText(),/RESTRAINT_TERMS_EQUAL/);const detail=page.locator('details.proposal-evidence').filter({has:page.locator('b',{hasText:'Decoded physical node restraint slots'})}).first();assert.ok(await detail.count());assert.equal(await detail.evaluate(e=>e.open),false);await detail.locator('summary').click();assert.match(await detail.innerText(),/Decoded physical node restraint slots/);
  await page.locator('#trCopyAll').click();await page.locator('#trCopyAxes').check();await page.locator('#trCopyAck').check();
  await page.locator('#trCopyBuild').click();await wait('Native CII friction review copy ready');const rawCopy=await download('#trCopyReceipt');
  assert.equal(rawCopy.output_text,copy.output_text);assert.equal(rawCopy.undoSha256,r.targetSha);
