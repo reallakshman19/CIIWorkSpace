@@ -1,0 +1,8 @@
+f3d9bd91f273d569dd6b7663a8e74ddb4af0117d0a61d965132cb2688c958993  tests/frozen-uxml-r4/adversarial-worker.mjs
+93b8cb71b967798fac50fb81b2a99e02e3aeeb50937b5d07907f7cac60151027  tests/frozen-uxml-r4/extended-adversarial.mjs
+b4581811abc44747fa1360ff7cbe6df826f7f22c0fa4c19c50755cbc96b9084e  tests/frozen-uxml-r4/sample-A.uxml
+ef283e6e49438e45c6697038906d9cecc385894621a257806f0bf42adc0a6f62  tests/frozen-uxml-r4/sample-B.uxml
+8e2934ea8e73c108cae1c0a12d967a9dc50b27e8daf6544e4c1228840d1bcf53  tests/frozen-uxml-r4/split-A.uxml
+68a8e90b3078b42ae6444108696a73d5a3ffb1116e32acf668fd5fe055364674  tests/frozen-uxml-r4/split-B.uxml
+4227719a82272f438165bdf95f5f19ed2aa8590cfc2a0a1d7e6e2e63e002391d  tests/frozen-uxml-r4/third-cross-container.mjs
+fbc20783915ad6477b1ee59261cab09961a4b299e1a0188ff71f691ec74ae4a3  tests/frozen-uxml-r4/third-fresh-boundaries.mjs

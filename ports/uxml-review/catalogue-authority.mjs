@@ -19,7 +19,9 @@ function finiteDecimal(field){
 const cache=new WeakMap();
 function inspect(o){
  if(cache.has(o))return cache.get(o);
- const raw=o.value.rawAttributes??{},markers=Object.keys(raw).filter(k=>canonicalCatalogueKey(k)==='CATALOGUEFIELDSOURCES');
+ const raw=Object.hasOwn(o.value,'rawAttributes')?o.value.rawAttributes:{};
+ if(!raw||typeof raw!=='object'||Array.isArray(raw)){const result={seen:new Set(),reason:'Malformed rawAttributes authority container; require explicit map'};cache.set(o,result);return result;}
+ const markers=Object.keys(raw).filter(k=>canonicalCatalogueKey(k)==='CATALOGUEFIELDSOURCES');
  const seen=new Set();let reason=null;
  if(markers.length>1)reason='Ambiguous catalogue marker aliases';
  else if(markers.length===1){

@@ -1,7 +1,7 @@
 // Bounded normalized support-law review policy, not a source/native writer.
 // No generic property copy, no inferred host, no implicit defaults.
 import {readAxes} from '../../vendor/converters/vendor/uxml-axes/uxml-axes.mjs';
-import {uniqueCanonicalObject,authoredObject} from './identity.mjs';
+import {uniqueCanonicalObject,authoredObject,exactStationReview,exactPointCell,exactCoincident,decimalNumberWitness} from './identity.mjs';
 const pos=o=>o?.xyz;
 const d=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
 const key=(s)=>String(s??'');
@@ -16,11 +16,11 @@ function index(doc){
  if(indexCache.has(doc))return indexCache.get(doc);
  const byId=new Map(),dupes=new Set(),supports=[],cells=new Map(),unresolved=[];
  const {header:head,units}=doc.authorityMetadata??{};let coupled=false;
- for(const o of doc.objects.values()){const k=JSON.stringify([o.collection,o.id]);if(byId.has(k))dupes.add(k);else byId.set(k,o);if(o.collection==='Supports')supports.push(o);if(['Components','Supports','Ports','Anchors','Segments','Pipelines'].includes(o.collection)&&hasCoupling(o.value))coupled=true;}
+ for(const o of doc.objects.values()){const k=JSON.stringify([o.collection,o.id]);if(byId.has(k))dupes.add(k);else byId.set(k,o);if(o.collection==='Supports')supports.push(o);if(['Components','Supports','Ports','Anchors','Segments','Pipelines','Header','Adapter'].includes(o.collection)&&hasCoupling(o.value))coupled=true;}
  const by=(collection,id)=>{if(typeof id!=='string'||!id.trim())return null;const k=JSON.stringify([collection,id]),o=byId.get(k);return !dupes.has(k)&&uniqueCanonicalObject(doc,o)?o:null};
- const bucket=p=>p.map(x=>Math.floor(x/1e-6));
- for(const o of supports){if(hasCoupling(o.value))coupled=true;const p=by('Anchors',o.value.supportAnchorId);if(!pos(p)){unresolved.push(o.key);continue;}const k=bucket(pos(p)).join(',');if(!cells.has(k))cells.set(k,[]);cells.get(k).push({o,p:pos(p)});}
- const result={by,head,units,coupled,unresolved,neighbors(p){const b=bucket(p),out=[];for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)for(let k=-1;k<=1;k++)for(const n of cells.get([b[0]+i,b[1]+j,b[2]+k].join(','))??[])if(d(n.p,p)<=1e-6)out.push(n.o);return out}};
+ const bucket=exactPointCell;
+ for(const o of supports){if(hasCoupling(o.value))coupled=true;const p=by('Anchors',o.value.supportAnchorId);const cell=bucket(p);if(!cell){unresolved.push(o.key);continue;}const k=cell.join(',');if(!cells.has(k))cells.set(k,[]);cells.get(k).push({o,p});}
+ const result={by,head,units,coupled,unresolved,hasOther(p,o){const b=bucket(p);if(!b)return true;for(let i=-1n;i<=1n;i++)for(let j=-1n;j<=1n;j++)for(let k=-1n;k<=1n;k++)for(const n of cells.get([b[0]+i,b[1]+j,b[2]+k].join(','))??[])if(n.o.key!==o.key&&exactCoincident(n.p,p))return true;return false}};
  indexCache.set(doc,result);return result;
 }
 function validateStation(doc,o){
@@ -41,11 +41,10 @@ function validateStation(doc,o){
  const A=by('Anchors',seg.value.startAnchorId),B=by('Anchors',seg.value.endAnchorId);
  if(!pos(A)||!pos(B)||A.value.componentId!==pipe.id||B.value.componentId!==pipe.id||!pipe.value.anchorIds?.includes(A.id)||!pipe.value.anchorIds?.includes(B.id))return {ok:false,reason:'Host has unresolved endpoint references'};
  if(![o,c,p,pipe,seg,A,B].every(x=>authoredObject(doc,x)))return {ok:false,reason:'Unresolved or native-source provenance in affected support/host graph'};
- const length=d(pos(A),pos(B));if(!(length>0)||h.stationMm<0||h.stationMm>length)return {ok:false,reason:'Station outside host geometry'};
- const on=pos(A).map((x,i)=>x+(pos(B)[i]-x)*h.stationMm/length);
- if(d(on,pos(p))>1e-6)return {ok:false,reason:'Support point differs from station'};
+ const distance=decimalNumberWitness(o.fields.get('/hostCandidates/0/distanceMm'));if(!distance||distance.coefficient!==0n)return {ok:false,reason:'Require exact zero distance host witness'};
+ const station=exactStationReview(A,B,p,o.fields.get('/hostCandidates/0/stationMm'));if(!station.ok)return station;
  if(idx.coupled||idx.unresolved.length)return {ok:false,reason:'Coupled or unresolved restraint inventory requires independent qualification'};
- if(idx.neighbors(pos(p)).some(other=>other.key!==o.key))return {ok:false,reason:'Another support occupies the station'};
+ if(idx.hasOther(p,o))return {ok:false,reason:'Another support occupies the station'};
  return {ok:true,law:r};
 }
 export function supportLawAdmission(a,b,x,y,fp,tp,s,t){
