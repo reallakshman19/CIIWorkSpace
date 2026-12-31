@@ -1,5 +1,6 @@
 import {replayR4} from './uxml-r4-browser-replay.mjs';
 import {replayR5} from './uxml-r5-browser-replay.mjs';
+import {replayR6} from './uxml-r6-browser-replay.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
@@ -57,6 +58,7 @@ try{
   ['adapter-coupling',withMutation(g=>g.adapter.cnode='A-NR')],
   ['station-precision',sampleUxml('A').split('\n').map(l=>l.includes('&quot;id&quot;:&quot;A-NR&quot;')?l.replace('&quot;x&quot;:500','&quot;x&quot;:500.0000010000000000001'):l).join('\n')],
 
+  ['pipeline-native-owner',withMutation(g=>{const p={id:'A-SYNTHETIC-PL',pipelineRef:'AUTHORED-LINE',rawAttributes:{nativeRecord:{section:'SYNTHETIC',record:1}}};g.pipelines.push(p);g.components[0].pipelineId=p.id;g.components[0].pipelineRef=p.pipelineRef})],
   ['root-mixed',sampleUxml('A').replace(/(<UXML[^>]*>)/,'$1\nUNQUALIFIED CUSTODY\n')],
   ['root-native',sampleUxml('A').replace('<UXML ','<UXML sourceFormat="CAESAR II native CII" ')],
   ['segment-cnode',withMutation(g=>g.segments[0].cnode='REMOTE')],
@@ -75,5 +77,6 @@ try{
  }
  await replayR4(page,16);
  await replayR5(page,16);
+ await replayR6(page,16);
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log(JSON.stringify({status:'PASS',typeConnector:true,geometryConnectorZoom:true,fieldConnector:true,actualDownload:true,actualSupportLawCopy:true,exactUndo:true,staleInvalidation:true,external,errors}));
 }finally{await browser?.close();server.kill()}
