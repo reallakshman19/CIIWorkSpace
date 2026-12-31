@@ -1,0 +1,21 @@
+# Pipeline 3D end-to-end audit remediation (PA01–PA07)
+Baseline: main 69562cf7180bc7aac5cd810120bbff3addf66b32. Scope: CIIWorkSpace only. No solver/default, source fixtures, or other repository changes. The changes preserve the distinction between review geometry and engineering release. The source upstream revision and original hashes remain in the source-provenance manifest; altered copies have documented adopted hashes.
+
+## Finding closure evidence and qualifications
+
+| Finding | Implementation | Acceptance witness |
+|---|---|---|
+| PL-F01 P0 | Positional explicit TSV, signed finite decimal/exponent grammar, literal numeric labels; strict profile numeric fields; signed LIST coordinate parse. Reject malformed fields rather than harvesting substrings. | Independent combined control expected XYZ [100000,200000,100000] → [100000,210000,200000] mm, exact native delta and embedded UXML original. First scientific, numeric ID and combined controls; malformed input negatives. |
+| PL-F02 P1 | Source revision invalidates selected local sheet, exact raw line check, separate preview and Apply; exact undo bound to postimage. | Browser stale sample change and actual row selection/preview. |
+| PL-F03 P1 | Pending LIST load transaction bound to epoch; immediate Run awaits source parse; superseded parse discarded. | Actual same-event Load LIST + Run browser test. |
+| PL-F04 P1 | LIST evidence bound to route text, mode, profile rows and source paste/frame selection; OCR evidence tied to reviewed applied rows; async OCR/catalogue selection guarded. | Core stale and legacy provenance control; source revision tests. |
+| PL-F05 P2 | Active draft redraw; review gate invalidated immediately; keyplan can show raw Table 1 without solver; retain active pane after Run except initial Input-to-Model. Resize observer, cached keyplan per revision/view bounds. | Browser sample switch and draft split, existing CAD apply/undo/redo and tab persistence. |
+| PL-F06 P2 | 350px explorer (adjustable 260–520), 310px inspector (240–420), persistent widths, focus mode, actual split, compact table and narrow breakpoint. | Browser pane geometry and focus test. Windows DPI still requires owner trial. |
+| PL-F07 P2 | Pan/select or orbit for 3D, grade and sheet pan/select, anchored bounded wheel zoom, exact projected candidate selection, linked node explorer and keyboard Home/End/PgUp/PgDn/Escape. | Browser pointer hit, keyboard and focused inspection test. Touch/stylus not independently qualified. |
+| PL-F08 P2 | CAD snap/markup eligibility by source mode; current-review measurement gate; stale markup and exact catalogue identity checks; compact edit summary. | Existing CAD tests and browser source revision workflow. |
+| PL-F09 P2 | First marker cumulative conflict HOLD, explicit origin mismatch and continuity-derived angle discrepancy HOLD; provisional 0.1°/1mm diagnostic thresholds, not owner-approved engineering tolerances. | First marker falsifier with valid coordinates but no native export; existing sample geometry parity. |
+| PL-F10 P2 | Host text color for status and legend; Z-up XY plan/XZ/YZ elevation. Dark drafting canvases retained. | Host CSS and projection change; visual contrast and DPI owner acceptance pending. |
+| PL-F11 P3 | Grouped issue review with links to appropriate source tab; versioned native draft JSON round-trip restores pending table edits, no previous export authority. | Actual draft browser download/upload; full source review regenerated. |
+
+## Verification and limitations
+Run `npm test` and `node tests/pipeline-workspace-browser.mjs` on an environment with Playwright Chromium installed. Hosted CI also runs all inherited browser, scale and performance checks. The original 63-vertex three-table and 30-vertex LIST samples were preview-only due to missing engineering inputs/grade coverage; that remains intentional. The synthetic straight-pipe READY case verifies transport and coordinate correctness, not B31.3/CAESAR analysis qualification. No merge/deploy without owner approval. Browser assertions are not claims of Windows DPI or licensed CAESAR results. Review native export geometry and project-specific source authority before engineering use.

@@ -49,7 +49,7 @@ export function buildKeyPlanLegendHtml(points, sheets) {
       ? 'reference'
       : `Δ angle ${junctionAngle != null ? formatAngle(junctionAngle) : formatAngle(sheet.angleDeg)}`;
     const lengthPart = sheet.meta?.length != null ? ` · length ${sheet.meta.length}` : '';
-    return `<span style="display:inline-flex;align-items:center;gap:6px;margin-right:14px;font-size:12px;font-family:monospace;color:#e2e8f0;">
+    return `<span style="display:inline-flex;align-items:center;gap:6px;margin-right:14px;font-size:12px;font-family:monospace;color:inherit;">
       <span style="display:inline-block;width:12px;height:12px;background:${color};border-radius:2px;flex-shrink:0;"></span>
       Sheet ${sheet.sheetIndex + 1} · ${esc(anglePart)}${esc(lengthPart)}
     </span>`;
@@ -64,8 +64,9 @@ export function paintKeyPlanCanvas(canvas, points, sheets, tooltipEl, markerPoin
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  const w = VB_W;
-  const h = VB_H;
+  const bounds=canvas.getBoundingClientRect();
+  const w = Math.max(100,bounds.width||VB_W);
+  const h = Math.max(100,bounds.height||VB_H);
   const dpr = window.devicePixelRatio || 1;
 
   // Set physical vs virtual pixels
@@ -246,8 +247,8 @@ export function paintKeyPlanCanvas(canvas, points, sheets, tooltipEl, markerPoin
       }
       if ((hoveredMarker || hoveredPoint) && tooltipEl) {
         tooltipEl.textContent = hoveredMarker ? markerTooltipText(hoveredMarker) : pointTooltipText(hoveredPoint);
-        tooltipEl.style.left = `${e.pageX + 10}px`;
-        tooltipEl.style.top = `${e.pageY + 10}px`;
+        tooltipEl.style.left = `${e.clientX + 10}px`;
+        tooltipEl.style.top = `${e.clientY + 10}px`;
         tooltipEl.style.display = 'block';
       } else if (tooltipEl) {
         tooltipEl.style.display = 'none';
@@ -271,7 +272,7 @@ export function paintKeyPlanCanvas(canvas, points, sheets, tooltipEl, markerPoin
     e.preventDefault();
     const { mx, my } = getMouseCoords(e);
     const local = toLocal(mx, my);
-    const zoomFactor = Math.exp(-e.deltaY * 0.001);
+    const zoomFactor = Math.exp(Math.max(-200,Math.min(200,-e.deltaY)) * 0.001);
     const nextZoom = Math.min(Math.max(zoom * zoomFactor, 0.1), 30);
 
     panX = mx - w / 2 - (local.x - centerLocalX) * baseScale * nextZoom;

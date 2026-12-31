@@ -1459,7 +1459,7 @@ export class ModelCanvas {
     const targetPx = 88;
     const stepMm = niceMetricStep(targetPx / Math.max(scalePx, 1e-9));
     const barPx = clamp(stepMm * scalePx, 36, 150);
-    const viewName = this.camera ? '3D Orbit' : (this.projection === 'ISO' ? 'ISO 3D' : this.projection + (this.projection === 'XZ' ? ' Plan' : ' Elev'));
+    const viewName = this.camera ? '3D Orbit' : (this.projection === 'ISO' ? 'ISO 3D' : this.projection + ((Math.abs(this.getWorldUp()[2]) > 0.9 ? this.projection === 'XY' : this.projection === 'XZ') ? ' Plan' : ' Elev'));
     const statsText = `${viewName} · Metric  |  ${totalNodes} nodes · ${supportCount} supports · ${anchorCount} anchors`;
 
     ctx.font = '600 11px system-ui, Segoe UI, sans-serif';

@@ -1,3 +1,6 @@
+import {parseEngineeringJson} from './source-json.mjs';
+export {parseEngineeringJson};
+import {nativeDecimal} from './numeric-admission.mjs';
 import {pipelineRadiusSettings,profileKey} from '../../core/scoped-review-profile.mjs';
 import {adaptReview} from '../../core/review-adapters.mjs';
 import {requireLoopbackRuntime} from '../../core/runtime-mode.mjs';
@@ -70,26 +73,7 @@ export function createConfiguration(values={}, sourceReference='', extra={}) {
   }
   return draft;
 }
-function validateExplicitRows(t1,t2,t3){
-  const finiteToken=x=>x.trim()!==''&&Number.isFinite(Number(x));
-  const lines=x=>x.split(/\r?\n/).filter(l=>l.trim());
-  // Explicit pasted TSV is stricter than free-form legacy AutoCAD blocks:
-  // retain every named row or reject it; never silently drop malformed rows.
-  for(const [table,text] of [['Table 1',t1],['Table 2',t2],['Table 3',t3]]){
-    if(!text.includes('\t'))continue;
-    for(const line of lines(text)){
-      if((table==='Table 1'&&/^Point\tX\tY/i.test(line))||(table==='Table 2'&&/^Horizontal/i.test(line))||(table==='Table 3'&&/^Marker(?:\s*\/\s*Node Name)?\t/i.test(line)))continue;
-      if(!line.includes('\t'))continue; // source alternate blocks may include captions
-      const c=line.split('\t');
-      const ok=table==='Table 1'?[4,7,8].includes(c.length)&&c[0].trim()&&c.slice(1).every(finiteToken):
-        table==='Table 2'?c.length===2&&c.every(finiteToken):
-        c.length===3&&c[0].trim()&&c.slice(1).every(finiteToken);
-      if(!ok)throw new Error(table+' malformed explicit TSV row: '+line.slice(0,100));
-    }
-  }
-}
 function validateLegacy(t1,t2,t3){
-  validateExplicitRows(t1,t2,t3);
   const vertices=parseTable1(t1), grades=parseTable2(t2), markers=parseTable3(t3);
   if(vertices.length<2 || vertices.some(p=>!Number.isFinite(p.globalX)||!Number.isFinite(p.globalY))) throw new Error('Table 1 must contain at least two finite global coordinates');
   const length=buildSegments(vertices).at(-1)?.end;
@@ -100,16 +84,18 @@ function validateLegacy(t1,t2,t3){
   if(grades.some(g=>g.horizontal<0)) throw new Error('Negative Table 2 route station');
   if(markers.some(r=>!Number.isFinite(r.cumulative)||r.cumulative<0||!Number.isFinite(r.length)||r.length<0)) throw new Error('Invalid Table 3 station or length');
   const warnings=[];
-  if(markers.some((r,i)=>i>0&&(r.cumulative<markers[i-1].cumulative||Math.abs(r.cumulative-markers[i-1].cumulative-r.length)>.11)))warnings.push({code:'PORT_MARKER_STATION_CONFLICT_HOLD',message:'Table 3 segment length disagrees with cumulative horizontal station; review before export.'});
+  if(markers.some((r,i)=>(r.cumulative<(markers[i-1]?.cumulative??0)||Math.abs(r.cumulative-(markers[i-1]?.cumulative??0)-r.length)>.11)))warnings.push({code:'PORT_MARKER_STATION_CONFLICT_HOLD',message:'Table 3 segment length disagrees with cumulative horizontal station; review before export.'});
   if(grades[0].horizontal>0 || grades.at(-1).horizontal<length)warnings.push({code:'PORT_GRADE_COVERAGE_HOLD',message:'Table 2 does not span Table 1 route. Source preview holds end elevations; export is not qualified.'});
   if(grades.some(g=>g.horizontal>length+0.001)||markers.some(r=>r.cumulative>length+0.001))warnings.push({code:'PORT_STATION_OUTSIDE_ROUTE_HOLD',message:'Table 2/3 station beyond route end. Source preview only; no export.'});
   return warnings;
 }
 
 export function buildPipelineReview(input={}) {
+  if(input.engineeringExtraJson!==undefined){if(input.engineeringExtra!==undefined)throw Error('Ambiguous engineering JSON authority');input={...input,engineeringExtra:parseEngineeringJson(input.engineeringExtraJson)};}
   const table1Text=checkedText(input.table1Text,'Table 1');
   const table2Text=checkedText(input.table2Text,'Table 2');
   const table3Text=checkedText(input.table3Text,'Table 3');
+  if(table1Text.split(/\r?\n/).filter(line=>line.trim()).length<2)throw new Error('Table 1 requires at least two resolved route points');
   const t1=parseTable1(table1Text);
   if(t1.length<2)throw new Error('Table 1 requires at least two resolved route points');
   let extraWarnings=[];
@@ -119,6 +105,15 @@ export function buildPipelineReview(input={}) {
     const grade=parseTable2ARows(profileRaw.table2a);
     if(grade.length<2||grade.some(row=>!Number.isFinite(row.stationValue)||!Number.isFinite(row.elevationValue))) throw new Error('Table 2A requires at least two explicit finite grade station/elevation rows');
   }else extraWarnings=validateLegacy(table1Text,table2Text,table3Text);
+  // CAD sheet metadata is retained per source sheet, in both legacy and
+  // profile routes. Never authorize native export from a contradicted or
+  // automatically joined route just because engineering properties are set.
+  const routeSheets=new Map();
+  for(const p of t1)if(p.sheetMeta)routeSheets.set(p.sheetIndex,p.sheetMeta);
+  for(const [sheet,meta] of routeSheets)for(const issue of meta.issues||[])extraWarnings.push({...issue,message:`Sheet ${sheet+1}: ${issue.message}`});
+  if(t1.some(p=>[p.x,p.y,p.z,p.globalX,p.globalY,p.globalZ].some(v=>!Number.isFinite(v)))) throw Error('Nonfinite Table 1 coordinates');
+  if(t1.some(p=>p.originalAngleDeg!==undefined && Math.abs(((p.angleDeg-p.originalAngleDeg+540)%360)-180)>0.1 && !p.sheetMeta)) extraWarnings.push({code:'PORT_SHEET_TRANSFORM_REVIEW_HOLD',message:'Declared sheet angle differs from continuity-derived transform by more than 0.1°; review source match-line geometry before export.'});
+  if(t1.some(p=>!p.sheetMeta&&[p.originX,p.originY,p.originZ].some((v,i)=>Math.abs(v-[t1[0].originX,t1[0].originY,t1[0].originZ][i])>0.001)))extraWarnings.push({code:'PORT_SHEET_ORIGIN_REVIEW_HOLD',message:'Explicit Table 1 origins disagree with the single origin authority. Review the match-line transforms before export.'});
   const configured=pipelineRadiusSettings(input.configurationDraft?{}:input.engineeringValues,input.scopedProfile,input.engineeringExtra);
   const config=input.configurationDraft || createConfiguration(configured.values,input.sourceReference,input.engineeringExtra);
   const sections=input.analysisSections || config.sections;
@@ -130,15 +125,29 @@ export function buildPipelineReview(input={}) {
   const sourceInput=withPipelineApprovedCatalogProductionInputs({table1Text,table2Text,table3Text,profileRaw,configurationDraft:config,analysisSections:sections,propertySections:input.propertySections||input.engineeringExtra?.propertySections||[]},catalogue||{});
   const output=buildPipelineProjectOutputs(sourceInput);
   const blockers=resolvePipelineInputXmlBlockerProvenance(output);
-  const allWarnings=[...(output.warnings||[]),...extraWarnings,...configured.issues,...(input.listWarnings||[]).map(message=>({code:'PORT_LIST_PARSE_REVIEW',message}))];
+  const list=input.listSourceEvidence;
+  const listBound=input.mode==='profile'&&list?.table1Text===table1Text&&['table2a','table3a','table3b','table3c'].every(k=>list?.profileRaw?.[k]===profileRaw?.[k]);
+  const ocr=input.ocrSourceEvidence;
+  const ocrBound=input.mode!=='profile'&&ocr?.table2Text===table2Text;
+  const numericalWarnings=[];
+  for(const [key,field] of Object.entries(config.fields||{}))if(field?.state==='INVALID')numericalWarnings.push({code:'PORT_NUMERIC_AUTHORITY_HOLD',message:`Invalid source configuration field ${key}; correct the explicit declaration before export.`});
+  // Value vs unset is distinct at the final writer plan. Check actual generated
+  // deltas and effective/emitted properties after all geometry/section transforms.
+  for(const e of output.inputXmlDocumentPlan?.elements||[]){
+    for(const key of ['deltaX','deltaY','deltaZ'])if(!nativeDecimal(e[key]))numericalWarnings.push({code:'PORT_NUMERIC_AUTHORITY_HOLD',message:`Element ${e.id} ${key} is not representable in the native writer.`});
+    for(const props of [e.properties,e.emittedProperties,e.mechanicalProperties,e.emittedMechanicalProperties])for(const [key,raw] of Object.entries(props||{})){
+      for(const v of Array.isArray(raw)?raw:[raw])if(typeof v==='number'&&!nativeDecimal(v))numericalWarnings.push({code:'PORT_NUMERIC_AUTHORITY_HOLD',message:`Element ${e.id} ${key} collides with native unset or loses numeric authority.`});
+    }
+  }
+  const allWarnings=[...(output.warnings||[]),...extraWarnings,...numericalWarnings,...configured.issues,...(listBound?(list.warnings||[]):[]).map(message=>({code:'PORT_LIST_PARSE_REVIEW',message}))];
   if(!output.coordinateRows.length || output.coordinateRows.some(r=>[r.x,r.y,r.z].some(v=>!Number.isFinite(v)))) throw new Error('Generated coordinate rows are missing or nonfinite');
   const sourceApproved=output.exportQualification?.inputXmlAllowed===true &&
     output.orchestration?.ready===true && output.inputXmlDocumentPlan?.ready===true &&
     typeof output.xmlText==='string' && /<PIPINGELEMENT\b/.test(output.xmlText);
   if(!input.sourceReference && !input.configurationDraft) allWarnings.push({code:'PORT_ENGINEERING_AUTHORITY_HOLD',message:'Engineering source reference required before export.'});
-  const localBlockers=allWarnings.filter(w=>/OUTSIDE_ROUTE_HOLD|GRADE_COVERAGE_HOLD|ENGINEERING_AUTHORITY_HOLD|MARKER_STATION_CONFLICT_HOLD|grade_profile_extrapolated|table3_h_clamped/.test(w.code||''));
+  const localBlockers=allWarnings.filter(w=>/OUTSIDE_ROUTE_HOLD|GRADE_COVERAGE_HOLD|ENGINEERING_AUTHORITY_HOLD|MARKER_STATION_CONFLICT_HOLD|SHEET_TRANSFORM_REVIEW_HOLD|SHEET_ORIGIN_REVIEW_HOLD|ROUTE_LENGTH_REVIEW_HOLD|ROUTE_SHEET_REVIEW_HOLD|ROUTE_PLANE_REVIEW_HOLD|NUMERIC_AUTHORITY_HOLD|grade_profile_extrapolated|table3_h_clamped/.test(w.code||''));
   const exportAllowed=sourceApproved && blockers.length===0 && localBlockers.length===0;
-  const result={output, warnings:allWarnings, blockers, localBlockers, exportAllowed, profileIssues:configured.issues, scopedProfile:configured.profile, sourceInput:{...sourceInput, listSourceEvidence:input.listSourceEvidence||null,ocrSourceEvidence:input.ocrSourceEvidence||null,catalogueWitness:input.catalogueWitness||null,scopedProfile:configured.profile,scopedProfileKey:profileKey(configured.profile)}};
+  const result={output, warnings:allWarnings, blockers, localBlockers, exportAllowed, profileIssues:configured.issues, scopedProfile:configured.profile, sourceInput:{...sourceInput,engineeringExtraJson:input.engineeringExtraJson??null, listSourceEvidence:listBound?list:null,ocrSourceEvidence:ocrBound?ocr:null,catalogueWitness:input.catalogueWitness||null,scopedProfile:configured.profile,scopedProfileKey:profileKey(configured.profile)}};
   return result;
 }
 
@@ -166,7 +175,7 @@ export function reviewArtifacts(review){
 
 export function reviewEvidence(review){
   return {schema:'CiiWorkbench.PipelineReview.v1',sourceRevision:SOURCE_REVISION,authority:'REVIEW_ONLY',
-    input:review.sourceInput, sourceDiagnostics:review.output.diagnostics, engineeringBlockers:review.blockers,
+    input:review.sourceInput, table1RouteSheets:(review.output.sheets||[]).filter(s=>s.meta).map(s=>({...s,coordinateSourceRows:review.output.table1Points.slice(s.startIndex,s.endIndex+1).map(p=>({lineIndex:p.lineIndex,rawLine:p.rawLine,x:p.x,y:p.y,z:p.z}))})), sourceDiagnostics:review.output.diagnostics, engineeringBlockers:review.blockers,
     localBlockers:review.localBlockers,warnings:review.warnings,exportAllowed:review.exportAllowed,
     coordinateRows:review.output.coordinateRows, inputXmlCoordinateRows:review.output.inputXmlCoordinateRows,
     sourceDocumentPlan:review.output.inputXmlDocumentPlan,reviewEnvelope:adaptReview('pipeline',review,{profile:review.scopedProfile})};

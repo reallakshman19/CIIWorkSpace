@@ -1,3 +1,4 @@
+import {isFiniteDecimal} from './pipeline-3d-model-geometry.js';
 import {
   buildMonotonicCoordinateMap,
   interpolateAbsoluteHFromCumulative,
@@ -21,14 +22,18 @@ function clean(value) {
 }
 
 function finiteOrNull(value) {
-  const match = clean(value).match(/-?\d+(?:\.\d+)?/);
-  if (!match) return null;
-  const number = Number(match[0]);
-  return Number.isFinite(number) ? number : null;
+  const token=clean(value);
+  if (!token || token===DASH || token==='-') return null;
+  if(!isFiniteDecimal(token)) throw Error('Malformed profile numeric field: '+token);
+  return Number(token);
 }
 
 function allNumbers(value) {
-  return (clean(value).match(/-?\d+(?:\.\d+)?/g) || []).map(Number).filter(Number.isFinite);
+  const token=clean(value);
+  if(!token||token===DASH||token==='-')return [];
+  const parts=token.split(/\s*(?:→|->)\s*/);
+  if(parts.length>2||!parts.every(isFiniteDecimal))throw Error('Malformed profile coordinate field: '+token);
+  return parts.map(Number);
 }
 
 function splitLines(text) {
@@ -50,6 +55,7 @@ function parseRows(text, headers) {
   const body = hasHeader(lines, headers) ? lines.slice(1) : lines;
   return body.map((line, index) => {
     const cells = splitTsv(line);
+    if(cells.length!==headers.length)throw Error('Malformed profile row '+(index+1)+': expected '+headers.length+' fields');
     return {
       sourceLine: index + 1,
       cells: headers.map((_, cellIndex) => cells[cellIndex] ?? ''),
