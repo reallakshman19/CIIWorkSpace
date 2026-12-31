@@ -76,3 +76,58 @@ test('Incoming CNODE on either side or unresolved compound law never receives ov
   const denied=await run('reviewed_transfer_copy',{a:x,b:y,options,reviewCopy:{...request(preview,[{id:JSON.stringify(['slot','3790',260,1,'add']),action:'add'}]),overridePhase:'preview'}});assert.ok(denied.error);assert.equal(denied.receipt,undefined);
  }
 });
+
+const setNative=(t,section,offset,field,value)=>{const p=parseSections(t),i=p.headers.get(section)+1+offset,k=2+field*13;p.lines[i]=p.lines[i].slice(0,k)+String(value).padStart(13,' ')+p.lines[i].slice(k+13);return p.lines.join(p.eol);};
+const setWall=(t,element,field,value)=>setNative(t,'ELEMENTS',element*15+Math.floor(field/6),field%6,value);
+test('Exact native wall domain: direct and inherited source/target corrosion, OD, wall and sentinel authority',async()=>{
+ const T=a,S=setWall(T,0,6,18.3),pair0=[['3790','3790'],['3830','3830']],pair1=[['3830','3830'],['3840','3840']];
+ const check=async(x,y,pairs,field,label,dir='A_TO_B')=>{
+  const {preview,options}=await setup(x,y,pairs,['wall_thickness'],dir);
+  assert.ok(!preview.engineeringOverrides.some(c=>c.kind==='wall'),label);
+  const deny=await run('reviewed_transfer_copy',{a:x,b:y,options,reviewCopy:{...request(preview,[{id:JSON.stringify(['wall',field]),action:'source'}]),overridePhase:'preview'}});
+  assert.ok(deny.error,label);assert.equal(deny.receipt,undefined,label);
+ };
+ for(const token of ['-1e-400','1e-400','0x0','-1','18.3']){
+  // Both native originals are examined even if the desired value is custom.
+  await check(S,setWall(T,0,8,token),pair0,0,'target corrosion '+token);
+  if(token!=='18.3')await check(setWall(S,0,8,token),T,pair0,0,'source corrosion '+token,'A_TO_B');
+ }
+ const T1=setWall(setWall(T,0,8,'-1e-400'),1,8,'-1.0101');
+ const S1=setWall(S,1,6,18.3);
+ await check(S1,T1,pair1,1,'inherited target origin');
+ await check(T1,S1,pair1,1,'inherited source origin');
+ await check(S1,T1,pair1,1,'reversed inherited origin','B_TO_A');
+ await check(S1,setWall(T,1,8,'-1.01009'),pair1,1,'near sentinel');
+ await check(setWall(S,0,5,'0x111'),T,pair0,0,'nondecimal OD');
+ await check(setWall(S,0,6,'0x12'),T,pair0,0,'nondecimal wall');
+ const finite=setWall(T,0,8,'18.299999999');
+ const ok=await setup(S,finite,pair0,['wall_thickness'],'A_TO_B');
+ assert.ok(ok.preview.engineeringOverrides.length,'strictly lower corrosion control');
+ const c=ok.preview.engineeringOverrides.find(c=>c.kind==='wall');
+ const out=await approve(S,finite,ok.options,ok.preview,[{id:c.id,action:'source'}]);
+ assert.equal(inspectNativeProfile(out.output_text).elements[0].wall,18.3);
+});
+
+test('Exact empty owner reuse, blank-template compaction and opaque deletion hold with logical owner custody',async()=>{
+ for(const d of [11,14]){
+  const T=read('private/Q_V'+d+'_CATALOGUE_TEE_WELDOLET_POLICY_REVIEW.CII'),p=parseSections(T),model=inspectNativeProfile(T),s=restraintIndex(model).get('90').find(r=>r.type===14),start=(s.pointer-1)*24+(s.slot-1)*4,aux=p.sections.get('RESTRANT'),b=aux.slice(start+4,start+8),pair=[['90','90']];
+  const empty=parseSections(T);empty.lines.splice(empty.headers.get('RESTRANT')+1+start,4,...b);
+  const E=empty.lines.join(empty.eol);
+  const z=await setup(T,E,pair,['nodeAttachments'],'A_TO_B'),add=z.preview.engineeringOverrides.find(c=>c.actions.includes('add'));assert.ok(add);
+  const r=await approve(T,E,z.options,z.preview,[{id:add.id,action:'add'}]);assert.equal(r.restraintUndo.control.oldCount,r.restraintUndo.control.newCount);assert.equal(r.slotChanges[0].oldPointer,s.pointer);assert.equal(r.slotChanges[0].ownerElement,s.ownerElements[0].element);assert.equal(restraintIndex(inspectNativeProfile(r.output_text)).get('90')[0].type,14);assert.deepEqual(r.restraintUndo.pointerEdits,[]);assert.equal(r.undoSha256,await shaText(E));
+  const clean=await setup(E,T,pair,['nodeAttachments'],'A_TO_B'),del=clean.preview.engineeringOverrides.find(c=>c.actions.includes('delete'));assert.ok(del);
+  const deleted=await approve(E,T,clean.options,clean.preview,[{id:del.id,action:'delete'}]);assert.equal(deleted.restraintUndo.control.newCount,deleted.restraintUndo.control.oldCount-1);assert.deepEqual(deleted.restraintUndo.opaquePreservation.compacted,[s.pointer]);assert.ok(deleted.restraintUndo.pointerEdits.every(x=>Number.isInteger(x.element)&&Number.isInteger(x.oldPointer)&&Number.isInteger(x.newPointer)));
+  for(const [f,v] of [[5,'91'],[3,'1e-400'],[1,'8'],[3,'0x0']]){
+   const bad=setNative(T,'RESTRANT',start+4,f,v),z=await setup(E,bad,pair,['nodeAttachments'],'A_TO_B');assert.ok(!z.preview.engineeringOverrides.some(c=>c.actions.includes('delete')));assert.ok(z.preview.rows.some(x=>x.warnings.some(w=>w.includes('opaque native slot')||w.includes('restraint decode unavailable'))));
+   const denial=await run('reviewed_transfer_copy',{a:E,b:bad,options:z.options,reviewCopy:{...request(z.preview,[{id:del.id,action:'delete'}]),overridePhase:'preview'}});assert.ok(denial.error);assert.equal(denial.receipt,undefined);
+  }
+  // A mixed wall + blocked deletion cannot issue any postimage plan.
+  const e=model.elements[s.ownerElements[0].element],mapped=[...new Set([e.from,e.to,'90'])].map(n=>[n,n]),bad=setNative(T,'RESTRANT',start+4,3,'1e-400'),src=setWall(E,e.index,6,8);
+  const mixed=await setup(src,bad,mapped,['nodeAttachments','wall_thickness'],'A_TO_B'),w=mixed.preview.engineeringOverrides.find(c=>c.kind==='wall'&&c.target.element===e.index);assert.ok(w);
+  const denied=await run('reviewed_transfer_copy',{a:src,b:bad,options:mixed.options,reviewCopy:{...request(mixed.preview,[{id:w.id,action:'source'},{id:del.id,action:'delete'}]),overridePhase:'preview'}});assert.ok(denied.error);assert.equal(denied.receipt,undefined);
+  const wallOnly=await approve(src,bad,mixed.options,mixed.preview,[{id:w.id,action:'source'}]);assert.deepEqual(parseSections(wallOnly.output_text).sections.get('RESTRANT'),parseSections(bad).sections.get('RESTRANT'));assert.equal(wallOnly.restraintUndo,null);
+  const finite=setNative(T,'RESTRANT',start,2,1000),other=setNative(T,'RESTRANT',start,2,2000),zero=setNative(T,'RESTRANT',start,2,0);
+  for(const [x,y] of [[finite,zero],[zero,finite]]){const z=await setup(x,y,pair,['nodeAttachments'],'A_TO_B');assert.ok(!z.preview.engineeringOverrides.some(c=>c.actions.includes('replace')));}
+  const positive=await setup(finite,other,pair,['nodeAttachments'],'A_TO_B'),c=positive.preview.engineeringOverrides.find(c=>c.actions.includes('replace'));assert.ok(c);const out=await approve(finite,other,positive.options,positive.preview,[{id:c.id,action:'replace'}]);assert.equal(restraintIndex(inspectNativeProfile(out.output_text)).get('90')[0].stiffness,1000);
+ }
+});

@@ -1,5 +1,7 @@
 import {createRequire} from 'node:module';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
 import {once} from 'node:events';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -55,5 +57,43 @@ try{
  const copy=await download('#trOverrideReceipt');const d=page.waitForEvent('download');await page.locator('#trOverrideDownload').click();const downloaded=await fs.readFile(await(await d).path(),'utf8');
  assert.equal(downloaded,copy.output_text);const model=inspectNativeProfile(downloaded),ix=restraintIndex(model);assert.ok(model.geometryOk);assert.equal(ix.get('3790')[0].type,14);assert.deepEqual(ix.get('3870').map(x=>x.type).sort((a,b)=>a-b),[8,14]);assert.equal(copy.undoSha256,r.sourceSha);
  await page.locator('#trOverrideClear').click();assert.equal(await page.locator('#trOverrideDownload').isDisabled(),true);
+ const wallIndex=cs.findIndex(c=>c.kind==='wall');assert.ok(wallIndex>=0&&wallIndex<50);
+ await page.locator('#trOverrideAction'+wallIndex).selectOption('custom');
+ const input=page.locator('#trOverrideValue'+wallIndex);await input.fill('19');await input.press('Tab');
+ await page.locator('#trOverridePreview').click();await wait('Engineering override preview verified');
+ await page.locator('#trOverrideAck').check();assert.equal(await page.locator('#trOverrideBuild').isEnabled(),true);
+ await page.locator('#trOverrideValue'+wallIndex).fill('20');await page.locator('#trOverrideValue'+wallIndex).press('Tab');
+ assert.equal(await page.locator('#trOverrideBuild').isDisabled(),true);assert.equal(await page.locator('#trOverrideDownload').isDisabled(),true);
+ await page.locator('#trDirection').selectOption('A_TO_B');assert.equal(await page.locator('#trNativeDownload').isDisabled(),true);assert.equal(await page.locator('#trOverrideDownload').count(),0);
+ // Actual Chromium module worker, exact independently frozen A/B witnesses.
+ // The UI above exercises a real download; these additional adversarial
+ // requests exercise the same worker gate without DOM-only mocks.
+ const frozen=process.env.EO_FROZEN_OUTPUT??await fs.mkdtemp(path.join(os.tmpdir(),'eo-browser-'));
+ if(!process.env.EO_FROZEN_OUTPUT)execFileSync(process.execPath,[root+'/tests/engineering-override-frozen-replay.mjs'],{cwd:root,env:{...process.env,EO_FROZEN_OUTPUT:frozen}});
+ let denies=0,positive=0;
+ for(const id of [...[11,14].flatMap(d=>['delete-inactive-cnode','delete-inactive-gap','delete-inactive-type','finite-to-zero','zero-to-finite','add-missing'].map(x=>'v'+d+'-'+x)),'wall-corrosion-negative-underflow','wall-corrosion-hex']){
+  const dir=path.join(frozen,'adversarial'),a=await fs.readFile(path.join(dir,id+'-A.CII'),'utf8'),b=await fs.readFile(path.join(dir,id+'-B.CII'),'utf8'),wall=id.startsWith('wall'),allow=id.endsWith('add-missing'),action=wall?'source':allow?'add':id.includes('delete')?'delete':'replace';
+  const result=await page.evaluate(async ({a,b,wall,action,allow})=>{
+   const worker=new Worker(new URL('workers/workbench-worker.js',location.href),{type:'module'});
+   let i=0;const call=(kind,args)=>new Promise((resolve,reject)=>{const request=++i;worker.onmessage=({data})=>{if(data.request===request)resolve(data)};worker.onerror=e=>reject(Error(e.message));worker.postMessage({request,kind,...args})});
+   const hash=async t=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t)))].map(x=>x.toString(16).padStart(2,'0')).join('');
+   try{
+    const h={sourceSha:await hash(a),targetSha:await hash(b)},pairs=(wall?['3790','3830']:['90']).map(n=>({nodeA:n,nodeB:n,...h,confirmed:true}));
+    const m=await call('compareC',{a,b,options:{pairs,tolerance:{x:100,y:100,z:100}}});if(!m.receipt)throw Error(m.error);
+    const options={...h,mappingReceipt:m.receipt,confirmedPairs:pairs,confirmedMembers:wall?[{elementA:0,elementB:0,confirmed:true}]:[],properties:[wall?'wall_thickness':'nodeAttachments'],acknowledged:true,direction:'A_TO_B'};
+    const p=await call('transfer_preview',{a,b,options});if(!p.receipt)throw Error(p.error);
+    const c=p.receipt.engineeringOverrides.find(x=>x.actions.includes(action));
+    const req={previewSha:p.receipt.receiptSha256,overrideSelections:[{id:c?.id??JSON.stringify(wall?['wall',0]:['slot','90',3,1,action]),action}],overrideAcknowledged:true,commonGlobalAxesReviewed:true};
+    const plan=await call('reviewed_transfer_copy',{a,b,options,reviewCopy:{...req,overridePhase:'preview'}});
+    if(!allow)return {offered:!!c,denied:!!plan.error&&!plan.receipt};
+    if(!plan.receipt||plan.receipt.output_text)throw Error(plan.error??'Preview leaked output');
+    const copy=await call('reviewed_transfer_copy',{a,b,options,reviewCopy:{...req,overridePlanId:plan.receipt.overridePlanId}});
+    return {offered:!!c,post:copy.receipt?.postSha256,undo:copy.receipt?.undoSha256,control:copy.receipt?.restraintUndo?.control,output:copy.receipt?.output_text};
+   }finally{worker.terminate()}
+  },{a,b,wall,action,allow});
+  if(!allow){assert.deepEqual(result,{offered:false,denied:true},id);denies++;}
+  else {const ref=JSON.parse(await fs.readFile(path.join(dir,id+'-receipt.json'),'utf8'));assert.equal(result.post,ref.postSha256,id);assert.equal(result.output,ref.output_text,id);assert.equal(result.undo,await shaText(b),id);assert.equal(result.control.oldCount,result.control.newCount);positive++;}
+ }
+ console.log(JSON.stringify({frozenBrowserDenials:denies,exactEmptyOwnerBrowserCopies:positive,customDirectionInvalidation:true}));
  assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'PASS',rows:r.counts.rows,selected:n,wall:copy.wallChanges.length,slots:copy.slotChanges.length,previewApprovalSeparated:true,compactEvidence:true,download:copy.postSha256,undo:copy.undoSha256}));
 }finally{if(browser)await browser.close();server.kill()}
