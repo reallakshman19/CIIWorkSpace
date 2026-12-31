@@ -2,8 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {PORTS,artifactPayload,artifactName,convertedArtifact,toDownloadBlob} from '../core/port-host.mjs';
-test('All four native utility mount routes are explicit and independently addressable',()=>{
- assert.deepEqual(Object.keys(PORTS),['names','xml-builder','pipeline','converters']);
+test('All six native utility mount routes are explicit and independently addressable',()=>{
+ assert.deepEqual(Object.keys(PORTS),['names','xml-builder','pipeline','uxml-compare','uxml-transfer','converters']);
  const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
  for(const key of Object.keys(PORTS))assert.match(html,new RegExp('data-tab="'+key+'"'));
  assert.doesNotMatch(html,/<iframe\b/i);
@@ -31,7 +31,7 @@ test('Failed and unsupported exports do not produce false artifacts or unsafe na
  assert.throws(()=>artifactPayload({arbitrary:'stuff'}));
 });
 
-test('All four actual native entry modules load, with shared converter helper signatures',async()=>{
+test('All six actual native entry modules load, with shared converter helper signatures',async()=>{
  for(const [key,p] of Object.entries(PORTS)){const m=await p.load();assert.equal(typeof m.mount,'function',key);}
  const c=await PORTS.converters.load();
  for(const k of ['setInput','convertXmlToUxml','convertCiiToUxml'])assert.equal(typeof c[k],'function');

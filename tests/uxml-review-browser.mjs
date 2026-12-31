@@ -1,0 +1,37 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import fs from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {sampleUxml} from '../ports/uxml-review/sample.mjs';
+import {fromUxmlXml} from '../vendor/converters/vendor/from-uxml-xml.js';
+const root=fileURLToPath(new URL('..',import.meta.url));
+const server=spawn(process.env.PYTHON??'python',['launch_preview.py','--port','8165','--no-open'],{cwd:root,stdio:['ignore','pipe','pipe']});
+let browser;
+try{
+ const [chunk]=await once(server.stdout,'data'),url=String(chunk).match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0];assert.ok(url);
+ browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),args:['--no-sandbox']});
+ const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true});
+ const errors=[],external=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(!r.url().startsWith(url)&&!r.url().startsWith('blob:')&&!r.url().startsWith('data:'))external.push(r.url())});
+ await page.goto(url);await page.locator('[data-tab="uxml-compare"]').click();let panel=page.locator('[data-port="uxml-compare"]');const id=(p,s)=>p.locator('[data-id="'+s+'"]');
+ await id(panel,'sample').click();await panel.getByText('Sample-B.uxml',{exact:false}).waitFor();
+ const endpoint=(side,text)=>panel.locator('.ux-endpoint[data-side="'+side+'"]').filter({hasText:text});
+ await endpoint('A','· PIPE (3)').click();await endpoint('B','· PIPE (3)').click();
+ await panel.getByText('PIPE → PIPE · 1:1',{exact:false}).waitFor();assert.equal(await panel.locator('.ux-line').count(),1);
+ await panel.locator('[data-stage="geometry"]').click();
+ await id(panel,'objA').selectOption({label:'A-C1'});await id(panel,'objB').selectOption({label:'B-C1'});await id(panel,'pair').click();
+ await panel.getByText('1 object pairs',{exact:false}).waitFor();assert.equal(await panel.locator('svg line[aria-label="Remove confirmed pair"]').count(),1);
+ await panel.locator('.ux-geometry svg').hover();await page.mouse.wheel(0,-1000);assert.equal(await panel.locator('svg line[aria-label="Remove confirmed pair"]').count(),1);
+ await panel.locator('[data-stage="fields"]').click();await endpoint('A','/name [object').click();await endpoint('B','/name [object').click();
+ await panel.getByText('/name → /name',{exact:false}).waitFor();
+ await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');
+ await id(panel,'generate').click();await panel.getByText('METADATA_COPY_REVIEW',{exact:true}).waitFor();await id(panel,'all').click();await id(panel,'copy').click();await id(panel,'download').waitFor();
+ const download=async btn=>{const p=page.waitForEvent('download');await id(panel,btn).click();return fs.readFile(await (await p).path(),'utf8')};
+ const out=await download('download'),undo=await download('undo');assert.equal(undo,sampleUxml('B'));const post=fromUxmlXml(out,{now:'2026-01-01T00:00:00Z'}),pre=fromUxmlXml(undo,{now:'2026-01-01T00:00:00Z'});pre.components[0].name='Source route item 1';assert.deepEqual(post,pre);
+ await page.locator('[data-tab="uxml-compare"]').click();panel=page.locator('[data-port="uxml-compare"]');assert.equal(await panel.locator('.ux-line').count(),1);
+ await id(panel,'fileA').setInputFiles({name:'new.uxml',mimeType:'application/xml',buffer:Buffer.from(sampleUxml('A'))});await panel.getByText('new.uxml',{exact:false}).waitFor();
+ await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');assert.ok(await id(panel,'generate').isDisabled());assert.equal(await id(panel,'download').count(),0);
+ assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log(JSON.stringify({status:'PASS',typeConnector:true,geometryConnectorZoom:true,fieldConnector:true,actualDownload:true,exactUndo:true,staleInvalidation:true,external,errors}));
+}finally{await browser?.close();server.kill()}

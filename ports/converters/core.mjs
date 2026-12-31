@@ -164,6 +164,11 @@ function stableProjection(doc){
   if(copy.header)delete copy.header.createdAt;
   return stable(copy);
 }
+function transferReviewOrigin(text){
+ const root=parsePsi116Structure(text);if(localName(root)!=='uxml')return false;
+ const headers=root.children.filter(n=>localName(n)==='header');
+ for(const n of headers){if(n.attributes.data==null)continue;const h=JSON.parse(n.attributes.data);if(Object.hasOwn(h,'uxmlTransferReview'))return true;}return false;
+}
 async function uxmlToXml(bytes,name,options){
   const text=decode(bytes);
   checkXml(text);
@@ -198,7 +203,7 @@ async function uxmlToXml(bytes,name,options){
     if(mode!=='projection')return held(name,'Edited source-backed UXML; exact restore held. Choose explicitly original XML (exclude edits), or reviewed PSI projection.');
   }else if(mode!=='projection')return held(name,'No embedded PSI116 source to restore. Choose reviewed geometry projection explicitly.');
   // No projection of a held, incomplete model may be used to write data.
-  if(builder||doc.header?.analysisRelease==='BLOCKED')return held(name,'UXML carries an engineering HOLD; no PSI geometry regeneration. Use verified original source recovery if present.');
+  if(builder||transferReviewOrigin(text)||doc.header?.analysisRelease==='BLOCKED')return held(name,'UXML carries an engineering HOLD; no PSI geometry regeneration. Use verified original source recovery if present.');
   const {convertUxmlToPsiXml,uxmlPsiTraceToCsv}=await import('../../vendor/converters/converters/uxml-cii/uxml-to-psi-xml.js');
   const result=convertUxmlToPsiXml(doc,{sourceName:name,keepLoopVectors:true,keepStationIdentity:true,keepShortCiiSpans:true,keepCiiStations:true});
   const report=info({mode:'reviewed PSI geometry projection',byteExact:false,releaseBlocked:result.releaseBlocked,summary:result.summary,diagnostics:result.diagnostics,
@@ -244,6 +249,7 @@ async function uxmlToCii(bytes,name,options){
   if(![11,14].includes(target))return held(name,'Choose target v11 or v14 explicitly.');
   const action=options.historyAction||'unchanged';
   if(!['unchanged','audit','apply','original','projection'].includes(action))return held(name,'Unrecognized history decision.');
+  if(transferReviewOrigin(text)&&action!=='original')return held(name,'UXML Transfer review copy: native regeneration held; choose original-only recovery.');
   if(nativeOrigin){
     if(sourceVersion&&target!==Number(sourceVersion))return held(name,'Selected dialect differs from immutable source. Restore original native CII first, then explicitly convert v11/v14.');
     if(action==='projection')return held(name,'Native-origin UXML cannot fall back to lossy geometry projection.');
