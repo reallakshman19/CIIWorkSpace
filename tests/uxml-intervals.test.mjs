@@ -43,3 +43,8 @@ test('Competing explicit carrier is ambiguous; source overlap cannot silently sh
  a.segments.push({...a.segments[0],id:'Adup'});a.components[0].segmentIds.push('Adup');const A2=await discover(toUxmlXml(a)),B2=await discover(toUxmlXml(graph('B',true)));const p2=['start','end','third'].map(n=>({source:[...A2.objects.values()].find(o=>o.id==='A'+n).key,target:[...B2.objects.values()].find(o=>o.id==='B'+n).key}));
  assert.ok(intervalReview(A2,B2,p2,p2,.001).rows.every(r=>r.status==='TARGET_REUSE_REVIEW'));
 });
+test('Contradictory normalized fitting classification cannot masquerade as straight pipe',async()=>{
+ const a=graph('A',false),b=graph('B',true);b.components[1].type='ELBOW';b.components[1].normalizedType='PIPE';
+ const A=await discover(toUxmlXml(a)),B=await discover(toUxmlXml(b));const pairs=['start','end','third'].map(n=>({source:[...A.objects.values()].find(o=>o.id==='A'+n).key,target:[...B.objects.values()].find(o=>o.id==='B'+n).key}));
+ const result=intervalReview(A,B,pairs,pairs,.001);assert.equal(result.rows[0].status,'INCOMPLETE_OR_DISCONNECTED');assert.equal(result.rows[0].covers.length,1);
+});

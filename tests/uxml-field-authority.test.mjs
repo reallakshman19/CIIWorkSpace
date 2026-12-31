@@ -24,3 +24,9 @@ test('Physical range and pressure-basis checks plus coupled section review',asyn
  assert.deepEqual(rows.map(r=>r.status),['ENGINEERING_RANGE_HOLD','ENGINEERING_RANGE_HOLD','ENGINEERING_RANGE_HOLD','ENGINEERING_DIFFERENCE_REVIEW']);
  const z=await make(graph('A',{'PRESSURE-1':100}),graph('B',{'PRESSURE-1':200},{},g=>delete g.units.pressureBasis),[der('PRESSURE-1')]);assert.equal(z.rows[0].status,'PRESSURE_BASIS_UNASSESSED');
 });
+test('Conflicting raw/normalized classification cannot falsely admit authored process transfer',async()=>{
+ for(const change of [g=>{g.components[0].type='ELBOW';g.components[0].normalizedType='PIPE'},g=>{g.components[0].normalized.type='ELBOW'},g=>{delete g.components[0].type;g.components[0].normalizedType='PIPE'}])for(const side of ['A','B']){
+  const A=await discover(toUxmlXml(graph('A',{'TEMPERATURE-1':100},{},side==='A'?change:null))),B=await discover(toUxmlXml(graph('B',{'TEMPERATURE-1':50},{},side==='B'?change:null)));
+  const x=[...A.types.values()].find(t=>t.collection==='Components'),y=[...B.types.values()].find(t=>t.collection==='Components'),r=typeRule(A,B,x.key,y.key),p=objectPair(A,B,r,x.objects[0],y.objects[0]),f=fieldRule(A,B,r,der('TEMPERATURE-1'),der('TEMPERATURE-1')),l=preview(A,B,[r],[p],[f]);assert.equal(l.rows[0].status,'CLASSIFICATION_CONFLICT_REVIEW');await assert.rejects(exportCopy(A,B,[r],[p],[f],'A→B',[l.rows[0].id]),/held or stale/);
+ }
+});
