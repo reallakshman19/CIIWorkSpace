@@ -12,7 +12,7 @@ export async function coordsWorkerExercise(call,a,b,direction,hold,globalHold=fa
  const req={previewSha:r.receipt.receiptSha256,overrideAcknowledged:true,commonGlobalAxesReviewed:true};
  const plan=s=>call('reviewed_transfer_copy',{a,b,options,reviewCopy:{...req,overrideSelections:s,overridePhase:'preview'}});
  const selected=i=>({id:JSON.stringify(['wall',i]),action:'source'});
- const result={offered:!!c,independent:!!independent,reason:r.receipt.rows[0].warnings.find(w=>w.includes('COORDS'))??null};
+ const result={offered:!!c,independent:!!independent,reason:r.receipt.rows[0].warnings.find(w=>w.includes('COORDS')||w.includes('ELEMENTS'))??null};
  if(hold){
   const p=await plan([selected(0)]);result.isolated=!!p.error&&!p.receipt;
   const q=await plan([selected(1),selected(0)]);result.mixed=!!q.error&&!q.receipt;

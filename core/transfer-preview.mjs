@@ -572,7 +572,7 @@ function engineeringOverrideCandidates(rows,source,target,a,b,mapping,forward,pa
  const blankAvailable=canBlank(targetAux)||canBlank(sourceAux);
  for(let i=0;i<rows.length;i++){
   const r=rows[i];
-  if(mappedIdentityHold(sourceIdentity,targetIdentity,r.source,r.target)){const reason=mappedIdentityReason(sourceIdentity,targetIdentity,r.source,r.target);r.warnings.push(reason.includes('COORDS')?'Override HOLD: '+reason:'Override HOLD: exact native decimal endpoint or coordinate identity unavailable.');continue;}
+  if(mappedIdentityHold(sourceIdentity,targetIdentity,r.source,r.target)){const reason=mappedIdentityReason(sourceIdentity,targetIdentity,r.source,r.target);r.warnings.push((reason.includes('COORDS')||reason.includes('ELEMENTS'))?'Override HOLD: '+reason:'Override HOLD: exact native decimal endpoint or coordinate identity unavailable.');continue;}
   if(r.property==='wall_thickness'){
    const x=source.elements[r.source.element],y=target.elements[r.target.element],v=r.proposed.value,w=r.before.value;
    const xf=sourceSections[x?.index],yf=targetSections[y?.index];

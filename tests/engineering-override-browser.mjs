@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {parseSections,inspectNativeProfile,shaText} from '../core/native-profile.mjs';
 import {restraintIndex} from '../core/restraint-transfer-review.mjs';
 import {coordsCases,expectedCoordsCase} from './native-coords-cases.mjs';
+import {deltaCases} from './native-delta-cases.mjs';
 const require=createRequire(import.meta.url),{chromium}=require('playwright'),root=fileURLToPath(new URL('..',import.meta.url));
 const server=spawn('python3',['launch_preview.py','--no-open','--port','8146'],{cwd:root,stdio:['ignore','pipe','ignore']});
 let browser;
@@ -150,5 +151,19 @@ try{
  }
  assert.equal(coordDenied,48);assert.equal(coordMixed,48);assert.equal(coordCopies,64);
  console.log(JSON.stringify({coordsBrowserDenials:coordDenied,coordsMixedAtomicDenials:coordMixed,coordsExactCopies:coordCopies}));
+ let deltaDenied=0,deltaMixed=0,deltaCopies=0;
+ for(const c of deltaCases()){
+  const r=await page.evaluate(async ({a,b,direction,hold,globalHold})=>{
+   const {coordsWorkerExercise}=await import(new URL('tests/native-coords-worker.mjs',location.href));
+   const worker=new Worker(new URL('workers/workbench-worker.js',location.href),{type:'module'});let i=0;
+   const call=(kind,args)=>new Promise((resolve,reject)=>{const request=++i;worker.onmessage=({data})=>{if(data.request===request)resolve(data)};worker.onerror=e=>reject(Error(e.message));worker.postMessage({request,kind,...args})});
+   try{return await coordsWorkerExercise(call,a,b,direction,hold,globalHold)}finally{worker.terminate()}
+  },c);
+  assert.deepEqual({...r,reason:!!r.reason},expectedCoordsCase(c),c.id);
+  if(c.hold){deltaDenied++;deltaMixed++;}
+  if(!c.globalHold)deltaCopies++;
+ }
+ assert.equal(deltaDenied,44);assert.equal(deltaMixed,44);assert.equal(deltaCopies,72);
+ console.log(JSON.stringify({deltaBrowserDenials:deltaDenied,deltaMixedAtomicDenials:deltaMixed,deltaExactCopies:deltaCopies}));
  assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'PASS',rows:r.counts.rows,selected:n,wall:copy.wallChanges.length,slots:copy.slotChanges.length,previewApprovalSeparated:true,compactEvidence:true,download:copy.postSha256,undo:copy.undoSha256}));
 }finally{if(browser)await browser.close();server.kill()}
