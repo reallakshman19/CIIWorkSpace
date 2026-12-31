@@ -9,6 +9,7 @@ import {readCiiVersion,readCii} from '../../vendor/converters/converters/uxml-ci
 import {fromUxmlXml} from '../../vendor/converters/vendor/from-uxml-xml.js';
 import {toUxmlXml} from '../../vendor/converters/converters/uxml-cii/uxml-writer.js';
 import {hash} from '../../vendor/converters/tabs/model-converters/history/archive.js';
+import {parsePsi116Structure} from '../../vendor/converters/vendor/UxmlPsi116SchemaMapper.js';
 
 import {SOURCE_COMMIT,ROUTES,bytesOf,outputBytes,outputText} from './shared.mjs';
 export {SOURCE_COMMIT,ROUTES,bytesOf,outputBytes,outputText};
@@ -75,13 +76,52 @@ async function xmlProjection(text,name,sourceSha,missingLengthUnit){
   return {result,review};
 }
 
-// Origin is carried in the exact embedded PSI source, not in mutable UXML
-// headers or caller-supplied options. Detect either stable builder source marker.
+// Origin is a semantic property of the embedded source, not the spelling
+// of its markup or a caller's editable UXML metadata. Use the same DTD-free
+// structural reader as PSI import; it resolves predefined/numeric character
+// references and CDATA. Match expanded local names conservatively even if a
+// marker uses a different namespace, rather than treating it as new authority.
+const psiSource=s=>s?.id==='PSI116'||s?.id==='PSI116-SOURCE'||s?.format==='PSI116';
+const localName=node=>String(node?.name??'').split(':').at(-1).toLowerCase();
+const markerValue=value=>String(value??'').trim().replace(/\s+/g,' ').toLowerCase();
 export function isBuilderSource(text){
- return typeof text==='string'&&(/<(?:[\w.-]+:)?Source(?:\s[^>]*)?>\s*XML Builder\s*<\/(?:[\w.-]+:)?Source\s*>/i.test(text)||/<(?:[\w.-]+:)?FullName(?:\s[^>]*)?>\s*\/CUSTOM\/XML_BUILDER\s*<\/(?:[\w.-]+:)?FullName\s*>/i.test(text));
+ if(typeof text!=='string'||!text.trimStart().startsWith('<'))return false;
+ checkXml(text);
+ const root=parsePsi116Structure(text),stack=[{node:root,parent:null,namespaces:Object.create(null)}];
+ const psi=localName(root)==='pipestressexport';
+ while(stack.length){
+   const {node,parent,namespaces:inherited}=stack.pop(),name=localName(node),value=markerValue(node.text);
+   // Resolve in-scope namespace declarations (including rebinding). The
+   // identity gate is intentionally conservative: a known marker in a
+   // foreign namespace is still not permission to regenerate native data.
+   const declarations=Object.entries(node.attributes||{}).filter(([k])=>k==='xmlns'||k.startsWith('xmlns:'));
+   const namespaces=declarations.length?Object.assign(Object.create(inherited),Object.fromEntries(declarations.map(([k,v])=>[k==='xmlns'?'':k.slice(6),v]))):inherited;
+   const prefix=node.name.includes(':')?node.name.split(':')[0]:'';
+   const namespace=namespaces[prefix];
+   if(psi&&(name==='source'||name==='fullname')&&prefix&&namespace===undefined)throw Error('Unbound PSI provenance namespace; no regeneration.');
+
+   if(name==='source'&&value==='xml builder'||name==='fullname'&&value==='/custom/xml_builder')return true;
+   // The native InputXML review export is also known Builder origin.
+   if(name==='pipingmodel'&&Object.entries(node.attributes||{}).some(([k,v])=>k.split(':').at(-1).toLowerCase()==='jobname'&&markerValue(v)==='xml_builder'))return true;
+   // Source and Pipe/FullName are simple-valued provenance fields. Mixed
+   // nested markup here is not a valid alternative origin declaration.
+   if(psi&&node.children.length&&((name==='source'&&parent===root)||(name==='fullname'&&localName(parent)==='pipe')))
+     throw Error('Ambiguous PSI source-origin marker; no regeneration.');
+   for(const child of node.children||[])stack.push({node:child,parent:node,namespaces});
+ }
+ return false;
 }
 function builderOrigin(doc){
- return doc.header?.reviewKind==='XML_BUILDER_SOURCE_REVIEW'||(doc.sources||[]).some(s=>isBuilderSource(s.sourceText));
+ const sources=doc.sources||[];
+ // Do not allow malformed or disguised embedded PSI records to fall through
+ // as unrelated authored geometry. Non-XML native/ledger records are skipped.
+ let known=doc.header?.reviewKind==='XML_BUILDER_SOURCE_REVIEW';
+ for(const source of sources){
+   const raw=source.sourceText;
+   if(psiSource(source)&&(typeof raw!=='string'||!raw.trimStart().startsWith('<')))throw Error('Embedded PSI116 source text missing or malformed; no regeneration.');
+   if(isBuilderSource(raw))known=true;
+ }
+ return known;
 }
 function builderReviewGraph(doc){
   if(!doc)return doc;
@@ -94,12 +134,12 @@ async function xmlToUxml(bytes,name,options){
     const mapped=await mapCaesarInputXmlReview(text,name,sourceSha,options);
     return {ok:true,reviewOnly:true,reviewMessage:mapped.doc.header.notes,outputs:[{name:stem(name)+'.inputxml.geometry-review.uxml',text:toUxmlXml(mapped.doc),mime:'application/xml;charset=utf-8'},audit(stem(name)+'.inputxml-uxml.audit.json',info(mapped.report))],logs:{stdout:[mapped.doc.header.notes],stderr:[]}};
   }
+  const builderReview=isBuilderSource(text)||(options.xmlBuilderReview===true&&options.analysisRelease==='BLOCKED');
   const {result,review}=await xmlProjection(text,name,sourceSha,options.missingLengthUnit);
   const {doc,...rest}=result,report=info({...rest,sourceSha256:sourceSha,sourceFormat:'PSI116',geometryReviewAvailable:!!review,analysisReleaseBlocked:result.releaseBlocked});
   // The audit uses upstream diagnostic and repair scanner; never commit a
   // topology/support suggestion during converter export.
   const outputs=[];
-  const builderReview=isBuilderSource(text)||(options.xmlBuilderReview===true&&options.analysisRelease==='BLOCKED');
   if(builderReview)report.analysisReleaseBlocked=true;
   if(!result.releaseBlocked&&doc)outputs.push({name:stem(name)+(builderReview?'.builder-review.uxml':'.uxml'),text:toUxmlXml(builderReview?builderReviewGraph(doc):doc),mime:'application/xml;charset=utf-8'});
   if(review)outputs.push({name:stem(name)+'.geometry-review.uxml',text:toUxmlXml(builderReview?builderReviewGraph(review):review),mime:'application/xml;charset=utf-8'});
@@ -137,7 +177,7 @@ async function uxmlToXml(bytes,name,options){
     if(!unchanged&&options.xmlMode!=='original')return held(name,'Edited InputXML review projection held; choose original recovery explicitly. No native XML patch scope is qualified.');
     return {ok:true,reviewOnly:true,reviewMessage:unchanged?'Exact original InputXML and source ledger verified.':'Original InputXML recovered; all edited geometry excluded.',outputs:[{name:stem(source.name)+(unchanged?'':'-original')+'.input.xml',text:source.sourceText,mime:'application/xml;charset=utf-8'},audit(stem(name)+'.inputxml-restore.audit.json',info({byteExact:true,sourceSha256:source.hash,ledgerSha256:ledger[0].hash,editsApplied:false}))],logs:{stdout:['Verified original InputXML only'],stderr:[]}};
   }
-  const records=doc.sources.filter(s=>s.id==='PSI116'||s.format==='PSI116'&&typeof s.sourceText==='string');
+  const records=doc.sources.filter(psiSource);
   if(records.length>1)return held(name,'Ambiguous original PSI116 source records.');
   const mode=options.xmlMode||'exact';
   if(records.length===1){
@@ -193,7 +233,7 @@ async function uxmlToCii(bytes,name,options){
   checkXml(text);
   const {isPtsReviewArchive,ptsOriginalSource}=await import('../../vendor/converters/tabs/model-converters/history/pts-review-source.js');
   const pts=isPtsReviewArchive(text),doc=fromUxmlXml(pts?ptsOriginalSource(text):text);
-  for(const source of doc.sources||[])if((source.id==='PSI116'||source.format==='PSI116')&&typeof source.sourceText==='string'&&await hash(utf8.encode(source.sourceText))!==source.hash)return held(name,'Embedded PSI116 source hash mismatch; no native write.');
+  for(const source of doc.sources||[])if(psiSource(source)&&typeof source.sourceText==='string'&&await hash(utf8.encode(source.sourceText))!==source.hash)return held(name,'Embedded PSI116 source hash mismatch; no native write.');
   if(builderOrigin(doc))return held(name,'XML Builder origin is source-review only, regardless of the editable UXML header. Native CII generation is not qualified.');
   const sourceVersion=/^CII (11|14)$/.exec(doc.header?.axes?.source?.format||'')?.[1];
   const nativeOrigin=!!(pts||sourceVersion||doc.header?.ciiHistory||doc.sources.some(s=>['cii14-source-v1','cii-native-history-v1'].includes(s.kind))||files.some(f=>f.role==='history'));

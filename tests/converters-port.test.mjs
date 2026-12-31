@@ -141,3 +141,56 @@ test('loopback PSI route rejects stale SHA, unknown operation and external origi
     assert.equal(r.status,400);assert.ok((await r.json()).error);
   }
 });
+
+test('XB-IR-05 re-review: semantic Builder origin survives equivalent XML encoding and both actual native writer paths',async()=>{
+ const {buildXmlBuilder}=await import('../ports/xml-builder/builder.mjs');
+ const {isBuilderSource}=await import('../ports/converters/core.mjs');
+ const t={branchRows:'BranchName\tNodeNumber\tBoreMm\tWallThickness\tOutsideDiameter\tMaterialName\tMaterialCode\tP1\tT1\tCorrosionAllowance\tInsulationThickness\tFluidDensity\n/B1\t10\t100\t6\t114.3\tA106-B\t177\t1200\t100\t0\t0\t980',coordinateRows:'BranchName\tNodeNumber\tX\tY\tZ\n/B1\t10\t0\t0\t0\n/B1\t20\t100\t0\t0\n/B1\t30\t200\t0\t0'};
+ const model=buildXmlBuilder(t),raw=model.psiXmlText;
+ const forms={
+   literal:raw,
+   decimal:raw.replace('XML Builder','XML&#32;Builder').replace('/CUSTOM/XML_BUILDER','/CUSTOM/XML&#95;BUILDER'),
+   hex:raw.replace('XML Builder','XML&#x20;Builder').replace('/CUSTOM/XML_BUILDER','/CUSTOM/XML&#x5f;BUILDER'),
+   cdata:raw.replace('XML Builder','<![CDATA[XML Builder]]>').replace('/CUSTOM/XML_BUILDER','<![CDATA[/CUSTOM/XML_BUILDER]]>'),
+   sourceOnly:raw.replace('XML Builder',' XML&#x20;Builder ').replace('/CUSTOM/XML_BUILDER','/OTHER/PIPE'),
+   fullNameOnly:raw.replace('XML Builder','Other author').replace('/CUSTOM/XML_BUILDER',' /CUSTOM/XML&#95;BUILDER '),
+   prefixed:raw.replace('<PipeStressExport ','<PipeStressExport xmlns:p="http://aveva.com/pipeStress116.xsd" ').replace('<Source>','<p:Source>').replace('</Source>','</p:Source>').replace('<FullName>','<p:FullName>').replace('</FullName>','</p:FullName>'),
+   comment:raw.replace('XML Builder','XML<!-- provenance --> Builder').replace('/CUSTOM/XML_BUILDER','/CUSTOM/XML<!-- split -->_BUILDER'),
+ };
+ for(const [label,source] of Object.entries(forms)){
+   assert.equal(isBuilderSource(source),true,label);
+   const incoming=await convertRoute('xml-to-uxml',source,label+'.xml',{baseUrl});
+   assert.ok(incoming.ok,incoming.reason);assert.equal(incoming.reviewOnly,true,label);
+   const u=uxml(incoming);assert.ok(u,label);
+   const d=fromUxmlXml(u.text);assert.equal(d.header.reviewKind,'XML_BUILDER_SOURCE_REVIEW');
+   assert.equal(d.header.analysisRelease,'BLOCKED');
+   assert.equal(d.sources.find(s=>s.id==='PSI116').sourceText,source);
+   // Native endpoint itself, with the actual source bytes and valid hash.
+   const direct=await fetch(baseUrl+'api/converters/psi',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'psi-to-cii-v11',text:source,sourceSha:sha(source)})});
+   const rejection=await direct.json();assert.equal(direct.status,400,label);assert.match(rejection.error,/XML Builder source review/);assert.equal(rejection.output_text,undefined);
+   // Actual route with altered engineering metadata and catalogue fields;
+   // both requested target dialects use real loopback service on success.
+   for(const c of d.components){c.rawAttributes['CATALOGUE-FIELD-SOURCES']=JSON.stringify({odMm:{sourceValue:114.3},wallThicknessMm:{sourceValue:6}});c.rawAttributes.MATERIAL='A106-B';}
+   d.header.analysisRelease='APPROVED';d.header.purpose='cross-repo-piping-exchange';delete d.header.reviewKind;
+   const forged=toUxmlXml(d);
+   for(const targetVersion of [11,14]){
+     const result=await convertRoute('uxml-to-cii',forged,label+'.uxml',{baseUrl,historyAction:'projection',targetVersion});
+     assert.equal(result.blocked,true,label);assert.ok(result.outputs.length&&result.outputs.every(o=>o.name.endsWith('.audit.json')),label);
+   }
+   const regenerated=await convertRoute('uxml-to-xml',forged,label+'.uxml',{baseUrl,xmlMode:'projection'});
+   assert.equal(regenerated.blocked,true,label);assert.ok(regenerated.outputs.every(o=>o.name.endsWith('.audit.json')),label);
+   const exact=await convertRoute('uxml-to-xml',forged,label+'.uxml',{baseUrl,xmlMode:'original'});
+   assert.ok(exact.ok,exact.reason);assert.equal(exact.outputs[0].text,source);assert.equal(sha(exact.outputs[0].text),sha(source));
+ }
+ const corruption=fromUxmlXml(uxml(await convertRoute('xml-to-uxml',forms.decimal,'encoded.xml')).text);
+ corruption.sources.find(s=>s.id==='PSI116').hash='0'.repeat(64);
+ for(const targetVersion of [11,14]){
+   const r=await convertRoute('uxml-to-cii',toUxmlXml(corruption),'bad.uxml',{baseUrl,historyAction:'projection',targetVersion});assert.ok(r.blocked);assert.equal(native(r),undefined);
+ }
+ const mixed=raw.replace('XML Builder','XML <x/>Builder').replace('/CUSTOM/XML_BUILDER','/OTHER/PIPE');
+ const ambiguous=await convertRoute('xml-to-uxml',mixed,'ambiguous.xml');
+ // Either review-only or blocked; never generic projection authority.
+ assert.ok(ambiguous.blocked||ambiguous.reviewOnly);
+ assert.throws(()=>isBuilderSource(raw.replace('</Source>','</Wrong>')),/MISMATCHED_TAG/);
+ assert.equal(isBuilderSource(model.inputXmlText),true);
+});

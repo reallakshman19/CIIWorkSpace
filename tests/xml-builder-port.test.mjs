@@ -184,3 +184,56 @@ test('XB-IR-09/10 revision receipt and common export availability share current 
  const status=adaptReview('xml-builder',r,{profile:r.scopedProfile,revision:42}).artifacts;
  assert.equal(status.find(x=>x.name==='builder.psi.xml').availability,'UNAVAILABLE');assert.equal(status.find(x=>x.name==='builder.input.xml').availability,'UNAVAILABLE');assert.equal(status.find(x=>x.name==='builder.xml').availability,'AVAILABLE');
 });
+
+test('XB-IR-02 re-review: target-axis and unit conversion admission distinguishes genuine zero from physical unset collisions',()=>{
+ const base=table([[0,0,0],[100,0,0]]);
+ function expectHeld(v,field){const r=buildXmlBuilder(v);assert.ok(r.hold.some(x=>x.includes(field)),JSON.stringify(r.hold));assert.ok(r.uxmlHold.length);assert.equal(r.inputXmlText,'');assert.equal(r.psiXmlText,'');assert.ok(r.xmlText);}
+ // Absolute and delta colliding with native sentinel after (X,Z,-Y).
+ for(const y of [1.0101,1.0100996,1.0101004]) {
+   expectHeld(table([[0,0,0],[100,y,0]]),'axis transform');
+   expectHeld(table([[0,y,0],[100,y,0]]),'axis transform');
+   // Different station positions whose difference alone collides.
+   expectHeld(table([[0,100,0],[100,100+y,0]]),'coordinate delta');
+ }
+ for(const coords of [[[0,0,0],[-1.0101,100,0]],[[0,0,0],[100,0,-1.0101]]])expectHeld(table(coords),'axis transform');
+ // Safe sign flip and near-boundary values must NOT be blanket-rejected.
+ for(const y of [-1.0101,1.0100994,1.0101006]){
+   const r=buildXmlBuilder(table([[0,0,0],[100,y,0]]));assert.deepEqual(r.hold,[]);assert.match(r.inputXmlText,new RegExp('DELTA_Z="'+(-y).toFixed(6)+'"'));
+ }
+ const density=v=>({...base,branchRows:base.branchRows.replace('OutsideDiameter','OutsideDiameter\tFluidDensity')+'\t'+v});
+ for(const n of ['1e-320','1e-310','0.49'])expectHeld(density(n),'converted fluid density');
+ for(const [n,expected] of [['0','0.000000'],['-0','0.000000'],['980','0.000980'],['0.6','0.000001']]){
+   const r=buildXmlBuilder(density(n));assert.deepEqual(r.hold,[]);assert.ok(r.inputXmlText.includes('FLUID_DENSITY="'+expected+'"'));
+ }
+ // Large exact decimal station values can lose distance in JS Number
+ // before the native writer sees it. The source-token witness catches that
+ // cancellation without imposing a plant-scale coordinate maximum.
+ const huge=table([[0,'1000000000000000',0],[100,'1000000000000001.0101',0]]);
+ expectHeld(huge,'coordinate delta');
+ assert.deepEqual(buildXmlBuilder(table([[0,'1000000000000000',0],[100,'1000000000000100',0]])).hold,[]);
+ const explicitZero=buildXmlBuilder(table([[0,-0,0],[100,0,0]]));
+ assert.ok(explicitZero.inputXmlText.includes('FROM_Z="0.000000"'));assert.ok(explicitZero.inputXmlText.includes('DELTA_Z="-1.010100"'));
+ const pressure=v=>({...base,branchRows:base.branchRows.replace('OutsideDiameter','OutsideDiameter\tP1')+'\t'+v});
+ for(const v of ['-100000','-100000.0000001','-1.0101004'])expectHeld(pressure(v),'collides with unset');
+});
+
+test('XB-IR-07 re-review: contradictory source OD is immutable through preview/apply; explicit rows protected',()=>{
+ const base=table([[0,0,0],[4,0,0],[100,0,0]]);
+ for(const [branch,component] of [['60.3','114.3'],['114.3','60.3']]){
+   const t={...base,branchRows:base.branchRows+'\n/B1\t20\t100\t6\t'+branch,weightRows:'BranchName\tNodeNumber\tOutsideDiameter\n/B1\t20\t'+component};
+   const saved=JSON.stringify(t);const preview=buildXmlBuilder(t,{dropShort:true,thresholdMm:6});
+   const apply=buildXmlBuilder(t,{dropShort:true,applyDrop:true,thresholdMm:6});
+   assert.equal(preview.shortPlan[0].eligible,false);assert.match(preview.shortPlan[0].reason,/contradictory section/);
+   assert.deepEqual(apply.shortPlan,preview.shortPlan);assert.deepEqual(apply.sourceContradictions,preview.sourceContradictions);
+   assert.equal(apply.sourceContradictions[0].source.branch.outsideDiameter,branch);
+   assert.equal(apply.sourceContradictions[0].source.component.outsideDiameter,component);
+   assert.deepEqual(apply.applied,[]);assert.deepEqual(apply.hold,preview.hold);assert.equal(apply.inputXmlText,'');assert.equal(apply.psiXmlText,'');assert.equal(apply.summary.nodes,3);assert.equal(JSON.stringify(t),saved);
+ }
+ const chain=table([[0,0,0],[4,0,0],[8,0,0],[100,0,0]]);
+ const conflict={...chain,branchRows:chain.branchRows+'\n/B1\t20\t100\t6\t60.3',weightRows:'BranchName\tNodeNumber\tOutsideDiameter\n/B1\t20\t114.3'};
+ const c=buildXmlBuilder(conflict,{dropShort:true,applyDrop:true,thresholdMm:6});
+ assert.equal(c.shortPlan.find(x=>x.node==='20').eligible,false);assert.ok(c.applied.every(x=>x.node!=='20'));assert.equal(c.inputXmlText,'');assert.ok(c.hold.some(x=>x.includes('contradictory section')));
+ const explicit={...base,branchRows:base.branchRows+'\n/B1\t20\t100\t6\t114.3'};
+ assert.match(buildXmlBuilder(explicit,{dropShort:true,applyDrop:true}).shortPlan[0].reason,/explicitly declared source row/);
+ const plain=buildXmlBuilder(base,{dropShort:true,applyDrop:true});assert.equal(plain.applied.length,1);assert.ok(plain.inputXmlText);
+});

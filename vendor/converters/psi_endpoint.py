@@ -37,7 +37,7 @@ def convert_psi_request(q):
     # the same source-origin boundary at the actual loopback writer.
     for elem in root.iter():
         tag=elem.tag.rsplit('}',1)[-1].lower()
-        value=(elem.text or '').strip().lower()
+        value=' '.join(''.join(elem.itertext()).split()).lower()
         if (tag=='source' and value=='xml builder') or (tag=='fullname' and value=='/custom/xml_builder'):
             raise ValueError('XML Builder source review cannot generate native CII')
     # Writer uses the same explicit profile as the pinned app round-trip tests:
