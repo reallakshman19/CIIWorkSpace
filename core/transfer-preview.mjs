@@ -1,7 +1,7 @@
 // Read-only reviewed property proposals and a private, bounded new-copy
 // transaction. No general writer, IEL allocation, or engineering authority.
 import {inspectNativeProfile,shaText,parseSections,FAMILIES} from './native-profile.mjs';
-import {nativeIdentityIndex,mappedIdentityHold} from './native-identity.mjs';
+import {nativeIdentityIndex,mappedIdentityHold,mappedIdentityReason} from './native-identity.mjs';
 import {FIELD_INDEX,NATIVE_FIELD_BASIS} from './engineering-fields.mjs';
 import {hangerInventory} from './hanger-inventory.mjs';
 import {restraintIndex,reviewRestraints,restraintNodeCoexistenceAdmission,incomingRestraintReferences} from './restraint-transfer-review.mjs';
@@ -251,7 +251,7 @@ async function buildPreview(textA,textB,{sourceSha,targetSha,mappingReceipt,conf
   else if(id==='nodeRestraints'&&!restraints){rows.push({kind:'NODE_RESTRAINT_REVIEW',property:id,source,target,before:{value:null},proposed:{value:null},status:'UNASSESSED',warnings:['Native restraint decode unavailable: '+restraintWarning],writeAuthority:'NONE'});}
   else if(id==='nodeRestraints'){
    const r=reviewRestraints({sourceModel:forward?a:b,targetModel:forward?b:a,sourceIndex:forward?restraints.a:restraints.b,targetIndex:forward?restraints.b:restraints.a,sourceNode:src.id,targetNode:tgt.id,frameStatus:mappingReceipt.transform?.status??'UNQUALIFIED'});
-   const axis=mappedIdentityHold(sourceIdentity,targetIdentity,source,target)?{eligible:false,reason:'Exact native decimal endpoint or coordinate identity HOLD'}:frictionAxisReview(mappingReceipt,p,x,y);
+   const axis=mappedIdentityHold(sourceIdentity,targetIdentity,source,target)?{eligible:false,reason:mappedIdentityReason(sourceIdentity,targetIdentity,source,target)}:frictionAxisReview(mappingReceipt,p,x,y);
    r.proposed.nativeCopy={eligible:nativeCopyScope.eligible&&axis.eligible,scope:nativeCopyScope,axis};
    if(!nativeCopyScope.eligible)r.warnings.push('Native restraint review copy HOLD: '+nativeCopyScope.reason);
    if(!axis.eligible)r.warnings.push('Native restraint review copy HOLD: '+axis.reason);
@@ -263,7 +263,7 @@ async function buildPreview(textA,textB,{sourceSha,targetSha,mappingReceipt,conf
    const row={kind:'NODE_RAW_EVIDENCE',property:id,source,target,before:{owners:targetOwners,hangerAuthority:to.hangerAuthority},proposed:{owners:sourceOwners,hangerAuthority:so.hangerAuthority},status:'UNASSESSED',warnings:[],basis:'Native raw owner records; no cross-file pointer meaning.',writeAuthority:'NONE'};
    if(restraints){
     const r=reviewRestraints({sourceModel:forward?a:b,targetModel:forward?b:a,sourceIndex:forward?restraints.a:restraints.b,targetIndex:forward?restraints.b:restraints.a,sourceNode:src.id,targetNode:tgt.id,frameStatus:mappingReceipt.transform?.status??'UNQUALIFIED'});
-    const axis=mappedIdentityHold(sourceIdentity,targetIdentity,source,target)?{eligible:false,reason:'Exact native decimal endpoint or coordinate identity HOLD'}:frictionAxisReview(mappingReceipt,p,x,y);
+    const axis=mappedIdentityHold(sourceIdentity,targetIdentity,source,target)?{eligible:false,reason:mappedIdentityReason(sourceIdentity,targetIdentity,source,target)}:frictionAxisReview(mappingReceipt,p,x,y);
     r.proposed.nativeCopy={eligible:nativeCopyScope.eligible&&axis.eligible,scope:nativeCopyScope,axis};
     const changes=r.proposed.actions.filter(a=>a.status==='CONDITIONAL_EXISTING_SLOT_CHANGE'),qualified=changes.filter(a=>!restraintLawAdmission(a.source,a.target,a.changedFields)&&r.proposed.nativeCopy.eligible&&(a.changedFields.every(f=>f==='friction')||nativeCopyScope.lawUnits)),held=r.proposed.actions.filter(a=>a.status.startsWith('HOLD')).length+changes.length-qualified.length;
     const other=sourceOwners.filter(o=>!['RESTRANT','NODENAME'].includes(o.family));
@@ -295,7 +295,7 @@ async function buildPreview(textA,textB,{sourceSha,targetSha,mappingReceipt,conf
  const transferScope={ascii,scalar:ascii&&a.profile==='V14'&&b.profile==='V14'&&same(a.units,b.units)};
  const oldNames=new Map();for(const n of target.nodes)if(n.nodeName){if(!oldNames.has(n.nodeName))oldNames.set(n.nodeName,[]);oldNames.get(n.nodeName).push(n.id);}
  for(const r of rows)if(r.property!=='nodeRestraints'){
-  r.nativeTransfer=mappedIdentityHold(sourceIdentity,targetIdentity,r.source,r.target)?unavailable('Exact native decimal endpoint or coordinate identity HOLD'):candidateMeta(r,source,target,transferScope,oldNames);
+  r.nativeTransfer=mappedIdentityHold(sourceIdentity,targetIdentity,r.source,r.target)?unavailable(mappedIdentityReason(sourceIdentity,targetIdentity,r.source,r.target)):candidateMeta(r,source,target,transferScope,oldNames);
   if(temperatureProperty(r.property)&&r.nativeTransfer.eligible)r.warnings.push('Absolute lower bound checked in native units; material/catalogue and upper operating range UNASSESSED. Review copy only.');
  }
  const recordHashes=new Map();for(const row of rows)for(const side of ['before','proposed']){const q=row[side],records=[...(q?.aliases??[]),...(q?.fieldWitness?[q.fieldWitness]:[]),...(q?.fieldWitness?.carryForward?.origin?[q.fieldWitness.carryForward.origin]:[])];for(const w of records){if(typeof w.record!=='string')continue;if(!recordHashes.has(w.record))recordHashes.set(w.record,await shaText(w.record));w.recordSha256=recordHashes.get(w.record);}}
@@ -324,8 +324,10 @@ async function buildCombinedPostimage(a,b,preview,{previewSha,selectedRows=[],se
  }
  if(members.length){
   const S=inspectNativeProfile(source),T=inspectNativeProfile(output),p=parseSections(output),q=parseSections(source),edits=[];
+  const si=nativeIdentityIndex(S,q),ti=nativeIdentityIndex(T,p);
   need(S.ok&&T.ok&&S.geometryOk&&T.geometryOk&&S.profile==='V14'&&T.profile==='V14'&&same(S.units,T.units)&&asciiUniform(source)&&asciiUniform(output),'Native member dialect/units/encoding not qualified');
   for(const r of members){
+   need(!mappedIdentityHold(si,ti,r.source,r.target),mappedIdentityReason(si,ti,r.source,r.target));
    const i=FIELD_INDEX[r.property],x=S.elements[r.source.element],y=T.elements[r.target.element],w=r.proposed.fieldWitness,z=r.before.fieldWitness;
    need(nativeScalarFields.has(r.property)&&nativeScalarStatus(x?.engineeringProperties[r.property]?.status)&&nativeScalarStatus(y?.engineeringProperties[r.property]?.status),'Explicit native operating property required');
    need(!T.elements[y.index+1]||!sentinel(T.elements[y.index+1].rawFields[i]),'Downstream native carry-forward dependency HOLD');
@@ -348,6 +350,8 @@ async function buildCombinedPostimage(a,b,preview,{previewSha,selectedRows=[],se
   const {loadNameSource,generateNodal,validateNodal}=await import('../ports/names/core.mjs');
   need(asciiUniform(source)&&asciiUniform(output),'Name transfer native encoding/line ending HOLD');
   const before=inspectNativeProfile(output),target=await loadNameSource(new TextEncoder().encode(output));
+  const si=nativeIdentityIndex(inspectNativeProfile(source),parseSections(source)),ti=nativeIdentityIndex(before,parseSections(output));
+  for(const r of names)need(!mappedIdentityHold(si,ti,r.source,r.target),mappedIdentityReason(si,ti,r.source,r.target));
   const rows=names.map((r,i)=>({id:'transfer-name-'+i,findInfo:r.before.value??'',findNode:r.target.node,replaceName:r.proposed.value}));
   const plan=await generateNodal(target,rows);
   const held=plan.records.filter(r=>r.status!=='READY'||r.infoMismatch);need(!held.length,'Native name writer HOLD: '+held.slice(0,8).map(r=>r.node+' '+(r.infoMismatch?'old name mismatch':r.reason)).join('; '));
@@ -426,7 +430,7 @@ async function buildFrictionPostimage(a,b,preview,{previewSha,selectedPairs,comm
  for(const p of selectedPairs){
   need(typeof p?.sourceNode==='string'&&typeof p?.targetNode==='string'&&p.confirmed===true&&!usedSource.has(p.sourceNode)&&!usedTarget.has(p.targetNode),'Duplicate or unreviewed selection');
   const c=candidates.get(key(p.sourceNode,p.targetNode));need(c,'Selection outside qualified existing restraint scope (native profile, signed-axis or mapping HOLD)');
-  need(!mappedIdentityHold(sourceIdentity,targetIdentity,{node:p.sourceNode},{node:p.targetNode}),'Exact native decimal endpoint or coordinate identity HOLD');
+  need(!mappedIdentityHold(sourceIdentity,targetIdentity,{node:p.sourceNode},{node:p.targetNode}),mappedIdentityReason(sourceIdentity,targetIdentity,{node:p.sourceNode},{node:p.targetNode}));
   const fields=p.fields??['friction'];need(Array.isArray(fields)&&same(fields,c.fields.map(f=>f.property)),'Explicit reviewed restraint law fields must exactly match the current candidate');
   const sourceSlots=si.get(c.sourceNode)??[],targetSlots=ti.get(c.targetNode)??[],coexistence=restraintNodeCoexistenceAdmission(si,ti,c.sourceNode,c.targetNode);need(!coexistence,coexistence);
   const s=sourceSlots.filter(x=>x.type===14),t=targetSlots.filter(x=>x.type===14);
@@ -568,7 +572,7 @@ function engineeringOverrideCandidates(rows,source,target,a,b,mapping,forward,pa
  const blankAvailable=canBlank(targetAux)||canBlank(sourceAux);
  for(let i=0;i<rows.length;i++){
   const r=rows[i];
-  if(mappedIdentityHold(sourceIdentity,targetIdentity,r.source,r.target)){r.warnings.push('Override HOLD: exact native decimal endpoint or coordinate identity unavailable.');continue;}
+  if(mappedIdentityHold(sourceIdentity,targetIdentity,r.source,r.target)){const reason=mappedIdentityReason(sourceIdentity,targetIdentity,r.source,r.target);r.warnings.push(reason.includes('COORDS')?'Override HOLD: '+reason:'Override HOLD: exact native decimal endpoint or coordinate identity unavailable.');continue;}
   if(r.property==='wall_thickness'){
    const x=source.elements[r.source.element],y=target.elements[r.target.element],v=r.proposed.value,w=r.before.value;
    const xf=sourceSections[x?.index],yf=targetSections[y?.index];
@@ -626,7 +630,7 @@ async function buildEngineeringOverrideCopy(a,b,preview,request){
  const lookup=new Map((preview.engineeringOverrides??[]).map(c=>[c.id,c])),unique=new Set(),edits=[],slots=[],walls=new Map();
  for(const v of overrideSelections){
   const c=lookup.get(v?.id);need(c&&!unique.has(v.id)&&c.actions.includes(v.action),'Unqualified or duplicate engineering override selection');unique.add(v.id);
-  need(!mappedIdentityHold(sourceIdentity,targetIdentity,c.source,c.target),'Exact native decimal endpoint or coordinate identity HOLD');
+  need(!mappedIdentityHold(sourceIdentity,targetIdentity,c.source,c.target),mappedIdentityReason(sourceIdentity,targetIdentity,c.source,c.target));
   if(c.kind==='wall'){
    need(!walls.has(c.target.element),'Duplicate target wall selection');
    const n=v.action==='source'?c.proposed:Number(v.value);

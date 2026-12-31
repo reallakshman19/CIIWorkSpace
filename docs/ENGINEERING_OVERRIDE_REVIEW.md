@@ -30,3 +30,20 @@ Owner request 31 Dec 2026 +04. Branch based on PR15 main; UXML drafts #16–18 r
   and original-byte/inverse checks remain in force.
 * The mandatory original and expanded independent replay includes all 169
   frozen predicates; it does not establish licensed CAESAR II qualification.
+
+### Residual independent review EO-IR-08
+* Native transaction authority validates the original COORDS inventory count
+  and complete original row framing (two ASCII spaces, four exactly 13-column
+  decimal fields, optional trailing ASCII spaces). All coordinates must match
+  exact original decimal lexical evidence and the diagnostic parsed values;
+  decimal D/E forms are valid, suffix/junk and nonzero underflow are not.
+* A malformed seed disqualifies the entire affected connected coordinate
+  frame, not merely the seed node. A malformed global seed inventory count
+  leaves the model's frame inventory unqualified. The diagnostic view remains
+  available where the native diagnostic reader can reconstruct the geometry.
+  Independent valid frames remain eligible for reviewed copies.
+* Preview, transaction and private writer re-admit original native evidence;
+  held/eligible mixed selections deny atomically. Native postimage custody
+  preserves unselected original COORDS bytes. Synthetic V11/V14 worker and
+  browser regression covers both side/direction, strict record boundaries,
+  scientific equivalents and separate-frame valid copies.
