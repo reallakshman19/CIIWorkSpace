@@ -67,3 +67,8 @@ test('Actual BM V11/V14 native converter UXML: schema discovery and protected em
   console.log(JSON.stringify({benchmark:'BM V11/V14 UXML',counts:docs.map(d=>({objects:d.objects.size,types:d.types.size,sha:d.sha})),sourceBackedNativeRegenerationHeld:true}));
  }finally{server.kill()}
 });
+test('Conflicting raw/normalized component classes are visible and cannot admit name transfer',async()=>{
+ const a=await discover(toUxmlXml({components:[{id:'bad',type:'ELBOW',normalizedType:'PIPE',normalized:{type:'PIPE'},name:'old'},{id:'good',type:'PIPE',name:'clean'}]})),b=await discover(toUxmlXml({components:[{id:'target',type:'PIPE',name:'target'},{id:'other',type:'PIPE',name:'other'}]}));
+ const x=type(a,'CLASSIFICATION_CONFLICT'),y=type(b,'PIPE');assert.ok(x&&y);assert.ok(a.warnings.some(w=>w.includes('conflicting declared/normalized classification')));const r=typeRule(a,b,x.key,y.key),p=objectPair(a,b,r,x.objects[0],y.objects[0]),f=fieldRule(a,b,r,'/name','/name'),l=preview(a,b,[r],[p],[f]);assert.equal(l.rows[0].status,'CLASSIFICATION_CONFLICT_REVIEW');await assert.rejects(exportCopy(a,b,[r],[p],[f],'A→B',[l.rows[0].id]),/held or stale/);
+ const clean=type(a,'PIPE'),rr=typeRule(a,b,clean.key,y.key),pp=objectPair(a,b,rr,clean.objects[0],y.objects[1]),ff=fieldRule(a,b,rr,'/name','/name');assert.equal(preview(a,b,[rr],[pp],[ff]).rows[0].status,'METADATA_COPY_REVIEW');
+});

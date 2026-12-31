@@ -46,13 +46,17 @@ export async function discover(bytes,name='model.uxml'){
  if(typeof bytes==='string')bytes=enc.encode(bytes);
  if(bytes.byteLength>128*1024*1024)throw Error('UXML input exceeds 128 MiB');
  const text=dec.decode(bytes),root=validateXmlEnvelope(text);
- const objects=new Map(),types=new Map(),warnings=[],sections=new Set();
+ const objects=new Map(),types=new Map(),warnings=[],classificationWarnings=[],sections=new Set();
  let serial=0;const native=root.attributes.schemaVersion==='uxml-topology-v1';
  function add(node,path,collection,parsed,canonical){
-  const value=parsed.value,semantic=collection==='Components'?String(value.normalizedType??value.type??'UNCLASSIFIED'):node.name==='Item'?collection:node.name;
+  const value=parsed.value;
+  const declared=[value.type,value.normalizedType,value.normalized?.type].filter(v=>v!==null&&v!==undefined&&v!=='');
+  const classificationConflict=collection==='Components'&&(typeof value.type!=='string'||!value.type.trim()||declared.some(v=>typeof v!=='string'||v!==value.type));
+  const semantic=collection==='Components'?(classificationConflict?'CLASSIFICATION_CONFLICT':String(value.type)):node.name==='Item'?collection:node.name;
+  if(classificationConflict)classificationWarnings.push('Component '+String(value.id??'unknown')+' has missing or conflicting declared/normalized classification; review only');
   const typeKey=JSON.stringify([path,semantic]);const key='o'+(++serial),id=String(value.id??value.NodeNumber??value.nodeNumber??value.ID??value['@id']??key);
   const p=value.point??value.position;const xyz=p&&[p.x,p.y,p.z].every(x=>typeof x==='number'&&Number.isFinite(x))?[p.x,p.y,p.z]:null;
-  const obj={key,id,typeKey,collection,semantic,fields:parsed.fields,value,xyz,canonical,start:node.start,end:node.end,json:node.attributes.data};
+  const obj={key,id,typeKey,collection,semantic,classificationConflict,fields:parsed.fields,value,xyz,canonical,start:node.start,end:node.end,json:node.attributes.data};
   objects.set(key,obj);if(!types.has(typeKey))types.set(typeKey,{key:typeKey,path,semantic,collection,count:0,objects:[],fields:new Map()});
   const t=types.get(typeKey);t.count++;t.objects.push(key);
   for(const [p,f] of obj.fields){const entry=t.fields.get(p)??{path:p,layer:f.layer,types:new Set(),count:0,arrayPath:f.arrayPath,semanticKey:f.semanticKey===true};entry.types.add(f.type);entry.count++;t.fields.set(p,entry)}
@@ -93,7 +97,7 @@ export async function discover(bytes,name='model.uxml'){
  }
  const seenObjectIds=new Set(),duplicateObjectIds=new Set();for(const o of objects.values()){const k=JSON.stringify([o.collection,o.id]);if(seenObjectIds.has(k))duplicateObjectIds.add(k);else seenObjectIds.add(k)}
  const priorTransfer=[...objects.values()].some(o=>o.collection==='Header'&&Object.hasOwn(o.value,'uxmlTransferReview'));
- const pristine=canonicalModel&&!nativeSource&&!priorTransfer;
+ const pristine=canonicalModel&&!nativeSource&&!priorTransfer;warnings.push(...classificationWarnings);
  if(duplicateAnchors.size)warnings.push(duplicateAnchors.size+' duplicate anchor identities; geometry review only');
  if(!canonicalModel)warnings.push('Noncanonical UXML: compare and transfer preview only');else if(nativeSource)warnings.push('Source-backed UXML: descriptive names only; native history is immutable and regeneration held');
  if(unit!=='MM')warnings.push('No explicit MM coordinate authority; spatial registration held');
@@ -150,9 +154,9 @@ export function preview(a,b,rules,pairs,fields,direction='A→B'){
    const fp=reverse?f.target:f.source,tp=reverse?f.source:f.target,s=x.fields.get(fp),t=y.fields.get(tp),key=JSON.stringify([y.key,tp]);
    if(targets.has(key))throw Error('Duplicate target field; resolve mapping conflict');targets.add(key);
    // No generic engineering writer. Only exact same canonical component descriptive name in source-independent UXML.
-   const write=!!(s&&t&&s.type==='string'&&t.type==='string'&&fp==='/name'&&tp==='/name'&&x.collection==='Components'&&y.collection==='Components'&&x.semantic===y.semantic&&x.canonical&&y.canonical&&(reverse?b:a).canonicalModel&&(reverse?a:b).canonicalModel&&!(reverse?a:b).priorTransfer&&!(reverse?b:a).duplicateObjectIds.has(JSON.stringify([x.collection,x.id]))&&!(reverse?a:b).duplicateObjectIds.has(JSON.stringify([y.collection,y.id])));
+   const write=!!(s&&t&&s.type==='string'&&t.type==='string'&&fp==='/name'&&tp==='/name'&&x.collection==='Components'&&y.collection==='Components'&&x.semantic===y.semantic&&!x.classificationConflict&&!y.classificationConflict&&x.canonical&&y.canonical&&(reverse?b:a).canonicalModel&&(reverse?a:b).canonicalModel&&!(reverse?a:b).priorTransfer&&!(reverse?b:a).duplicateObjectIds.has(JSON.stringify([x.collection,x.id]))&&!(reverse?a:b).duplicateObjectIds.has(JSON.stringify([y.collection,y.id])));
    const law=fp.startsWith('/restraint/')?supportLawAdmission(reverse?b:a,reverse?a:b,x,y,fp,tp,s,t):null;
-   const status=rule.cardinality!=='1:1'?'CARDINALITY_REVIEW_ONLY':!s||!t?'MISSING_FIELD':s.arrayPath||t.arrayPath?'ORDINAL_ARRAY_REVIEW_ONLY':compareScalar(s,t)?'EQUAL':write?'METADATA_COPY_REVIEW':law?.ok?'SUPPORT_LAW_COPY_REVIEW':'REVIEW_ONLY';
+   const status=x.classificationConflict||y.classificationConflict?'CLASSIFICATION_CONFLICT_REVIEW':rule.cardinality!=='1:1'?'CARDINALITY_REVIEW_ONLY':!s||!t?'MISSING_FIELD':s.arrayPath||t.arrayPath?'ORDINAL_ARRAY_REVIEW_ONLY':compareScalar(s,t)?'EQUAL':write?'METADATA_COPY_REVIEW':law?.ok?'SUPPORT_LAW_COPY_REVIEW':'REVIEW_ONLY';
    rows.push({id:key,source:x.key,target:y.key,sourceId:x.id,targetId:y.id,sourcePath:fp,targetPath:tp,before:t?.value,proposed:s?.value,beforeToken:t?.lexeme,proposedToken:s?.lexeme,sourceLayer:s?.layer,targetLayer:t?.layer,sourceType:s?.type,targetType:t?.type,status,reason:law?.reason??null});
   }
  }
