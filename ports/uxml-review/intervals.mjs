@@ -1,7 +1,7 @@
 // Physical interval corroboration only. No map promotion, geometry edits, or load duplication.
 // Topology is explicit: shared anchor identity or reciprocal port references, never proximity alone.
 import {register} from './core.mjs';
-import {uniqueCanonicalObject} from './identity.mjs';
+import {uniqueCanonicalObject,graphOwnerReview} from './identity.mjs';
 import {sectionAuthority} from './section-authority.mjs';
 const sub=(a,b)=>a.map((x,i)=>x-b[i]),dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0),len=v=>Math.hypot(...v),scale=(a,k)=>a.map(x=>x*k),distance=(a,b)=>len(sub(a,b));
 const valid=p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite);
@@ -51,6 +51,7 @@ function pairMap(a,b,confirmed,registrationAnchors,tolerance){
 }
 export function intervalReview(a,b,confirmed,anchors,tolerance=1,direction='A→B'){
  if(!['A→B','B→A'].includes(direction)||!Number.isFinite(tolerance)||tolerance<=0||tolerance>1000)throw Error('Explicit direction and positive bounded tolerance required');
+ if(!a.authorityValid||!b.authorityValid)return {schema:'CIIWorkSpace.UxmlIntervalReview/1',aSha:a.sha,bSha:b.sha,direction,toleranceMm:tolerance,fit:{accepted:false,reason:'Noncanonical namespace or section authority; registration not evaluated'},rows:[...(direction==='A→B'?a:b).objects.values()].filter(o=>o.collection==='Segments').map(o=>({source:o.id,sourceOwner:o.value.componentId,lengthMm:null,covers:[],status:'SCHEMA_AUTHORITY_UNASSESSED',authority:'READ_ONLY_INTERVAL_EVIDENCE'})),warnings:{source:a.warnings,target:b.warnings},authority:'READ_ONLY_NO_TRANSFER'};
  if(direction==='B→A'){const swap=p=>({source:p.target,target:p.source});[a,b]=[b,a];confirmed=confirmed.map(swap);anchors=anchors.map(swap)}
  const {fit,A,B,map,ambiguous}=pairMap(a,b,confirmed,anchors,tolerance);
  const transform=p=>fit.rotation.map((r,i)=>dot(r,p)+fit.translation[i]),rows=[],reverse=new Map();let budget=1000000;
@@ -89,5 +90,8 @@ export function intervalReview(a,b,confirmed,anchors,tolerance=1,direction='A→
  }
  rows.push(...A.rejected);
  for(const row of rows)if(row.covers.some(c=>(reverse.get(c.target)?.length??0)>1))row.status='TARGET_REUSE_REVIEW';
+ // Keep the measured overlap and original ambiguity/reuse diagnostics;
+ // only a would-be qualified correspondence must also have reciprocal ownership.
+ for(const row of rows)if(['ONE_MEMBER_REVIEW','SPLIT_COVERAGE_REVIEW'].includes(row.status)&&(!graphOwnerReview(a,A.by('Components',row.sourceOwner))||row.covers.some(c=>!graphOwnerReview(b,B.by('Components',c.targetOwner)))))row.status='OWNER_GRAPH_UNASSESSED';
  return {schema:'CIIWorkSpace.UxmlIntervalReview/1',aSha:a.sha,bSha:b.sha,direction,toleranceMm:tolerance,fit,rows,warnings:{source:A.warnings,target:B.warnings},authority:'READ_ONLY_NO_TRANSFER'};
 }

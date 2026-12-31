@@ -62,3 +62,25 @@ test('UX-IR-07 unresolved provenance in affected support or host graph is held',
   const {A,B,r,p,fields}=await prepare(graph('A',.3,side==='A'?{change}:{}),graph('B',0,side==='B'?{change}:{}));const l=preview(A,B,[r],[p],fields);assert.ok(l.rows.every(x=>x.status==='REVIEW_ONLY'));await assert.rejects(exportCopy(A,B,[r],[p],fields,'A→B',[l.rows[0].id]),/held or stale/);
  }
 });
+test('UX-IR-R01 namespace authority: reserved foreign sections, prefixes and same-local-name duplicates stay held, namespace reset stays canonical',async()=>{
+ const normal=toUxmlXml(graph('A',.3)),other=await discover(toUxmlXml(graph('B',0)));
+ const mk=async(text)=>{const A=await discover(text),x=[...A.types.values()].find(t=>t.collection==='Supports'),y=[...other.types.values()].find(t=>t.collection==='Supports'),r=typeRule(A,other,x.key,y.key),p=objectPair(A,other,r,x.objects[0],y.objects[0]),f=fieldRule(A,other,r,'/restraint/frictionCoefficient','/restraint/frictionCoefficient');return {A,r,p,f}};
+ const data=normal.match(/<Units data="[^"]*"\/>/)[0];
+ for(const text of [normal.replace('<Units data=','<Units xmlns="urn:foreign" data='),normal.replace('<Header data=','<Header xmlns="urn:foreign" data='),normal.replace('<Adapter data=','<Adapter xmlns="urn:foreign" data='),normal.replace('<Units data=','<f:Units xmlns:f="urn:foreign" data='),normal.replace(data,data+data.replace('<Units data=','<f:Units xmlns:f="urn:foreign" data=')),normal.replace('<Segments>','<Segments xmlns="urn:foreign">')]){
+  const {A,r,p,f}=await mk(text);assert.equal(A.authorityValid,false);assert.equal(A.unit,null);
+  for(const dir of ['A→B','B→A']){const row=preview(A,other,[r],[p],[f],dir).rows[0];assert.equal(row.status,'REVIEW_ONLY');await assert.rejects(exportCopy(A,other,[r],[p],[f],dir,[row.id]),/held or stale/);}
+ }
+ const {A,r,p,f}=await mk(normal.replace('<UXML ','<UXML xmlns:f="urn:foreign" '));assert.equal(A.authorityValid,true);assert.equal(preview(A,other,[r],[p],[f]).rows[0].status,'SUPPORT_LAW_COPY_REVIEW');
+});
+test('UX-IR-R02 reverse claimant membership: incoming unlisted anchor/port/support/segment, overlapping physical carrier and source provenance hold locally',async()=>{
+ for(const side of ['A','B'])for(const change of [
+  d=>d.segments.push({...structuredClone(d.segments[0]),id:'unlisted',sourceRefs:[{sourceId:'native-record'}]}),
+  d=>d.anchors.push({...structuredClone(d.anchors[0]),id:'unlisted-anchor'}),
+  d=>d.ports=[{id:'unlisted-port',componentId:d.components[0].id,anchorId:d.anchors[0].id,connectsTo:'ENDPOINT'}],
+  d=>d.supports.push({...structuredClone(d.supports[0]),id:'unlisted-support',componentId:d.components[0].id}),
+  d=>{const x=structuredClone(d.segments[0]);x.id='duplicate-carrier';d.segments.push(x);d.components[0].segmentIds.push(x.id);}
+ ]){
+  const {A,B,r,p,fields}=await prepare(graph('A',.3,side==='A'?{change}:{}),graph('B',0,side==='B'?{change}:{}));
+  for(const dir of ['A→B','B→A']){const row=preview(A,B,[r],[p],fields,dir).rows[0];assert.equal(row.status,'REVIEW_ONLY');await assert.rejects(exportCopy(A,B,[r],[p],fields,dir,[row.id]),/held or stale/);}
+ }
+});

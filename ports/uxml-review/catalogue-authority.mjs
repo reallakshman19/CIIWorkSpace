@@ -1,0 +1,38 @@
+// Shared catalogue interpretation for both section correspondence and
+// individual engineering fields. Marker presence is authority evidence,
+// including falsey and malformed values; no route may silently ignore it.
+import {jsonFields} from './json-fields.mjs';
+export const geometryKeys=new Set(['odMm','wallThicknessMm','reducerSmallOdMm','reducerSmallWallThicknessMm','branchOdMm','branchWallThicknessMm']);
+export const engineeringAttributeKeys=new Set([...Array.from({length:9},(_,i)=>'TEMPERATURE-'+(i+1)),...Array.from({length:9},(_,i)=>'PRESSURE-'+(i+1)),'CORROSION-ALLOWANCE','INSULATION-THICKNESS','FLUID-DENSITY-KG-M3','INSULATION-DENSITY-KG-M3','WEIGHT','CII-MATERIAL-NUMBER']);
+export const canonicalCatalogueKey=s=>String(s).trim().replace(/[-_\s]/g,'').toUpperCase();
+const catalogueKeys=new Set([...geometryKeys,...engineeringAttributeKeys].map(canonicalCatalogueKey));
+function finiteDecimal(value){
+ if(!['number','string'].includes(typeof value))return false;
+ const text=String(value),m=text.match(/^([+-]?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/);
+ if(!m||m[2].length+(m[3]?.length??0)>128)return false;
+ const power=Number(m[4]??0)-(m[3]?.length??0);
+ return Number.isInteger(power)&&Math.abs(power)<=512&&Number.isFinite(Number(text))&&!(Number(text)===0&&/[1-9]/.test(text.split(/[eE]/)[0]));
+}
+const cache=new WeakMap();
+function inspect(o){
+ if(cache.has(o))return cache.get(o);
+ const raw=o.value.rawAttributes??{},markers=Object.keys(raw).filter(k=>canonicalCatalogueKey(k)==='CATALOGUEFIELDSOURCES');
+ const seen=new Set();let reason=null;
+ if(markers.length>1)reason='Ambiguous catalogue marker aliases';
+ else if(markers.length===1){
+  const cat=raw[markers[0]];let c;
+  try{c=typeof cat==='string'?jsonFields(cat).value:cat}catch{reason='Invalid embedded catalogue JSON or duplicate key'}
+  if(!reason&&(!c||typeof c!=='object'||Array.isArray(c)))reason='Malformed catalogue ownership declaration';
+  if(!reason)for(const [k,v] of Object.entries(c)){
+   const normalized=canonicalCatalogueKey(k);
+   if(seen.has(normalized)||!catalogueKeys.has(normalized)||!v||typeof v!=='object'||Array.isArray(v)||!Object.hasOwn(v,'sourceValue')){reason='Unresolved or malformed catalogue field authority: '+k;break;}
+   seen.add(normalized);
+   if(!finiteDecimal(v.sourceValue)){reason='Invalid catalogue source value: '+k;break;}
+  }
+ }
+ const result={seen,reason};cache.set(o,result);return result;
+}
+export function catalogueAuthority(o,field){
+ const {seen,reason}=inspect(o);if(reason)return {held:true,reason};
+ const held=seen.has(canonicalCatalogueKey(field));return {held,reason:held?'Catalogue owns the selected field':null};
+}
