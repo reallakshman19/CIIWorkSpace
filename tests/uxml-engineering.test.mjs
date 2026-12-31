@@ -113,3 +113,19 @@ test('R04–R06 exact root, segment coupling and reciprocal-port authority with 
   for(const dir of ['A→B','B→A']){const row=preview(A,B,[r],[p],[f],dir).rows[0];assert.equal(row.status,ok?'SUPPORT_LAW_COPY_REVIEW':'REVIEW_ONLY');if(ok){const o=await exportCopy(A,B,[r],[p],[f],dir,[row.id]);assert.equal(o.original,dir==='A→B'?B.text:A.text)}else await assert.rejects(exportCopy(A,B,[r],[p],[f],dir,[row.id]),/held or stale/);}
  }
 });
+
+test('R06 coincidence uses original decimal coordinate tokens, not binary rounding',async()=>{
+ const {graphOwnerReview}=await import('../ports/uxml-review/identity.mjs');
+ const fixtures=[
+  ['9007199254740992','9007199254740993',false],
+  ['9007199254740992','9007199254740992',true],
+  ['0','0.0000010000000000000001',false],
+  ['0','0.000001',true],
+  ['0','0e999999',false]
+ ];
+ for(const [x,y,ok] of fixtures){
+  const g={units:{coordinates:'MM'},components:[{id:'C1',type:'PIPE',anchorIds:['A'],portIds:['P']},{id:'C2',type:'PIPE',anchorIds:['B'],portIds:['Q']}],anchors:[{id:'A',componentId:'C1',point:{x:73491825,y:0,z:0}},{id:'B',componentId:'C2',point:{x:73491826,y:0,z:0}}],ports:[{id:'P',componentId:'C1',anchorId:'A',connectsTo:'Q'},{id:'Q',componentId:'C2',anchorId:'B',connectsTo:'P'}]};
+  const doc=await discover(toUxmlXml(g).replace('73491825',x).replace('73491826',y));
+  for(const o of [...doc.objects.values()].filter(o=>o.collection==='Components'))assert.equal(graphOwnerReview(doc,o),ok,JSON.stringify({x,y,id:o.id}));
+ }
+});
