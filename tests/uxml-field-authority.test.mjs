@@ -30,3 +30,24 @@ test('Conflicting raw/normalized classification cannot falsely admit authored pr
   const x=[...A.types.values()].find(t=>t.collection==='Components'),y=[...B.types.values()].find(t=>t.collection==='Components'),r=typeRule(A,B,x.key,y.key),p=objectPair(A,B,r,x.objects[0],y.objects[0]),f=fieldRule(A,B,r,der('TEMPERATURE-1'),der('TEMPERATURE-1')),l=preview(A,B,[r],[p],[f]);assert.equal(l.rows[0].status,'CLASSIFICATION_CONFLICT_REVIEW');await assert.rejects(exportCopy(A,B,[r],[p],[f],'A→B',[l.rows[0].id]),/held or stale/);
  }
 });
+test('UX-IR-07/08 exact affected provenance and catalogue presence: both sides and directions',async()=>{
+ const key='TEMPERATURE-1',cases=[
+  g=>g.components[0].sourceRefs=[{sourceId:'missing-native',recordId:'E11'}],
+  g=>g.components[0].sourceRefs=[{sourceId:'cii-native-index',recordId:'E11',nativeRevision:'unknown',pointers:{restraint:3}}],
+  ...[0,null,false,'',JSON.stringify({[key]:0}),JSON.stringify({[key]:null}),JSON.stringify({[key]:false}),JSON.stringify({[key]:''}),JSON.stringify({[key]:{sourceValue:20}}),'{"TEMPERATURE-1":{"sourceValue":20},"TEMPERATURE-1":{"sourceValue":50}}',JSON.stringify({'temperature_1':{sourceValue:20}}),JSON.stringify({'unknown-key':{sourceValue:10}})].map(cat=>g=>g.components[0].rawAttributes['CATALOGUE-FIELD-SOURCES']=cat)
+ ];
+ for(const change of cases)for(const side of ['A','B']){
+  const {A,B,r,p,fields}=await make(graph('A',{[key]:100},{},side==='A'?change:null),graph('B',{[key]:50},{},side==='B'?change:null),[der(key)]);
+  for(const dir of ['A→B','B→A']){const row=preview(A,B,[r],[p],fields,dir).rows[0];assert.equal(row.status,'ENGINEERING_AUTHORITY_REVIEW');await assert.rejects(exportCopy(A,B,[r],[p],fields,dir,[row.id]),/held or stale/)}
+ }
+ const clean=await make(graph('A',{[key]:100},{},g=>g.components[0].rawAttributes['CATALOGUE-FIELD-SOURCES']=JSON.stringify({odMm:{sourceValue:114.3}})),graph('B',{[key]:50}),[der(key)]);
+ assert.equal(clean.rows[0].status,'AUTHORED_PROCESS_COPY_REVIEW');
+});
+test('Unresolved sourceRef on one owner does not deny unrelated authored copy; mixed selection must hold',async()=>{
+ const k='TEMPERATURE-1',a=graph('A',{[k]:100}),b=graph('B',{[k]:50});
+ a.components.push({...structuredClone(a.components[0]),id:'A2',sourceRefs:[{sourceId:'native',recordId:'E1'}]});b.components.push({...structuredClone(b.components[0]),id:'B2'});
+ const {A,B,r,p,fields}=await make(a,b,[der(k)]),p2=objectPair(A,B,r,[...A.objects.values()].find(o=>o.id==='A2').key,[...B.objects.values()].find(o=>o.id==='B2').key,[p]);
+ const l=preview(A,B,[r],[p,p2],fields);assert.deepEqual(l.rows.map(x=>x.status),['AUTHORED_PROCESS_COPY_REVIEW','ENGINEERING_AUTHORITY_REVIEW']);
+ await assert.rejects(exportCopy(A,B,[r],[p,p2],fields,'A→B',l.rows.map(x=>x.id)),/held or stale/);
+ const c=await exportCopy(A,B,[r],[p,p2],fields,'A→B',[l.rows[0].id]);assert.equal(fromUxmlXml(c.text).components[0].derived.engineeringAttributes[k],100);assert.equal(fromUxmlXml(c.text).components[1].derived.engineeringAttributes[k],50);
+});

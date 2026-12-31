@@ -1,45 +1,17 @@
 // Independent UXML compare/transfer model. Never invoke CII writers or alter loaded originals.
-import {parsePsi116Structure} from '../../vendor/converters/vendor/UxmlPsi116SchemaMapper.js';
+import {parseStrictXml,xmlAttribute} from '../../core/strict-xml.mjs';
+import {declaredId,uniqueCanonicalObject} from './identity.mjs';
+import {jsonFields} from './json-fields.mjs';
 import {engineeringFieldReview} from './field-authority.mjs';
 import {supportLawAdmission} from './engineering.mjs';
 import {fitProperRigidAnchors} from '../../vendor/method-c/cii-workspace-method-c-rigid-fit.js';
 const enc=new TextEncoder(), dec=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
 export const sha=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',typeof text==='string'?enc.encode(text):text)),b=>b.toString(16).padStart(2,'0')).join('');
 const known=new Set(['Components','Anchors','Ports','Segments','Supports','Pipelines']);
-const escapePointer=s=>s.replaceAll('~','~0').replaceAll('/','~1');
-const unsafe=new Set(['__proto__','constructor','prototype']);
 const distance=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]));
-const typeOf=v=>v===null?'null':Array.isArray(v)?'array':typeof v;
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-function jsonFields(raw){
- // Lexical scanner: reject duplicate names, unrepresentable values and prototype aliases.
- // Keep exact number tokens and scalar offsets, so numbers never imply exact equality by rounding.
- let i=0;const fields=new Map();const ws=()=>{while(/[ \t\r\n]/.test(raw[i]??'X'))i++};
- const str=()=>{const m=raw.slice(i).match(/^"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/);if(!m)throw Error('Invalid JSON string');i+=m[0].length;return JSON.parse(m[0])};
- function visit(path,depth){
-  if(depth>80)throw Error('JSON nesting limit');ws();const start=i,c=raw[i];let value;
-  if(c==='{'){i++;value=Object.create(null);ws();if(raw[i]!=='}')while(true){ws();const k=str();if(unsafe.has(k)||Object.hasOwn(value,k))throw Error('Duplicate or unsafe JSON key '+k);ws();if(raw[i++]!==':')throw Error('Invalid JSON member');value[k]=visit(path+'/'+escapePointer(k),depth+1);ws();if(raw[i]!==',')break;i++;}if(raw[i++]!=='}')throw Error('Invalid JSON object');}
-  else if(c==='['){i++;value=[];ws();if(raw[i]!==']')while(true){value.push(visit(path+'/'+value.length,depth+1));ws();if(raw[i]!==',')break;i++;}if(raw[i++]!==']')throw Error('Invalid JSON array');}
-  else if(c==='"')value=str();
-  else {const m=raw.slice(i).match(/^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/);if(!m)throw Error('Invalid JSON value');i+=m[0].length;value=JSON.parse(m[0]);if(typeof value==='number'&&(!Number.isFinite(value)||(value===0&&/[1-9]/.test(m[0].split(/[eE]/)[0]))))throw Error('Unrepresentable JSON number');}
-  if(path&&(!value||typeof value!=='object'))fields.set(path,{value,type:typeOf(value),lexeme:raw.slice(start,i),start,end:i,layer:layer(path),arrayPath:/\/\d+(?:\/|$)/.test(path)});
-  return value;
- }
- const value=visit('',0);ws();if(i!==raw.length)throw Error('Trailing JSON');if(!value||Array.isArray(value)||typeof value!=='object')throw Error('UXML item must be JSON object');// Provide stable semantic aliases for uniquely keyed arrays; retain ordinal paths
- // as raw evidence only. Unknown/duplicate keys aren't silently guessed.
- const walk=(v,path)=>{if(Array.isArray(v)){
-  const keys=v.map(x=>x&&typeof x==='object'&&!Array.isArray(x)?(typeof x.id==='string'?'id='+x.id:typeof x.key==='string'?'key='+x.key:typeof x.kind==='string'&&typeof x.direction==='string'?'kind='+x.kind+';direction='+x.direction:typeof x.type==='string'&&typeof x.direction==='string'?'type='+x.type+';direction='+x.direction:null):null);
-  if(keys.every(Boolean)&&new Set(keys).size===keys.length){const prefix=path+'/';for(const [k,f] of [...fields])if(k.startsWith(prefix)){const rest=k.slice(prefix.length),idx=rest.indexOf('/'),j=Number(rest.slice(0,idx));if(idx>0&&Number.isInteger(j)&&keys[j]&&String(j)===rest.slice(0,idx))fields.set(prefix+'@'+escapePointer(keys[j])+rest.slice(idx),{...f,semanticKey:true,arrayPath:false});}}
-  for(let j=0;j<v.length;j++)walk(v[j],path+'/'+j);
- }else if(v&&typeof v==='object')for(const [k,z] of Object.entries(v))walk(z,path+'/'+escapePointer(k));};
- walk(value,'');return {value,fields};
-}
-function layer(path){return /^\/rawAttributes(?:\/|$)/.test(path)?'raw':/^\/normalized(?:\/|$)/.test(path)?'normalized':/^\/derived(?:\/|$)/.test(path)?'derived':'object'}
 function validateXmlEnvelope(text){
- if(/<!\s*(?:doctype|entity)\b/i.test(text)||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text))throw Error('Forbidden XML declaration or character');
- // Structural parser preserves offsets. Independently reject non-whitespace outside root.
- const root=parsePsi116Structure(text),outside=text.slice(0,root.start)+text.slice(root.end);
- if(outside.replace(/^\uFEFF/,'').replace(/<\?xml\s[^?]*\?>/,'').replace(/<!--[\s\S]*?-->/g,'').trim())throw Error('Unexpected content outside UXML root');
+ const root=parseStrictXml(text);
  if(root.name!=='UXML')throw Error('Expected UXML root; use Converters for native XML');
  return root;
 }
@@ -57,7 +29,7 @@ export async function discover(bytes,name='model.uxml'){
   if(classificationConflict)classificationWarnings.push('Component '+String(value.id??'unknown')+' has missing or conflicting declared/normalized classification; review only');
   const typeKey=JSON.stringify([path,semantic]);const key='o'+(++serial),id=String(value.id??value.NodeNumber??value.nodeNumber??value.ID??value['@id']??key);
   const p=value.point??value.position;const xyz=p&&[p.x,p.y,p.z].every(x=>typeof x==='number'&&Number.isFinite(x))?[p.x,p.y,p.z]:null;
-  const obj={key,id,typeKey,collection,semantic,classificationConflict,fields:parsed.fields,value,xyz,canonical,start:node.start,end:node.end,json:node.attributes.data};
+  const obj={key,id,canonicalId:declaredId(value),typeKey,collection,semantic,classificationConflict,fields:parsed.fields,value,xyz,canonical,start:node.start,end:node.end,json:node.attributes.data};
   objects.set(key,obj);if(!types.has(typeKey))types.set(typeKey,{key:typeKey,path,semantic,collection,count:0,objects:[],fields:new Map()});
   const t=types.get(typeKey);t.count++;t.objects.push(key);
   for(const [p,f] of obj.fields){const entry=t.fields.get(p)??{path:p,layer:f.layer,types:new Set(),count:0,arrayPath:f.arrayPath,semanticKey:f.semanticKey===true};entry.types.add(f.type);entry.count++;t.fields.set(p,entry)}
@@ -74,7 +46,7 @@ export async function discover(bytes,name='model.uxml'){
   if(Object.hasOwn(node.attributes,'data')){
    const parsed=jsonFields(node.attributes.data);
    if(node.children.length||node.text.trim())throw Error('Ambiguous JSON object mixed markup at '+path);
-   add(node,path,collection,parsed,canonical&&node.name==='Item'&&Object.keys(node.attributes).length===1&&/^<Item\s+data="[^"]*"\s*\/>$/.test(text.slice(node.start,node.end)));
+   add(node,path,collection,parsed,canonical&&node.uri===''&&node.name==='Item'&&Object.keys(node.attributes).length===1&&/^<Item\s+data="[^"]*"\s*\/>$/.test(text.slice(node.start,node.end)));
   }else generic(node,path,collection);
  }
  for(const section of root.children){
@@ -84,21 +56,22 @@ export async function discover(bytes,name='model.uxml'){
   if(section.children.length&&section.children.every(n=>Object.hasOwn(n.attributes,'data'))){for(const n of section.children)visit(n,'/UXML/'+section.name+'/'+n.name,section.name,native&&known.has(section.name));}
   else visit(section,'/UXML/'+section.name,section.name,false);
  }
- const nativeSource=root.children.some(n=>['Sources','Mappings','LossContract','Diagnostics','TopologyHints','RayEvidence'].includes(n.name)&&n.children.length);
+ const nativeSource=root.children.some(n=>['Sources','Mappings','LossContract','Diagnostics','TopologyHints','RayEvidence'].includes(n.name)&&(n.children.length||Object.keys(n.attributes).length>0||n.text.trim()));
  const units=root.children.filter(n=>n.name==='Units');let unit=null;
  if(units.length===1&&units[0].attributes.data){const u=jsonFields(units[0].attributes.data).value;unit=u.coordinates??null;}
  // Export scope intentionally limited to authored, canonical metadata; unknown fields retained byte-wise.
- const canonicalModel=native&&!warnings.length&&root.children.filter(n=>n.name==='Sources').length===1&&root.children.filter(n=>n.name==='Mappings').length===1&&root.children.every(n=>['Header','Units','Adapter','Sources','Mappings','Pipelines','Components','Anchors','Ports','Segments','Supports','TopologyHints','RayEvidence','LossContract','Diagnostics'].includes(n.name));
+ const canonicalModel=native&&root.uri===''&&!warnings.length&&root.children.filter(n=>n.name==='Sources').length===1&&root.children.filter(n=>n.name==='Mappings').length===1&&root.children.every(n=>['Header','Units','Adapter','Sources','Mappings','Pipelines','Components','Anchors','Ports','Segments','Supports','TopologyHints','RayEvidence','LossContract','Diagnostics'].includes(n.name));
  // Resolve geometry only from unique declared anchors; centroid is display/candidate evidence, never physical identity.
  const anchorIds=new Map(),duplicateAnchors=new Set();
- for(const o of objects.values())if(o.collection==='Anchors'&&o.xyz){if(anchorIds.has(o.id))duplicateAnchors.add(o.id);else anchorIds.set(o.id,o.xyz)}
+ for(const o of objects.values())if(o.collection==='Anchors'&&o.canonicalId!==null&&o.xyz){if(anchorIds.has(o.id))duplicateAnchors.add(o.id);else anchorIds.set(o.id,o.xyz)}
  for(const id of duplicateAnchors)anchorIds.delete(id);
  for(const o of objects.values())if(!o.xyz&&o.collection==='Components'&&Array.isArray(o.value.anchorIds)&&o.value.anchorIds.length){
   const pts=o.value.anchorIds.map(id=>anchorIds.get(id));if(pts.every(Boolean))o.xyz=[0,1,2].map(i=>pts.reduce((s,p)=>s+p[i],0)/pts.length);
  }
- const seenObjectIds=new Set(),duplicateObjectIds=new Set();for(const o of objects.values()){const k=JSON.stringify([o.collection,o.id]);if(seenObjectIds.has(k))duplicateObjectIds.add(k);else seenObjectIds.add(k)}
+ const seenObjectIds=new Set(),duplicateObjectIds=new Set();for(const o of objects.values()){if(o.canonicalId===null)continue;const k=JSON.stringify([o.collection,o.canonicalId]);if(seenObjectIds.has(k))duplicateObjectIds.add(k);else seenObjectIds.add(k)}
  const priorTransfer=[...objects.values()].some(o=>o.collection==='Header'&&Object.hasOwn(o.value,'uxmlTransferReview'));
  const pristine=canonicalModel&&!nativeSource&&!priorTransfer;warnings.push(...classificationWarnings);
+ for(const o of objects.values())if(o.canonical&&o.canonicalId===null)warnings.push('Missing explicit canonical ID for '+o.collection+' record '+o.key+'; review only');
  if(duplicateAnchors.size)warnings.push(duplicateAnchors.size+' duplicate anchor identities; geometry review only');
  if(!canonicalModel)warnings.push('Noncanonical UXML: compare and transfer preview only');else if(nativeSource)warnings.push('Source-backed UXML: descriptive names only; native history is immutable and regeneration held');
  if(unit!=='MM')warnings.push('No explicit MM coordinate authority; spatial registration held');
@@ -155,7 +128,7 @@ export function preview(a,b,rules,pairs,fields,direction='A→B'){
    const fp=reverse?f.target:f.source,tp=reverse?f.source:f.target,s=x.fields.get(fp),t=y.fields.get(tp),key=JSON.stringify([y.key,tp]);
    if(targets.has(key))throw Error('Duplicate target field; resolve mapping conflict');targets.add(key);
    // No generic engineering writer. Only exact same canonical component descriptive name in source-independent UXML.
-   const write=!!(s&&t&&s.type==='string'&&t.type==='string'&&fp==='/name'&&tp==='/name'&&x.collection==='Components'&&y.collection==='Components'&&x.semantic===y.semantic&&!x.classificationConflict&&!y.classificationConflict&&x.canonical&&y.canonical&&(reverse?b:a).canonicalModel&&(reverse?a:b).canonicalModel&&!(reverse?a:b).priorTransfer&&!(reverse?b:a).duplicateObjectIds.has(JSON.stringify([x.collection,x.id]))&&!(reverse?a:b).duplicateObjectIds.has(JSON.stringify([y.collection,y.id])));
+   const write=!!(s&&t&&s.type==='string'&&t.type==='string'&&fp==='/name'&&tp==='/name'&&x.collection==='Components'&&y.collection==='Components'&&x.semantic===y.semantic&&!x.classificationConflict&&!y.classificationConflict&&uniqueCanonicalObject(reverse?b:a,x)&&uniqueCanonicalObject(reverse?a:b,y)&&(reverse?b:a).canonicalModel&&(reverse?a:b).canonicalModel&&!(reverse?a:b).priorTransfer&&!(reverse?b:a).duplicateObjectIds.has(JSON.stringify([x.collection,x.id]))&&!(reverse?a:b).duplicateObjectIds.has(JSON.stringify([y.collection,y.id])));
    const law=fp.startsWith('/restraint/')?supportLawAdmission(reverse?b:a,reverse?a:b,x,y,fp,tp,s,t):null;
    const engineering=engineeringFieldReview(reverse?b:a,reverse?a:b,x,y,fp,tp,s,t);
    const status=x.classificationConflict||y.classificationConflict?'CLASSIFICATION_CONFLICT_REVIEW':rule.cardinality!=='1:1'?'CARDINALITY_REVIEW_ONLY':!s||!t?'MISSING_FIELD':s.arrayPath||t.arrayPath?'ORDINAL_ARRAY_REVIEW_ONLY':engineering?engineering.status:compareScalar(s,t)?'EQUAL':write?'METADATA_COPY_REVIEW':law?.ok?'SUPPORT_LAW_COPY_REVIEW':'REVIEW_ONLY';
@@ -177,7 +150,7 @@ export async function exportCopy(a,b,rules,pairs,fields,direction,selected){
  }
  const patches=[];let marker=null;for(const {o,edits:es} of edits.values()){
   let raw=o.json;for(const e of es.sort((a,b)=>b.start-a.start))raw=raw.slice(0,e.start)+e.text+raw.slice(e.end);
-  const attr=raw.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+  const attr=xmlAttribute(raw);
   patches.push({start:o.start,end:o.end,before:target.text.slice(o.start,o.end),after:'<Item data="'+attr+'"/>'});
  }
  if(patches.length&&(target.nativeSource||rows.some(r=>['SUPPORT_LAW_COPY_REVIEW','AUTHORED_PROCESS_COPY_REVIEW'].includes(r.status)))){
@@ -187,7 +160,7 @@ export async function exportCopy(a,b,rules,pairs,fields,direction,selected){
   if(Object.hasOwn(header.value,'uxmlTransferReview'))throw Error('Existing transfer review revision; recover original or compare afresh');
   marker={kind:'UXML_TRANSFER_REVIEW/1',originalUxmlSha256:target.sha,authority:'ORIGINAL_RECOVERY_ONLY'};
   const raw=header.json.trimEnd(),updated=raw.slice(0,-1)+(Object.keys(header.value).length?',':'')+'"uxmlTransferReview":'+JSON.stringify(marker)+'}'+header.json.slice(raw.length);
-  const attr=updated.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+  const attr=xmlAttribute(updated);
   patches.push({start:header.start,end:header.end,before:target.text.slice(header.start,header.end),after:'<Header data="'+attr+'"/>'});
  }
  let text=target.text;for(const p of patches.sort((a,b)=>b.start-a.start))text=text.slice(0,p.start)+p.after+text.slice(p.end);

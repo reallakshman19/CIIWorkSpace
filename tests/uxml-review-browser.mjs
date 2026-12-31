@@ -38,7 +38,13 @@ try{
  await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');await id(panel,'generate').click();await panel.getByRole('cell',{name:/^SUPPORT_LAW_COPY_REVIEW/}).waitFor();await id(panel,'all').click();assert.ok(await id(panel,'copy').isDisabled());await id(panel,'ack').check();await id(panel,'copy').click();await id(panel,'download').waitFor();const combined=fromUxmlXml(await download('download'));assert.equal(combined.supports[0].restraint.frictionCoefficient,.3);assert.equal(combined.components[0].derived.engineeringAttributes['TEMPERATURE-1'],100);assert.equal(combined.header.uxmlTransferReview.authority,'ORIGINAL_RECOVERY_ONLY');
  await page.locator('[data-tab="uxml-compare"]').click();panel=page.locator('[data-port="uxml-compare"]');
 
+ // Independent XML-IR witness: invalid untouched attribute fails intake,
+ // invalidates prior successful output and cannot create a new download.
+ const malformed=sampleUxml('A').replace('Source route item 2','Source & route item 2');assert.ok(malformed.includes('Source & route item 2'));
+ await id(panel,'fileA').setInputFiles({name:'invalid.uxml',mimeType:'application/xml',buffer:Buffer.from(malformed)});await panel.getByText(/XML_INVALID/).waitFor();
+ await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');assert.ok(await id(panel,'generate').isDisabled());assert.equal(await id(panel,'download').count(),0);
+ await page.locator('[data-tab="uxml-compare"]').click();panel=page.locator('[data-port="uxml-compare"]');
  await id(panel,'fileA').setInputFiles({name:'new.uxml',mimeType:'application/xml',buffer:Buffer.from(sampleUxml('A'))});await panel.getByText('new.uxml',{exact:false}).waitFor();
  await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');assert.ok(await id(panel,'generate').isDisabled());assert.equal(await id(panel,'download').count(),0);
- assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log(JSON.stringify({status:'PASS',typeConnector:true,geometryConnectorZoom:true,fieldConnector:true,actualDownload:true,actualSupportLawCopy:true,exactUndo:true,staleInvalidation:true,external,errors}));
+ assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log(JSON.stringify({status:'PASS',typeConnector:true,geometryConnectorZoom:true,fieldConnector:true,actualDownload:true,actualSupportLawCopy:true,exactUndo:true,staleInvalidation:true,malformedXmlIntakeDenied:true,external,errors}));
 }finally{await browser?.close();server.kill()}

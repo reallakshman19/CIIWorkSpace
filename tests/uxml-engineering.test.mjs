@@ -50,3 +50,15 @@ test('Contradictory normalized pipe/support owner never qualifies a support law'
   const {A,B,r,p,fields}=await prepare(graph('A',.3,side==='A'?{change}:{}),graph('B',0,side==='B'?{change}:{}));const row=preview(A,B,[r],[p],fields).rows[0];assert.equal(row.status,'REVIEW_ONLY');await assert.rejects(exportCopy(A,B,[r],[p],fields,'A→B',[row.id]),/held or stale/);
  }
 });
+test('UX-IR-02 duplicate support at a distinct station holds all law fields in either direction',async()=>{
+ const duplicate=(d,P)=>{const s=structuredClone(d.supports[0]);s.componentId=P+'C2';s.supportAnchorId=P+'R2';s.hostCandidates[0].stationMm=750;
+ d.supports.push(s);d.components.push({id:P+'C2',type:'SUPPORT',anchorIds:[P+'R2'],supportId:s.id});d.anchors.push({id:P+'R2',componentId:P+'C2',point:{x:750,y:0,z:0}})};
+ for(const side of ['A','B']){const {A,B,r,p,fields}=await prepare(graph('A',.3,side==='A'?{change:d=>duplicate(d,'A')}:{}),graph('B',0,side==='B'?{change:d=>duplicate(d,'B')}:{}));for(const dir of ['A→B','B→A']){
+  const l=preview(A,B,[r],[p],fields,dir);assert.ok(l.rows.every(x=>x.status==='REVIEW_ONLY'));await assert.rejects(exportCopy(A,B,[r],[p],fields,dir,l.rows.map(x=>x.id)),/held or stale/);
+ }}
+});
+test('UX-IR-07 unresolved provenance in affected support or host graph is held',async()=>{
+ for(const side of ['A','B'])for(const change of [d=>d.supports[0].sourceRefs=[{sourceId:'missing'}],d=>d.components[0].sourceRefs=[{sourceId:'cii-native-index',recordId:'E1'}],d=>d.anchors[0].nativeRecordId='E9']){
+  const {A,B,r,p,fields}=await prepare(graph('A',.3,side==='A'?{change}:{}),graph('B',0,side==='B'?{change}:{}));const l=preview(A,B,[r],[p],fields);assert.ok(l.rows.every(x=>x.status==='REVIEW_ONLY'));await assert.rejects(exportCopy(A,B,[r],[p],fields,'A→B',[l.rows[0].id]),/held or stale/);
+ }
+});
