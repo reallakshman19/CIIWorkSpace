@@ -78,3 +78,11 @@ test('Engineering override UI invalidates delayed preview and never enables down
   click('trOverrideHigh');assert.equal(view.state.overrideResult,null);assert.equal(view.state.overridePrepared,false);assert.match(host.innerHTML,/trOverrideDownload" disabled/);
  }finally{globalThis.document=old}
 });
+
+test('Decisive active and unresolved opaque CNODE warnings remain visible ahead of generic override HOLD',async()=>{
+ const {conciseStatus}=await import('../ui/transfer-preview-view.mjs');
+ for(const decisive of ['Incoming CNODE','Unresolved opaque node-zero CNODE association']){
+  const html=conciseStatus({status:'RESTRAINT_HOLD',warnings:[decisive+' at target node 90','Override HOLD: coupling review required']});
+  assert.ok(html.includes('2 warnings · '+decisive));assert.ok(html.includes('Override HOLD: coupling review required'));
+ }
+});

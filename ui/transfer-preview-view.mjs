@@ -14,7 +14,7 @@ export const rawCell=x=>shortValue(x)+(x?.fieldWitness||x?.owners||x?.actions||x
 export const conciseStatus=q=>{const warnings=[...(q.warnings??[]),...(q.nativeTransfer&&!q.nativeTransfer.eligible?[q.nativeTransfer.reason]:[])].filter(Boolean);
  // Keep the decisive warning visible, not merely the count; the complete
  // unchanged warning and authority text expands on demand.
- const primary=['Override HOLD','Incoming CNODE','Multiple native type-14 slots','compound restraint pair','Absolute temperature below','Fitting/rigid/offset'].find(k=>warnings.some(w=>w.includes(k)))??(warnings[0]?.length>68?warnings[0].slice(0,65)+'…':warnings[0]);
+ const primary=['Incoming CNODE','Unresolved opaque node-zero CNODE association','Multiple native type-14 slots','compound restraint pair','Exact native decimal endpoint or coordinate identity HOLD','Override HOLD','Absolute temperature below','Fitting/rigid/offset'].find(k=>warnings.some(w=>w.includes(k)))??(warnings[0]?.length>68?warnings[0].slice(0,65)+'…':warnings[0]);
  return badge(q.status,q.status==='UNCHANGED'||q.status==='RESTRAINT_TERMS_EQUAL'?'good':'warn')+(warnings.length?'<details class="proposal-warning"><summary>'+warnings.length+' warning'+(warnings.length===1?'':'s')+' · '+esc(primary)+'</summary><ul>'+warnings.map(w=>'<li>'+esc(w)+'</li>').join('')+'</ul></details>':'');};
 export const highConfidenceNative=(c,r)=>r?.status==='PROPOSED_REVIEW_ONLY'&&r.nativeTransfer?.eligible===true&&!(r.warnings??[]).length&&c.kind!=='override';
 export const bulkOverrideSelections=(candidates,high=false)=>new Map(candidates.filter(c=>c.actions.some(a=>a!=='delete'&&a!=='custom')&&(!high||c.confidence==='HIGH')).map(c=>[c.id,{id:c.id,action:c.actions.find(a=>a!=='delete'&&a!=='custom')}]));
