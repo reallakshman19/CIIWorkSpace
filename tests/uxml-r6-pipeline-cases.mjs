@@ -39,17 +39,17 @@ const cases=[
  ['pipeline-sibling-native',(g,s)=>{const p=host(g,s),o=c(g,s,4);link(o,p);o.rawAttributes.nativeRecord={section:'SYNTHETIC'}},true],
  ['pipeline-line-label-only',(g,s)=>{const p=pipeline(g,s);native(p);c(g,s,1).lineKey=p.lineKey;c(g,s,1).lineNo=p.lineNo},true],
 ];
-export function pipelineCases(pr){
- const rows=[];for(const [id,mutate,allow] of cases)for(const side of ['A','B'])for(const direction of ['A→B','B→A']){
+export function pipelineCases(pr,selected=cases){
+ const rows=[];for(const [id,mutate,allow,supportOnly] of selected)for(const side of ['A','B'])for(const direction of ['A→B','B→A']){
   const a=fresh('A'),b=fresh('B');mutate(side==='A'?a:b,side);
-  for(const kind of pr===18?['support','process']:['support'])rows.push({id,side,direction,allow,kind,A:toUxmlXml(a),B:toUxmlXml(b)});
+  for(const kind of pr===18&&!supportOnly?['support','process']:['support'])rows.push({id,side,direction,allow,kind,A:toUxmlXml(a),B:toUxmlXml(b)});
  }
  return rows;
 }
-export async function runPipelineCases(core,call,pr){
+export async function runPipelineCases(core,call,pr,selected=cases){
  const obj=(d,c,id)=>[...d.objects.values()].find(o=>o.collection===c&&o.id===id),approved=s=>['METADATA_COPY_REVIEW','SUPPORT_LAW_COPY_REVIEW','AUTHORED_PROCESS_COPY_REVIEW'].includes(s);
  const output=[];
- for(const r of pipelineCases(pr)){
+ for(const r of pipelineCases(pr,selected)){
   const a=(await call('discover',[r.A])).result,b=(await call('discover',[r.B])).result;
   const proc=r.kind==='process',collection=proc?'Components':'Supports',path=proc?process:support,fieldId=proc?'C1':'REST';
   const x=obj(a,collection,'A-'+fieldId),y=obj(b,collection,'B-'+fieldId),rule=core.typeRule(a,b,x.typeKey,y.typeKey),pair=core.objectPair(a,b,rule,x.key,y.key),field=core.fieldRule(a,b,rule,path,path);
@@ -82,3 +82,33 @@ export async function runPipelineCases(core,call,pr){
  }
  return output;
 }
+
+// Each reverse membership declaration is a full independent assertion. These
+// authored synthetic schema cases include valid redundant assertions, missing
+// memberships, malformed paths, and related/unrelated controls.
+export const r7OwnershipCases=[
+ ['reverse-split',(g,s)=>{const p=host(g,s);link(c(g,s,4),p);p.componentIds=[s+'-C1'];p.rawAttributes.componentIds=[s+'-C4']},false],
+ ['reverse-empty-conflict',(g,s)=>{const p=host(g,s);p.componentIds=[];p.rawAttributes.componentIds=[s+'-C1']},false],
+ ['reverse-same-level-conflict',(g,s)=>{const p=host(g,s);link(c(g,s,4),p);p.componentIds=[s+'-C1'];p.components=[s+'-C4']},false],
+ ['reverse-repeated-equivalent',(g,s)=>{const p=host(g,s);link(c(g,s,4),p);p.componentIds=[s+'-C1',s+'-C4'];p.rawAttributes.componentIds=[s+'-C4',s+'-C1'];p.normalized={components:[s+'-C1',s+'-C4']}},true],
+ ['reverse-duplicate-within-list',(g,s)=>{const p=host(g,s);p.componentIds=[s+'-C1',s+'-C1']},false],
+ ['reverse-incomplete-single',(g,s)=>{const p=host(g,s);link(c(g,s,4),p);p.componentIds=[s+'-C1']},false],
+ ['reverse-unresolved-member',(g,s)=>{const p=host(g,s);p.componentIds=[s+'-C1',s+'-ABSENT']},false],
+ ['reverse-typed-raw-only',(g,s)=>{const p=host(g,s);p.rawAttributes.componentIds=[s+'-C1']},true],
+ ['reverse-invalid-nested',(g,s)=>{const p=host(g,s);p.componentIds=[s+'-C1'];p.normalized={nested:{components:[s+'-C1']}}},false],
+ ['reverse-array-container',(g,s)=>{const p=host(g,s);p.componentIds=[s+'-C1'];p.derived=[{componentIds:[s+'-C1']}]},false],
+ ['pipeline-reference-array',(g,s)=>{const p=pipeline(g,s);c(g,s,1).pipelineRef=p.pipelineRef;p.rawAttributes=[{pipelineRef:p.pipelineRef}];delete p.pipelineRef},false],
+ ['pipeline-reference-map',(g,s)=>{const p=pipeline(g,s);c(g,s,1).pipelineRef=p.pipelineRef;p.rawAttributes={pipelineRef:p.pipelineRef};delete p.pipelineRef},true],
+ ['component-raw-array',(g,s)=>{const p=host(g,s);c(g,s,1).rawAttributes=[{pipelineId:p.id}]},false],
+ ['component-normalized-array',(g,s)=>{const p=host(g,s);c(g,s,1).normalized=[{pipelineRef:p.pipelineRef}]},false],
+ ['component-derived-array',(g,s)=>{const p=host(g,s);c(g,s,1).derived=[{pipelineId:p.id}]},false,true],
+ ['component-nested-claim',(g,s)=>{const p=host(g,s);c(g,s,1).normalized.nested={pipelineId:p.id}},false],
+ ['segment-array-claim',(g,s)=>{const p=host(g,s);g.segments[0].rawAttributes=[{pipelineId:p.id}]},false],
+ ['segment-map-claim',(g,s)=>{const p=host(g,s);g.segments[0].rawAttributes={pipelineId:p.id}},true],
+ ['port-array-claim',(g,s)=>{const p=host(g,s);const o={id:s+'-P1',componentId:s+'-C1',anchorId:s+'-N1',connectsTo:'ENDPOINT',rawAttributes:[{pipelineId:p.id}]};g.ports.push(o);c(g,s,1).portIds=[o.id]},false],
+ ['anchor-array-claim',(g,s)=>{const p=host(g,s);let o=g.anchors.find(o=>o.componentId===s+'-C1');o.rawAttributes=[{pipelineRef:p.pipelineRef}]},false],
+ ['support-array-claim',(g,s)=>{const p=host(g,s),sup=g.supports[0];link(g.components.find(x=>x.id===sup.componentId),p);sup.rawAttributes=[{pipelineRef:p.pipelineRef}]},false,true],
+ ['support-map-claim',(g,s)=>{const p=host(g,s),sup=g.supports[0];link(g.components.find(x=>x.id===sup.componentId),p);sup.rawAttributes={pipelineRef:p.pipelineRef}},true,true],
+ ['unrelated-invalid-pipeline',(g,s)=>{const p=pipeline(g,s);link(c(g,s,4),p);p.normalized=[{pipelineId:p.id}]},true],
+ ['compound-split-malformed',(g,s)=>{const p=host(g,s);link(c(g,s,4),p);p.componentIds=[s+'-C1'];p.rawAttributes.componentIds=[s+'-C4'];c(g,s,1).rawAttributes=[{pipelineId:p.id}]},false],
+];
