@@ -17,6 +17,14 @@ jobs:
       - run: python3 fixtures/restore.py
       - run: npm test
       - run: node tests/independent-pr14-replay.mjs
+      - run: sha256sum -c tests/frozen-uxml-r3/SHA256SUMS
+      - run: node tests/uxml-r3-frozen-replay.mjs 16
+        env:
+          UXML_R3_EVIDENCE: ${{ runner.temp }}/uxml-r3-frozen
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uxml-r3-frozen
+          path: ${{ runner.temp }}/uxml-r3-frozen
       - run: node tests/native-v14-scale.mjs
       - run: node tests/component-compare-scale.mjs
       - run: node tests/transfer-preview-scale.mjs
@@ -43,7 +51,7 @@ jobs:
       - name: Compare cold and warm tabs against exact deployed baseline
         run: |
           set -o pipefail
-          git worktree add --detach "$RUNNER_TEMP/cii-ui-baseline" 5846546d5596cbdcb1af7d54b2a19689eb112ca5
+          git worktree add --detach "$RUNNER_TEMP/cii-ui-baseline" 1bb52b59c85d98ba4746aa5c149d6580264db11e
           node tests/tab-performance-browser.mjs "$RUNNER_TEMP/cii-ui-baseline" | tee tab-performance.json
       - uses: actions/upload-artifact@v4
         with:

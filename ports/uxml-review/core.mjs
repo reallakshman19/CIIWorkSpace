@@ -48,7 +48,14 @@ export async function discover(bytes,name='model.uxml'){
  if(bytes.byteLength>128*1024*1024)throw Error('UXML input exceeds 128 MiB');
  const text=dec.decode(bytes),root=validateXmlEnvelope(text);
  const objects=new Map(),types=new Map(),warnings=[],classificationWarnings=[],sections=new Set(),authorityMetadata={header:null,units:null,adapter:null};
- let authorityValid=root.uri==='';
+ // The canonical root schema is part of authority, not merely successful
+ // XML parsing. Namespace declarations are not data attributes; foreign or
+ // unknown root data, mixed (including non-XML-whitespace) root text, and
+ // unsupported profile cannot claim authored engineering custody.
+ const rootData=Object.keys(root.attributes).filter(k=>k!=='xmlns'&&!k.startsWith('xmlns:'));
+ const canonicalRoot=root.uri===''&&/^[ \t\r\n]*$/.test(root.text)&&rootData.length===2&&rootData.every(k=>k==='schemaVersion'||k==='profile')&&root.attributes.schemaVersion==='uxml-topology-v1'&&root.attributes.profile==='UXML-TOPOLOGY-FULL';
+ let authorityValid=canonicalRoot;
+ if(!canonicalRoot)warnings.push('Noncanonical root envelope or root metadata; review only');
  for(const name of metadataNames){const matches=root.children.filter(n=>localName(n)===name),n=matches[0];
   if(matches.length!==1||!canonicalName(n,name)||!canonicalData(n)||!new RegExp('^<'+name+'\\s+data=\"[^\"]*\"\\s*\\/>$').test(text.slice(n.start,n.end))){authorityValid=false;continue;}
   authorityMetadata[name.toLowerCase()]=jsonFields(n.attributes.data).value;
@@ -92,7 +99,7 @@ export async function discover(bytes,name='model.uxml'){
   if(section.children.length&&section.children.every(n=>Object.hasOwn(n.attributes,'data'))){for(const n of section.children)visit(n,'/UXML/'+section.name+'/'+n.name,section.name,native&&section.uri===''&&known.has(section.name));}
   else visit(section,'/UXML/'+section.name,section.name,false);
  }
- const nativeSource=root.children.some(n=>['Sources','Mappings','LossContract','Diagnostics','TopologyHints','RayEvidence'].includes(localName(n))&&(n.children.length||Object.keys(n.attributes).length>0||n.text.trim()));
+ const nativeSource=rootData.some(k=>/(?:source|native|custody|cii|provenance|origin|record|pointer)/i.test(k.split(':').at(-1)))||root.children.some(n=>['Sources','Mappings','LossContract','Diagnostics','TopologyHints','RayEvidence'].includes(localName(n))&&(n.children.length||Object.keys(n.attributes).length>0||n.text.trim()));
  const unit=authorityValid?authorityMetadata.units?.coordinates??null:null;
  // Export scope intentionally limited to authored, canonical metadata; unknown fields retained byte-wise.
  const canonicalModel=native&&authorityValid&&!warnings.length&&root.children.filter(n=>n.name==='Sources').length===1&&root.children.filter(n=>n.name==='Mappings').length===1&&root.children.every(n=>['Header','Units','Adapter','Sources','Mappings','Pipelines','Components','Anchors','Ports','Segments','Supports','TopologyHints','RayEvidence','LossContract','Diagnostics'].includes(n.name));
