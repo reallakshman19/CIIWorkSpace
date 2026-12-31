@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {sampleUxml} from '../ports/uxml-review/sample.mjs';
 import {fromUxmlXml} from '../vendor/converters/vendor/from-uxml-xml.js';
+import {toUxmlXml} from '../vendor/converters/converters/uxml-cii/uxml-writer.js';
 const root=fileURLToPath(new URL('..',import.meta.url));
 const server=spawn(process.env.PYTHON??'python',['launch_preview.py','--port','8165','--no-open'],{cwd:root,stdio:['ignore','pipe','pipe']});
 let browser;
@@ -44,7 +45,17 @@ try{
  await id(panel,'fileA').setInputFiles({name:'invalid.uxml',mimeType:'application/xml',buffer:Buffer.from(malformed)});await panel.getByText(/XML_INVALID/).waitFor();
  await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');assert.ok(await id(panel,'generate').isDisabled());assert.equal(await id(panel,'download').count(),0);
  await page.locator('[data-tab="uxml-compare"]').click();panel=page.locator('[data-port="uxml-compare"]');
+ // An inspectable authored-looking source with a dangling native reference
+ // remains mappable for review, but no selection or copy is authorized.
+ const linked=fromUxmlXml(sampleUxml('A'));linked.components[0].sourceRefs=[{sourceId:'cii-native-index',recordId:'E11'}];
+ await id(panel,'fileA').setInputFiles({name:'dangling.uxml',mimeType:'application/xml',buffer:Buffer.from(toUxmlXml(linked))});await panel.getByText('dangling.uxml',{exact:false}).waitFor();
+ await panel.locator('[data-stage="types"]').click();await endpoint('A','· PIPE (3)').click();await endpoint('B','· PIPE (3)').click();
+ await panel.locator('[data-stage="geometry"]').click();await id(panel,'objA').selectOption({label:'A-C1'});await id(panel,'objB').selectOption({label:'B-C1'});await id(panel,'pair').click();
+ await panel.locator('[data-stage="fields"]').click();await endpoint('A','/derived/engineeringAttributes/TEMPERATURE-1').click();await endpoint('B','/derived/engineeringAttributes/TEMPERATURE-1').click();
+ await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');await id(panel,'generate').click();await panel.getByRole('cell',{name:/^ENGINEERING_AUTHORITY_REVIEW/}).waitFor();
+ await id(panel,'all').click();await id(panel,'ack').check();assert.ok(await id(panel,'copy').isDisabled());assert.equal(await id(panel,'download').count(),0);
+ await page.locator('[data-tab="uxml-compare"]').click();panel=page.locator('[data-port="uxml-compare"]');
  await id(panel,'fileA').setInputFiles({name:'new.uxml',mimeType:'application/xml',buffer:Buffer.from(sampleUxml('A'))});await panel.getByText('new.uxml',{exact:false}).waitFor();
  await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');assert.ok(await id(panel,'generate').isDisabled());assert.equal(await id(panel,'download').count(),0);
- assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log(JSON.stringify({status:'PASS',typeConnector:true,geometryConnectorZoom:true,fieldConnector:true,actualDownload:true,actualSupportLawCopy:true,exactUndo:true,staleInvalidation:true,malformedXmlIntakeDenied:true,external,errors}));
+ assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log(JSON.stringify({status:'PASS',typeConnector:true,geometryConnectorZoom:true,fieldConnector:true,actualDownload:true,actualSupportLawCopy:true,exactUndo:true,staleInvalidation:true,malformedXmlIntakeDenied:true,heldProvenanceCopyDenied:true,external,errors}));
 }finally{await browser?.close();server.kill()}

@@ -49,3 +49,12 @@ jobs:
         with:
           name: tab-performance
           path: tab-performance.json
+      - name: Matched cold and warm tabs against exact PR15 main
+        run: |
+          set -o pipefail
+          git worktree add --detach "$RUNNER_TEMP/cii-uxml-exact-main" 1bb52b59c85d98ba4746aa5c149d6580264db11e
+          node tests/tab-performance-browser.mjs "$RUNNER_TEMP/cii-uxml-exact-main" | tee tab-performance-exact-main.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tab-performance-exact-main
+          path: tab-performance-exact-main.json
