@@ -13,7 +13,7 @@ export function uniqueCanonicalObject(doc,o){
 function hasProvenance(value){
  const todo=[value];while(todo.length){const v=todo.pop();if(!v||typeof v!=='object')continue;
   for(const [k,x] of Object.entries(v)){
-   const name=k.replace(/[-_]/g,'').toLowerCase();
+   const name=k.replace(/[-_\s]/g,'').toLowerCase();
    const nonempty=x!==undefined&&x!==null&&x!==''&&!(Array.isArray(x)&&x.length===0);
    if(nonempty&&(/^(?:sourceref(?:s)?|sourceid|sourcerecord(?:id)?|recordid|native(?:source|record|reference|ref|revision|index|pointer|custody|archive|origin).*|cii(?:native|record|source|revision|pointer|element|node|fromnode|tonode)).*$/.test(name)))return true;
    if((name==='source'||name==='sourceformat')&&typeof x==='string'&&/(?:\bcii\b|caesar|native|psi116)/i.test(x))return true;
@@ -27,6 +27,20 @@ function hasProvenance(value){
 // must list the anchor); segments, ports and supports have exactly one owner.
 const provenanceIndex=new WeakMap(),ownerFields={Anchors:'anchorIds',Ports:'portIds',Segments:'segmentIds',Supports:'supportId'};
 const key=(collection,id)=>JSON.stringify([collection,id]);
+// Shared physical reciprocal-port evidence; no geometry Snapping or inferred
+// connection. Canonical object lookup is injected by the caller's index.
+export const PORT_COINCIDENCE_MM=1e-6;
+const physicalPoint=o=>Array.isArray(o?.xyz)&&o.xyz.length===3&&o.xyz.every(Number.isFinite);
+const hasId=(v,id)=>Array.isArray(v)&&v.includes(id);
+export function reciprocalPortReview(p,get,unit,member=(owner,collection,id)=>hasId(owner.value[ownerFields[collection]],id)){
+ const v=p.value,ref=v.connectsTo,c=get('Components',v.componentId),a=get('Anchors',v.anchorId);
+ if(ref===undefined||ref===null||ref===''||ref==='ENDPOINT')return {connected:false,ok:true,p,c,a};
+ const q=get('Ports',ref),b=get('Anchors',q?.value.anchorId),d=get('Components',q?.value.componentId);
+ const listed=(owner,port,anchor)=>!!(owner&&port&&anchor&&member(owner,'Ports',port.canonicalId)&&member(owner,'Anchors',anchor.canonicalId)&&anchor.value.componentId===owner.canonicalId);
+ const ok=unit==='MM'&&!!(q&&q!==p&&q.value.connectsTo===p.canonicalId&&listed(c,p,a)&&listed(d,q,b)&&physicalPoint(a)&&physicalPoint(b)&&Math.hypot(...a.xyz.map((x,i)=>x-b.xyz[i]))<=PORT_COINCIDENCE_MM);
+ return {connected:true,ok,p,q,a,b,c,d};
+}
+
 function provenanceContext(doc){
  if(provenanceIndex.has(doc))return provenanceIndex.get(doc);
  const by=new Map(),global=[],bad=new Set(),children=new Map(),declared=new Map(),carriers=new Map();
@@ -73,9 +87,8 @@ function provenanceContext(doc){
   }else if(o.collection==='Ports'){
    const a=endpoint(o,v.anchorId);
    if(!a||!c||!refs(c,'Anchors').has(a.id))mark(o,c,a);
-   if(v.connectsTo!==undefined&&v.connectsTo!==null&&v.connectsTo!==''&&v.connectsTo!=='ENDPOINT'){
-    const p=get('Ports',v.connectsTo);if(!p||p===o||p.value.connectsTo!==o.canonicalId)mark(o,c,p,p&&get('Components',p.value.componentId));
-   }
+   const pair=reciprocalPortReview(o,get,doc.unit,(owner,collection,id)=>refs(owner,collection).has(id));
+   if(pair.connected&&!pair.ok)mark(pair.p,pair.q,pair.a,pair.b,pair.c,pair.d);
   }else if(o.collection==='Supports'){
    const a=endpoint(o,v.supportAnchorId);
    if(!a||!c||!refs(c,'Anchors').has(a.id))mark(o,c,a);

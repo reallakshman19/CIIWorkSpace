@@ -9,14 +9,14 @@ const certain=new Set(['EXPLICIT_ENGINEERING','EXACT_SOURCE']);
 const allowedLaw=new Set(['kind','frame','direction','unilateral','gap','stiffness','frictionCoefficient']);
 const fieldSet=new Set(['/restraint/frictionCoefficient','/restraint/gap','/restraint/stiffness']);
 function hasCoupling(value){
- const todo=[value];while(todo.length){const v=todo.pop();if(!v||typeof v!=='object')continue;for(const [k,x] of Object.entries(v)){if(/(?:cnode|connect(?:ed)?node|coupling|additionalrestraints)/i.test(k)&&x!==null&&x!==0&&x!==''&&!(Array.isArray(x)&&!x.length))return true;if(x&&typeof x==='object')todo.push(x)}}return false;
+ const todo=[value];while(todo.length){const v=todo.pop();if(!v||typeof v!=='object')continue;for(const [k,x] of Object.entries(v)){if(/(?:cnode|connect(?:ed)?node|coupling|additionalrestraints)/i.test(k.replace(/[-_\s]/g,''))&&x!==null&&x!==0&&x!==''&&!(Array.isArray(x)&&!x.length))return true;if(x&&typeof x==='object')todo.push(x)}}return false;
 }
 const indexCache=new WeakMap();
 function index(doc){
  if(indexCache.has(doc))return indexCache.get(doc);
  const byId=new Map(),dupes=new Set(),supports=[],cells=new Map(),unresolved=[];
  const {header:head,units}=doc.authorityMetadata??{};let coupled=false;
- for(const o of doc.objects.values()){const k=JSON.stringify([o.collection,o.id]);if(byId.has(k))dupes.add(k);else byId.set(k,o);if(o.collection==='Supports')supports.push(o);if(['Components','Supports','Ports','Anchors'].includes(o.collection)&&hasCoupling(o.value))coupled=true;}
+ for(const o of doc.objects.values()){const k=JSON.stringify([o.collection,o.id]);if(byId.has(k))dupes.add(k);else byId.set(k,o);if(o.collection==='Supports')supports.push(o);if(['Components','Supports','Ports','Anchors','Segments','Pipelines'].includes(o.collection)&&hasCoupling(o.value))coupled=true;}
  const by=(collection,id)=>{if(typeof id!=='string'||!id.trim())return null;const k=JSON.stringify([collection,id]),o=byId.get(k);return !dupes.has(k)&&uniqueCanonicalObject(doc,o)?o:null};
  const bucket=p=>p.map(x=>Math.floor(x/1e-6));
  for(const o of supports){if(hasCoupling(o.value))coupled=true;const p=by('Anchors',o.value.supportAnchorId);if(!pos(p)){unresolved.push(o.key);continue;}const k=bucket(pos(p)).join(',');if(!cells.has(k))cells.set(k,[]);cells.get(k).push({o,p:pos(p)});}

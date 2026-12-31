@@ -1,7 +1,7 @@
 // Physical interval corroboration only. No map promotion, geometry edits, or load duplication.
 // Topology is explicit: shared anchor identity or reciprocal port references, never proximity alone.
 import {register} from './core.mjs';
-import {uniqueCanonicalObject,graphOwnerReview} from './identity.mjs';
+import {uniqueCanonicalObject,graphOwnerReview,reciprocalPortReview} from './identity.mjs';
 import {sectionAuthority} from './section-authority.mjs';
 const sub=(a,b)=>a.map((x,i)=>x-b[i]),dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0),len=v=>Math.hypot(...v),scale=(a,k)=>a.map(x=>x*k),distance=(a,b)=>len(sub(a,b));
 const valid=p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite);
@@ -16,9 +16,10 @@ function index(doc){
  const mark=(v,owner)=>{for(const id of [v.anchorId,v.startAnchorId,v.endAnchorId])if(typeof id==='string')badAnchors.add(id);if(owner&&v.componentId)badOwners.add(v.componentId)};
  // Port pairs must be explicit, reciprocal, own their anchors and coincide.
  const ports=[...doc.objects.values()].filter(o=>o.collection==='Ports');
- for(const p of ports){const v=p.value;if(by('Ports',p.canonicalId)!==p){mark(v,false);warnings.push({kind:'PORT_IDENTITY_UNASSESSED',port:p.id});continue}if(typeof v.connectsTo!=='string'||v.connectsTo==='ENDPOINT'||v.connectsTo==='')continue;
-  const q=by('Ports',v.connectsTo),a=by('Anchors',v.anchorId),b=by('Anchors',q?.value.anchorId),c=by('Components',v.componentId),d=by('Components',q?.value.componentId);
-  if(!q||q===p||q.value.connectsTo!==p.id||!a||!b||!valid(a.xyz)||!valid(b.xyz)||!c||!d||a.value.componentId!==c.id||b.value.componentId!==d.id||!c.value.portIds?.includes(p.id)||!d.value.portIds?.includes(q.id)||distance(a.xyz,b.xyz)>1e-6){mark(v,false);if(q)mark(q.value,false);warnings.push({kind:'PORT_CONNECTION_UNASSESSED',port:p.id});continue}
+ const memberCache=new WeakMap(),member=(owner,collection,id)=>{let sets=memberCache.get(owner);if(!sets){sets=new Map();memberCache.set(owner,sets)}if(!sets.has(collection)){const field={Ports:'portIds',Anchors:'anchorIds',Segments:'segmentIds'}[collection],arr=owner.value[field];sets.set(collection,new Set(Array.isArray(arr)?arr:[]))}return sets.get(collection).has(id)};
+ for(const p of ports){const v=p.value;if(by('Ports',p.canonicalId)!==p){mark(v,false);warnings.push({kind:'PORT_IDENTITY_UNASSESSED',port:p.id});continue}const pair=reciprocalPortReview(p,by,doc.unit,member);if(!pair.connected)continue;
+  const {q,a,b}=pair;
+  if(!pair.ok){mark(v,false);if(q)mark(q.value,false);warnings.push({kind:'PORT_CONNECTION_UNASSESSED',port:p.id});continue}
   union(a.id,b.id);
  }
  const segments=[],adj=new Map();
@@ -26,7 +27,7 @@ function index(doc){
   const v=s.value,a=by('Anchors',v.startAnchorId),b=by('Anchors',v.endAnchorId),c=by('Components',v.componentId);
   const A=root(a?.id),B=root(b?.id);
   const unique=by('Segments',s.canonicalId)===s;
-  const validOwner=unique&&c?.semantic==='PIPE'&&c.value.segmentIds?.includes(s.id)&&c.value.anchorIds?.includes(a?.id)&&c.value.anchorIds?.includes(b?.id)&&a?.value.componentId===c.id&&b?.value.componentId===c.id;
+  const validOwner=unique&&c?.semantic==='PIPE'&&member(c,'Segments',s.id)&&member(c,'Anchors',a?.id)&&member(c,'Anchors',b?.id)&&a?.value.componentId===c.id&&b?.value.componentId===c.id;
   if(v.type!=='PIPE_AXIS'||!validOwner||!valid(a?.xyz)||!valid(b?.xyz)||!A||!B||A===B||distance(a.xyz,b.xyz)<=1e-8){mark(v,!unique);const kind=unique?'NONPIPE_OR_UNQUALIFIED_MEMBER':'SEGMENT_IDENTITY_UNASSESSED';warnings.push({kind,member:s.id});rejected.push({source:s.id,sourceOwner:v.componentId,lengthMm:valid(a?.xyz)&&valid(b?.xyz)?distance(a.xyz,b.xyz):0,covers:[],status:kind,authority:'READ_ONLY_INTERVAL_EVIDENCE'});continue}
   const section=sectionAuthority(doc,c);
   const e={id:s.id,key:s.key,owner:c.id,a:a.id,b:b.id,from:A,to:B,p:a.xyz,q:b.xyz,length:distance(a.xyz,b.xyz),od:section.odMm,wt:section.wtMm,section};

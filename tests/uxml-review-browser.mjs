@@ -43,7 +43,15 @@ try{
  // Fresh residual authority denial through actual UI: foreign metadata and
  // unlisted incoming native-source segment both remain inspectable but held.
  const incoming=fromUxmlXml(sampleUxml('A'));incoming.segments.push({...structuredClone(incoming.segments[0]),id:'A-orphan-native',sourceRefs:[{sourceId:'cii-native-index',recordId:'E1'}]});
- for(const [label,xml] of [['foreign-units',sampleUxml('A').replace('<Units data=','<Units xmlns="urn:foreign-authority" data=')],['incoming-native',toUxmlXml(incoming)]]){
+ const withMutation=change=>{const g=fromUxmlXml(sampleUxml('A'));change(g);return toUxmlXml(g)};
+ const fresh=[
+  ['root-mixed',sampleUxml('A').replace(/(<UXML[^>]*>)/,'$1\nUNQUALIFIED CUSTODY\n')],
+  ['root-native',sampleUxml('A').replace('<UXML ','<UXML sourceFormat="CAESAR II native CII" ')],
+  ['segment-cnode',withMutation(g=>g.segments[0].cnode='REMOTE')],
+  ['segment-coupling',withMutation(g=>g.segments[0].additionalRestraints=[{type:14,cnode:'REMOTE'}])],
+  ['port-noncoincident',withMutation(g=>{g.components[0].portIds=['A-X1'];g.components[2].portIds=['A-X2'];g.ports.push({id:'A-X1',componentId:'A-C1',anchorId:'A-N1',connectsTo:'A-X2'},{id:'A-X2',componentId:'A-C3',anchorId:'A-N4',connectsTo:'A-X1'})})]
+ ];
+ for(const [label,xml] of [['foreign-units',sampleUxml('A').replace('<Units data=','<Units xmlns="urn:foreign-authority" data=')],['incoming-native',toUxmlXml(incoming)],...fresh]){
   await page.locator('[data-tab="uxml-compare"]').click();panel=page.locator('[data-port="uxml-compare"]');
   await id(panel,'sample').click();await panel.getByText('Sample-A.uxml',{exact:false}).waitFor();await panel.getByText('Sample-B.uxml',{exact:false}).waitFor();
   await id(panel,'fileA').setInputFiles({name:label+'.uxml',mimeType:'application/xml',buffer:Buffer.from(xml)});await panel.getByText(label+'.uxml',{exact:false}).waitFor();

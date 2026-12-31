@@ -70,3 +70,16 @@ test('UX-IR-R03 shared catalogue aliases/malformed ownership keep measured overl
 test('UX-IR-R01 foreign Units cannot register or qualify interval even though XML parses and original geometry is inspectable',async()=>{
  const a=graph('A',false),b=graph('B',true);const A=await discover(toUxmlXml(a)),B=await discover(toUxmlXml(b).replace('<Units data=','<Units xmlns="urn:foreign" data=')),pairs=['start','end','third'].map(n=>({source:[...A.objects.values()].find(o=>o.id==='A'+n).key,target:[...B.objects.values()].find(o=>o.id==='B'+n).key}));const result=intervalReview(A,B,pairs,pairs,.001);assert.equal(result.rows[0].status,'SCHEMA_AUTHORITY_UNASSESSED');assert.equal(result.fit.accepted,false);assert.equal(result.authority,'READ_ONLY_NO_TRANSFER');
 });
+
+test('R07 catalogue numeric decimal lexeme survives embedded and structured markers',async()=>{
+ const {catalogueAuthority}=await import('../ports/uxml-review/catalogue-authority.mjs');
+ const huge='1.'+'0'.repeat(128)+'1';
+ for(const [token,ok] of [[huge,false],['0e999999',false],['1e-400',false],['0e512',true],['6.02',true],['0e-513',false]])for(const embedded of [true,false])for(const marker of ['CATALOGUE-FIELD-SOURCES',' catalogue_field sources ']){
+  const raw=embedded?JSON.stringify('{"TEMPERATURE-1":{"sourceValue":'+token+'}}'):'{"TEMPERATURE-1":{"sourceValue":'+token+'}}';
+  const data='{"id":"X","type":"PIPE","rawAttributes":{'+JSON.stringify(marker)+':'+raw+'}}';
+  const text='<UXML schemaVersion="uxml-topology-v1" profile="UXML-TOPOLOGY-FULL"><Header data="{}"/><Units data="{&quot;coordinates&quot;:&quot;MM&quot;}"/><Adapter data="{}"/><Sources/><Mappings/><Components><Item data="'+data.replaceAll('&','&amp;').replaceAll('"','&quot;')+'"/></Components></UXML>';
+  let doc;try{doc=await discover(text)}catch(e){assert.equal(ok,false);continue;}
+  const o=[...doc.objects.values()].find(x=>x.id==='X');
+  assert.equal(catalogueAuthority(o,'odMm').held,!ok,JSON.stringify({token,embedded,marker}));
+ }
+});
