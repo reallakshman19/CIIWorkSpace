@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {inspectNativeProfile,parseSections,shaText} from '../core/native-profile.mjs';
-import {restraintIndex} from '../core/restraint-transfer-review.mjs';
+import {restraintIndex,incomingRestraintReferences,restraintNodeCoexistenceAdmission} from '../core/restraint-transfer-review.mjs';
 import {restraintLawCandidates,frictionCandidates,restraintCoexistenceAdmission} from '../core/restraint-transfer-postimage.mjs';
 import {reviewedCandidates} from '../ui/mapping-review.mjs';
 import {run} from './worker-smoke.mjs';
@@ -116,4 +116,63 @@ test('Single companion policy checks axes, type, CNODE, friction and exact owner
   assert.match(restraintCoexistenceAdmission([rest,q],[rest]),/compound restraint pair/);
  }
  assert.match(restraintCoexistenceAdmission([rest],[rest,guide,change(guide,9,[1,0,0])]),/Multiple companion slots/);
+});
+
+test('Incoming CNODE references on either mapped side hold only the affected pair, no held or mixed native output',async()=>{
+ const src=token(token(a,'4560',2,'20000'),'4560',3,'2'),dst=token(token(b,'1000',2,'10000'),'1000',3,'1');
+ for(const [label,ss,tt,ref,referenced] of [['source',token(src,'5140',5,'4560'),dst,'5140','4560'],['target',src,token(dst,'685',5,'1000'),'685','1000']]){
+  for(const direction of ['A_TO_B','B_TO_A'])for(const properties of [['nodeAttachments'],['nodeRestraints'],['nodeAttachments','nodeRestraints']]){
+   const {options,preview}=await setup(ss,tt,[['4560','1000'],['5190','1115']],properties,direction);
+   const held=preview.rows.filter(r=>r.source.node===(direction==='A_TO_B'?'4560':'1000'));
+   for(const row of held){
+    const review=row.property==='nodeAttachments'?row.proposed.restraintReview:row.proposed,before=row.property==='nodeAttachments'?row.before.restraintReview:row.before;
+    assert.ok(review.actions.some(a=>a.source.type===14&&a.status.startsWith('HOLD')&&a.reason.includes('Incoming CNODE')));
+    const edge=(review.incomingCnodeReferences??before.incomingCnodeReferences)[0];assert.equal(edge.node,ref);assert.equal(edge.cnode,referenced);assert.ok(edge.pointer>0&&edge.slot>0&&edge.rawCnodeToken.length===13);
+   }
+   const c=restraintLawCandidates(preview);assert.equal(c.length,1);assert.equal(c[0].targetNode,direction==='A_TO_B'?'1115':'5190');
+   const request=selection(preview,c),unsafe={sourceNode:direction==='A_TO_B'?'4560':'1000',targetNode:direction==='A_TO_B'?'1000':'4560',confirmed:true,fields:['stiffness','gap','friction']};
+   for(const selectedPairs of [[unsafe],[...request.selectedPairs,unsafe]]){
+    const bad=await run('reviewed_transfer_copy',{a:ss,b:tt,options,reviewCopy:{...request,selectedPairs}});assert.ok(bad.error);assert.equal(bad.receipt,undefined);
+   }
+   const out=await call('reviewed_transfer_copy',{a:ss,b:tt,options,reviewCopy:request}),original=direction==='A_TO_B'?tt:ss;assert.equal(out.frictionChanges.length,1);assert.equal(out.undoSha256,await shaText(original));const x=out.frictionChanges[0];assert.equal(out.output_text,original.slice(0,x.byteOffset)+x.newToken+original.slice(x.byteOffset+13));
+  }
+ }
+ // A remote CNODE outside the selected pair does not disqualify the file.
+ const tt=token(dst,'685',5,'995');
+ for(const direction of ['A_TO_B','B_TO_A']){
+  const {options,preview}=await setup(src,tt,[['4560','1000'],['5190','1115']],['nodeAttachments','nodeRestraints'],direction);
+  const c=restraintLawCandidates(preview);assert.equal(c.length,2);const out=await call('reviewed_transfer_copy',{a:src,b:tt,options,reviewCopy:selection(preview,c)}),original=direction==='A_TO_B'?tt:src;
+  assert.equal(out.restraintLawChanges.length,2);assert.equal(out.frictionChanges.length,2);assert.equal(out.undoSha256,await shaText(original));
+ }
+});
+
+test('Reverse index keeps immutable referring slot provenance independent of primary slots, handles duplicate/non-Y/self-loop and lexical identities',()=>{
+ const original=inspectNativeProfile(b),base=restraintIndex(original),r=base.get('685').find(x=>x.type===14),t=base.get('1000').find(x=>x.type===14);
+ assert.equal(incomingRestraintReferences(base,'1000').length,0);
+ const replace=(row,i,v)=>row.slice(0,2+13*i)+String(v).padStart(13,' ')+row.slice(15+13*i);
+ // Build synthetic native model clone from actual raw owner rows; both
+ // owner and mapped node IDs are existing physical nodes.
+ const change=(opts)=>{const model=structuredClone(original);for(const [record,field,v] of opts)for(const o of model.owners.filter(o=>o.family==='RESTRANT'&&o.pointer===record.pointer)){const at=(record.slot-1)*4;o.rawRows[at]=replace(o.rawRows[at],field,v);}return restraintIndex(model);};
+ for(const type of [1,2,5,8,17,99]){
+  const ix=change([[r,1,type],[r,5,'1000']]),incoming=incomingRestraintReferences(ix,'1000');
+  assert.equal(ix.get('1000').length,base.get('1000').length);assert.equal(incoming.length,1);assert.equal(incoming[0].type,type);assert.equal(incoming[0].node,'685');assert.ok(Object.isFrozen(incoming)&&Object.isFrozen(incoming[0])&&Object.isFrozen(incoming[0].ownerElements));assert.match(restraintNodeCoexistenceAdmission(base,ix,'1000','1000'),/Incoming CNODE/);
+ }
+ const duplicate=change([[r,5,'1000'],[t,5,'1000']]);assert.equal(incomingRestraintReferences(duplicate,'1000').length,2);
+ assert.match(restraintNodeCoexistenceAdmission(duplicate,base,'1000','1000'),/2 reference/);
+ const unrelated=change([[r,5,'995']]);assert.equal(incomingRestraintReferences(unrelated,'1000').length,0);assert.equal(restraintNodeCoexistenceAdmission(base,unrelated,'1000','1000'),null);
+ for(const value of ['1E-400','0.000001','1000.1','-1','1E+99'])assert.throws(()=>change([[r,5,value]]),/Invalid exact native restraint type\/CNODE identity/);
+ for(const value of ['0','-0','0E-400','0.000000E+00'])assert.equal(incomingRestraintReferences(change([[r,5,value]]),'1000').length,0);
+ for(const value of ['1000','1E3','1.0000D+03'])assert.equal(incomingRestraintReferences(change([[r,5,value]]),'1000').length,1);
+ // Missing or conflicting owner record evidence cannot be accepted.
+ const ambiguous=structuredClone(original),owner=ambiguous.owners.find(o=>o.family==='RESTRANT'&&o.pointer===r.pointer),other=structuredClone(owner);other.rawRows[(r.slot-1)*4]=replace(other.rawRows[(r.slot-1)*4],5,'1000');ambiguous.owners.push(other);assert.throws(()=>restraintIndex(ambiguous),/Conflicting restraint owner records/);
+});
+test('Reverse restraint indexing at 10k and 50k active slots uses one parse pass and constant-time mapped lookup',()=>{
+ for(const n of [10000,50000]){
+  const model={nodes:Array.from({length:n+1},(_,i)=>({id:String(i+1)})),owners:[]};
+  const fixed=values=>'  '+values.map(v=>String(v).padStart(13,' ')).join('');
+  for(let i=1;i<=n;i++){const active=[fixed([i,14,100,0,0,i===n?1:i+1]),fixed([0,1,0]),'           0 ','           0 '],inactive=[fixed([0,0,0,0,0,0]),fixed([0,0,0]),'           0 ','           0 '];model.owners.push({family:'RESTRANT',pointer:i,from:String(i),to:String(i+1),element:i,rawRows:[...active,...inactive,...inactive,...inactive,...inactive,...inactive]});}
+  const t=performance.now(),ix=restraintIndex(model),indexMs=performance.now()-t,q=performance.now();let refs=0;
+  for(let i=1;i<=n;i++)refs+=incomingRestraintReferences(ix,String(i)).length;
+  assert.equal(refs,n);assert.equal(ix.size,n);console.log(JSON.stringify({reverseCnodeScale:n,indexMs,lookupMs:performance.now()-q,refs}));
+ }
 });

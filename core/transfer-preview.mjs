@@ -3,8 +3,8 @@
 import {inspectNativeProfile,shaText,parseSections,FAMILIES} from './native-profile.mjs';
 import {FIELD_INDEX,NATIVE_FIELD_BASIS} from './engineering-fields.mjs';
 import {hangerInventory} from './hanger-inventory.mjs';
-import {restraintIndex,reviewRestraints} from './restraint-transfer-review.mjs';
-import {frictionCandidates,frictionNativeScope,frictionAxisReview,restraintLawCandidates,restraintLawAdmission,restraintCoexistenceAdmission} from './restraint-transfer-postimage.mjs';
+import {restraintIndex,reviewRestraints,restraintNodeCoexistenceAdmission} from './restraint-transfer-review.mjs';
+import {frictionCandidates,frictionNativeScope,frictionAxisReview,restraintLawCandidates,restraintLawAdmission} from './restraint-transfer-postimage.mjs';
 export const TRANSFER_PROPERTIES=Object.freeze([
  {id:'nodeName',scope:'node',label:'Node name'},
  {id:'nodeAttachments',scope:'node',label:'Node attachments · restraint transfer + raw fitting/hanger evidence'},
@@ -408,7 +408,7 @@ async function buildFrictionPostimage(a,b,preview,{previewSha,selectedPairs,comm
   need(typeof p?.sourceNode==='string'&&typeof p?.targetNode==='string'&&p.confirmed===true&&!usedSource.has(p.sourceNode)&&!usedTarget.has(p.targetNode),'Duplicate or unreviewed selection');
   const c=candidates.get(key(p.sourceNode,p.targetNode));need(c,'Selection outside qualified existing restraint scope (native profile, signed-axis or mapping HOLD)');
   const fields=p.fields??['friction'];need(Array.isArray(fields)&&same(fields,c.fields.map(f=>f.property)),'Explicit reviewed restraint law fields must exactly match the current candidate');
-  const sourceSlots=si.get(c.sourceNode)??[],targetSlots=ti.get(c.targetNode)??[],coexistence=restraintCoexistenceAdmission(sourceSlots,targetSlots);need(!coexistence,coexistence);
+  const sourceSlots=si.get(c.sourceNode)??[],targetSlots=ti.get(c.targetNode)??[],coexistence=restraintNodeCoexistenceAdmission(si,ti,c.sourceNode,c.targetNode);need(!coexistence,coexistence);
   const s=sourceSlots.filter(x=>x.type===14),t=targetSlots.filter(x=>x.type===14);
   need(s.length===1&&t.length===1,'Ambiguous restraint slot');const x=s[0],y=t[0];
   const admission=restraintLawAdmission(x,y,fields);need(!admission,admission);need(fields.every(f=>f==='friction')||scope.lawUnits,'Gap/stiffness requires a qualified SI(mm) native units record');

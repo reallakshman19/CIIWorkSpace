@@ -82,6 +82,7 @@ const decimalKey=t=>{
  return Number.isSafeInteger(e)?(m[1]==='-'?'-':'')+(tail?digits.slice(0,-tail):digits)+'e'+e:null;
 };
 const exact=(t,n)=>typeof t==='string'&&t.length===13&&Number.isFinite(n)&&(!n||Math.abs(n)>=2.2250738585072014e-308)&&decimalKey(t)!==null&&decimalKey(t)===decimalKey(String(n));
+export const exactNativeRestraintToken=exact;
 // V14 rows 3–4 are compact length-prefixed text (vendor dialect writer).
 const textRow=t=>{if(typeof t!=='string'||!/^ {7} *\d+ /.test(t))return false;const n=Number(t.slice(7,12));return Number.isSafeInteger(n)&&n>=0&&n<=100&&t[12]===' '&&t.slice(13+n).trim()===''&&t.slice(13,13+n).length===n&&/^[\x20-\x7e]*$/.test(t.slice(13,13+n));};
 const simple=r=>r&&r.type===14&&r.cnode===null&&same(r.cos,[0,1,0])&&r.physical&&r.incidentOwner&&r.ownerElements.length===1&&r.rawFields.length===6&&r.rawFields.every((t,i)=>exact(t,[Number(r.node),14,r.stiffness,r.gap,r.friction,0][i]))&&r.rawRows.length===4&&r.rawRows[1].slice(0,2).trim()===''&&[0,1,0].every((v,i)=>exact(r.rawRows[1].slice(2+13*i,15+13*i),v))&&r.rawRows[1].slice(41).trim()===''&&r.rawRows.slice(2).every(textRow)&&r.stiffness>=0&&r.gap>=0&&r.friction>=0;

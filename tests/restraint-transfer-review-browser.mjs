@@ -139,8 +139,9 @@ try{
   rows[0]=replace(replace(rows[0],0,1000),1,type);for(let i=0;i<3;i++)rows[1]=replace(rows[1],i,cos[i]);p.lines.splice(compoundAt,4,...rows);return p.lines.join(p.eol);
  };
  const sourceTextForAnchor=await fs.readFile(root+'/benchmarks/method-c/S1.CII','utf8');
- for(const [variant,variantTarget,reason] of [['same-type-CNODE',compoundTarget,/Multiple native type-14 slots/],['bilateral-Y',variantFor(3,[0,1,0]),/compound restraint pair/],['anchor',variantFor(1,[0,0,0]),/compound restraint pair/],['opposite-stop',variantFor(17,[0,1,0]),/compound restraint pair/]]){
- await lawPage.goto(url);for(const [side,buffer] of [['A',compoundSource],['B',variantTarget]]){await lawPage.locator('#file'+side).setInputFiles({name:side+'.CII',mimeType:'application/octet-stream',buffer:Buffer.from(buffer)});await lawPage.locator('[data-review-scope="prepare:'+side+'"]').waitFor({timeout:60000});await lawWait('Validation complete');await lawPage.locator('#promote').click();await lawPage.locator('#ack').check();await lawPage.locator('#confirmPromote').click();await lawPage.locator('#dialog').waitFor({state:'hidden'});}
+ const incomingVariant=text=>{const p=parseSections(text),r=restraintIndex(inspectNativeProfile(text)).get('685').find(x=>x.type===14),at=p.headers.get('RESTRANT')+1+(r.pointer-1)*24+(r.slot-1)*4;p.lines[at]=p.lines[at].slice(0,67)+'1000'.padStart(13,' ')+p.lines[at].slice(80);return p.lines.join(p.eol);};
+ for(const [variant,variantTarget,reason,variantSource=compoundSource] of [['same-type-CNODE',compoundTarget,/Multiple native type-14 slots/],['bilateral-Y',variantFor(3,[0,1,0]),/compound restraint pair/],['anchor',variantFor(1,[0,0,0]),/compound restraint pair/],['opposite-stop',variantFor(17,[0,1,0]),/compound restraint pair/],['target-incoming',incomingVariant(lawTarget),/Incoming CNODE/],['source-incoming',lawTarget,/Incoming CNODE/,incomingVariant(compoundSource)]]){
+ await lawPage.goto(url);for(const [side,buffer] of [['A',variantSource],['B',variantTarget]]){await lawPage.locator('#file'+side).setInputFiles({name:side+'.CII',mimeType:'application/octet-stream',buffer:Buffer.from(buffer)});await lawPage.locator('[data-review-scope="prepare:'+side+'"]').waitFor({timeout:60000});await lawWait('Validation complete');await lawPage.locator('#promote').click();await lawPage.locator('#ack').check();await lawPage.locator('#confirmPromote').click();await lawPage.locator('#dialog').waitFor({state:'hidden'});}
  await lawPage.locator('[data-tab="compare"]').click();await lawPage.locator('#methodC').click();
  for(const n of ['1000','1115']){await lawPage.locator('#nodeA').fill(n);await lawPage.locator('#selectA').click();await lawPage.locator('#nodeB').fill(n);await lawPage.locator('#selectB').click();await lawPage.locator('#pairConfirm').click();}
  await lawPage.locator('#runC').click();await lawWait('Method C review complete');await lawPage.locator('[data-tab="transfer"]').click();await lawPage.locator('#trMethod').selectOption('C');await lawPage.locator('#trSelectAll').click();await lawPage.locator('#trF-nodeAttachments').check();await lawPage.locator('#trAck').check();await lawPage.locator('#trGenerate').click();await lawWait('Read-only transfer preview');
@@ -148,6 +149,20 @@ try{
  await lawPage.locator('#trCopyAll').click();assert.equal(await lawPage.locator('input[id^="trCopyP"]:checked').count(),1);await lawPage.locator('#trCopyAxes').check();await lawPage.locator('#trCopyAck').check();await lawPage.locator('#trCopyBuild').click();await lawWait('Native CII friction review copy ready');
  const crd=lawPage.waitForEvent('download');await lawPage.locator('#trCopyReceipt').click();const cr=JSON.parse(await fs.readFile(await(await crd).path(),'utf8'));assert.equal(cr.changes.length,1);assert.equal(cr.changes[0].targetNode,'1115');assert.equal(cr.undoSha256,await shaText(variantTarget));
  const heldBefore=restraintIndex(inspectNativeProfile(variantTarget)).get('1000'),heldAfter=restraintIndex(inspectNativeProfile(cr.output_text)).get('1000');assert.deepEqual(heldBefore,heldAfter);const cd=lawPage.waitForEvent('download');await lawPage.locator('#trCopyDownload').click();assert.equal(await fs.readFile(await(await cd).path(),'utf8'),cr.output_text);
+ if(variant.includes('incoming')){
+  // Actual browser worker protocol, not a DOM-only assertion: forge a
+  // selected held law and a mixed held+clean request from a valid preview.
+  const result=await lawPage.evaluate(async({a,b,sourceSha,targetSha})=>{
+   const worker=new Worker(new URL('workers/workbench-worker.js',location.href),{type:'module'});let seq=0;
+   const run=(kind,args)=>new Promise((resolve,reject)=>{const request=++seq,timeout=setTimeout(()=>reject(Error('Worker timeout')),60000);worker.onmessage=e=>{if(e.data.request===request){clearTimeout(timeout);resolve(e.data);}};worker.onerror=e=>{clearTimeout(timeout);reject(Error(e.message));};worker.postMessage({request,kind,...args});});
+   try{const h={sourceSha,targetSha},pairs=['1000','1115'].map(n=>({nodeA:n,nodeB:n,...h,confirmed:true})),mapping=await run('compareC',{a,b,options:{pairs,anchors:[],tolerance:{x:100,y:100,z:100}}}),options={...h,confirmedPairs:pairs,properties:['nodeAttachments','nodeRestraints'],direction:'A_TO_B',acknowledged:true,mappingReceipt:mapping.receipt};
+    const p=await run('transfer_preview',{a,b,options});if(!p.receipt)throw Error(p.error);
+    const common={previewSha:p.receipt.receiptSha256,selectedRows:[],acknowledged:true,commonGlobalAxesReviewed:true},held={sourceNode:'1000',targetNode:'1000',confirmed:true,fields:['stiffness','gap','friction']},clean={sourceNode:'1115',targetNode:'1115',confirmed:true,fields:['friction']};
+    const isolated=await run('reviewed_transfer_copy',{a,b,options,reviewCopy:{...common,selectedPairs:[held]}}),mixed=await run('reviewed_transfer_copy',{a,b,options,reviewCopy:{...common,selectedPairs:[clean,held]}});return {isolatedDenied:!isolated.receipt&&!!isolated.error,mixedDenied:!mixed.receipt&&!!mixed.error};
+   }finally{worker.terminate();}
+  },{a:variantSource,b:variantTarget,sourceSha:await shaText(variantSource),targetSha:await shaText(variantTarget)});
+  assert.deepEqual(result,{isolatedDenied:true,mixedDenied:true});console.log(JSON.stringify({incomingCnodeBrowserForcedRequest:'PASS',variant,...result}));
+ }
  console.log(JSON.stringify({compoundBulkBrowser:'PASS',variant,heldNode:'1000',cleanNode:'1115',changedFields:1,post:cr.postSha256,exactUndo:cr.undoSha256}));
  }
  await lawPage.close();
