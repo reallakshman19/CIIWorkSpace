@@ -29,15 +29,41 @@ const provenanceIndex=new WeakMap(),ownerFields={Anchors:'anchorIds',Ports:'port
 const key=(collection,id)=>JSON.stringify([collection,id]);
 // Shared physical reciprocal-port evidence; no geometry Snapping or inferred
 // connection. Canonical object lookup is injected by the caller's index.
-export const PORT_COINCIDENCE_MM=1e-6;
+const PORT_COINCIDENCE_POWER=-6;
+export const PORT_COINCIDENCE_MM=10**PORT_COINCIDENCE_POWER;
 const physicalPoint=o=>Array.isArray(o?.xyz)&&o.xyz.length===3&&o.xyz.every(Number.isFinite);
+// Use the original JSON number witnesses at the established 1e-6 mm bound.
+// Binary rounding can collapse two distinct large coordinates into one point.
+// Keep the exact coefficient/exponent bounded before any BigInt powers.
+function pointWitness(o){
+ if(!physicalPoint(o))return null;
+ const lane=o.value.point!=null?'point':'position';
+ const result=['x','y','z'].map((k,i)=>{
+  const f=o.fields?.get('/'+lane+'/'+k),m=typeof f?.lexeme==='string'&&f.type==='number'&&f.value===o.xyz[i]?f.lexeme.match(/^([+-]?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/):null;
+  if(!m||m[2].length+(m[3]?.length??0)>128)return null;
+  const exp=Number(m[4]??0),power=exp-(m[3]?.length??0);
+  if(!Number.isInteger(exp)||Math.abs(exp)>512||Math.abs(power)>512||!Number.isFinite(Number(f.lexeme)))return null;
+  let coefficient=BigInt(m[2]+(m[3]??''));if(m[1]==='-')coefficient=-coefficient;
+  if(coefficient!==0n&&f.value===0)return null;
+  return {coefficient,power};
+ });
+ return result.every(Boolean)?result:null;
+}
+function exactCoincident(a,b){
+ const p=pointWitness(a),q=pointWitness(b);if(!p||!q)return false;
+ const power=Math.min(PORT_COINCIDENCE_POWER,...p.map(x=>x.power),...q.map(x=>x.power));
+ const scale=x=>x.coefficient*10n**BigInt(x.power-power);
+ const squared=p.reduce((sum,x,i)=>{const delta=scale(x)-scale(q[i]);return sum+delta*delta;},0n);
+ const bound=10n**BigInt(PORT_COINCIDENCE_POWER-power);
+ return squared<=bound*bound;
+}
 const hasId=(v,id)=>Array.isArray(v)&&v.includes(id);
 export function reciprocalPortReview(p,get,unit,member=(owner,collection,id)=>hasId(owner.value[ownerFields[collection]],id)){
  const v=p.value,ref=v.connectsTo,c=get('Components',v.componentId),a=get('Anchors',v.anchorId);
  if(ref===undefined||ref===null||ref===''||ref==='ENDPOINT')return {connected:false,ok:true,p,c,a};
  const q=get('Ports',ref),b=get('Anchors',q?.value.anchorId),d=get('Components',q?.value.componentId);
  const listed=(owner,port,anchor)=>!!(owner&&port&&anchor&&member(owner,'Ports',port.canonicalId)&&member(owner,'Anchors',anchor.canonicalId)&&anchor.value.componentId===owner.canonicalId);
- const ok=unit==='MM'&&!!(q&&q!==p&&q.value.connectsTo===p.canonicalId&&listed(c,p,a)&&listed(d,q,b)&&physicalPoint(a)&&physicalPoint(b)&&Math.hypot(...a.xyz.map((x,i)=>x-b.xyz[i]))<=PORT_COINCIDENCE_MM);
+ const ok=unit==='MM'&&!!(q&&q!==p&&q.value.connectsTo===p.canonicalId&&listed(c,p,a)&&listed(d,q,b)&&exactCoincident(a,b));
  return {connected:true,ok,p,q,a,b,c,d};
 }
 
