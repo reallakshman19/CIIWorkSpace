@@ -131,3 +131,38 @@ test('Exact empty owner reuse, blank-template compaction and opaque deletion hol
   const positive=await setup(finite,other,pair,['nodeAttachments'],'A_TO_B'),c=positive.preview.engineeringOverrides.find(c=>c.actions.includes('replace'));assert.ok(c);const out=await approve(finite,other,positive.options,positive.preview,[{id:c.id,action:'replace'}]);assert.equal(restraintIndex(inspectNativeProfile(out.output_text)).get('90')[0].stiffness,1000);
  }
 });
+
+test('Exact mapped endpoint identity and opaque CNODE deny mixed override without blocking independent wall',async()=>{
+ for(const d of [11,14]){
+  const T=read('private/Q_V'+d+'_CATALOGUE_TEE_WELDOLET_POLICY_REVIEW.CII'),m=inspectNativeProfile(T),r=restraintIndex(m).get('90').find(s=>s.type===14),p=parseSections(T),aux=p.sections.get('RESTRANT'),at=(r.pointer-1)*24+(r.slot-1)*4;
+  const remote=Array.from({length:aux.length/4},(_,i)=>i*4).find(i=>Math.floor(i/24)+1!==r.pointer&&Number(aux[i].slice(2,15))===0);
+  assert.notEqual(remote,undefined);
+  const S=setWall(setNative(T,'RESTRANT',at,4,'.314'),0,6,8),bad=setNative(T,'RESTRANT',remote,5,'9.0D+1'),pairs=[['90','90'],['19','19'],['20','20']];
+  for(const [A,B,dir] of [[S,bad,'A_TO_B'],[bad,S,'B_TO_A']]){
+   const z=await setup(A,B,pairs,['nodeRestraints','wall_thickness'],dir),wall=z.preview.engineeringOverrides.find(c=>c.kind==='wall');
+   assert.ok(wall);assert.ok(!z.preview.engineeringOverrides.some(c=>c.kind==='restraint'));
+   const forged={id:JSON.stringify(['slot','90',r.pointer,r.slot,'replace']),action:'replace'};
+   for(const selection of [[forged],[{id:wall.id,action:'source'},forged]]){
+    const denied=await run('reviewed_transfer_copy',{a:A,b:B,options:z.options,reviewCopy:{...request(z.preview,selection),overridePhase:'preview'}});assert.ok(denied.error);assert.equal(denied.receipt,undefined);
+   }
+   const copy=await approve(A,B,z.options,z.preview,[{id:wall.id,action:'source'}]);assert.equal(copy.undoSha256,await shaText(bad));assert.deepEqual(parseSections(copy.output_text).sections.get('RESTRANT'),parseSections(bad).sections.get('RESTRANT'));
+   save('r06-unrelated-wall-'+d+'-'+dir,copy);
+  }
+  for(const token of ['0x13','0b10011','1.9E+1','19']){
+   const B=setNative(T,'ELEMENTS',0,0,token),z=await setup(S,B,[['19','19'],['20','20']],['wall_thickness'],'A_TO_B');
+   assert.equal(!!z.preview.engineeringOverrides.length,['1.9E+1','19'].includes(token),token);
+  }
+ }
+});
+
+test('Exact scientific wall source, custom and downstream inherited origin serialize without rounding',async()=>{
+ for(const d of [11,14]){
+  const T=read('private/Q_V'+d+'_CATALOGUE_TEE_WELDOLET_POLICY_REVIEW.CII'),zero=setWall(T,0,8,0),tiny=setWall(zero,0,6,'1.2345678E-6'),pairs=[['19','19'],['20','20']];
+  const z=await setup(tiny,zero,pairs,['wall_thickness'],'A_TO_B'),c=z.preview.engineeringOverrides.find(x=>x.kind==='wall');assert.ok(c);
+  for(const sel of [{id:c.id,action:'source'},{id:c.id,action:'custom',value:'0.0000012345678'}]){
+   const out=await approve(tiny,zero,z.options,z.preview,[sel]);assert.equal(inspectNativeProfile(out.output_text).elements[0].wall,.0000012345678);assert.equal(out.undoSha256,await shaText(zero));save('r07-scientific-'+d+'-'+sel.action,out);
+  }
+  const inherited=setWall(setWall(tiny,1,8,0),1,6,'-1.0101'),src=setWall(inherited,0,6,8),x=await setup(src,inherited,pairs,['wall_thickness'],'A_TO_B'),v=x.preview.engineeringOverrides.find(c=>c.kind==='wall');assert.ok(v);
+  const out=await approve(src,inherited,x.options,x.preview,[{id:v.id,action:'source'}]);assert.equal(inspectNativeProfile(out.output_text).elements[1].wall,.0000012345678);assert.equal(out.undoSha256,await shaText(inherited));save('r07-inherited-'+d,out);
+ }
+});

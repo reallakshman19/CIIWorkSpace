@@ -15,3 +15,18 @@ Owner request 31 Dec 2026 +04. Branch based on PR15 main; UXML drafts #16–18 r
 - High confidence is a mapping-evidence tier, not a structural validation verdict.
 - New transaction is a separate reviewed native copy, with exact current worker-issued plan; previously qualified transfer admission predicates unchanged. No general arbitrary pointer rebinding. Mixed V11/V14 not copied; conversion first.
 - Benchmarks: real S1/T 41 unique node mappings, 38 whole members, B→A; exact wall 25.4→18.3, +Y 855→3790, orthogonal guide 870→3870, equal 1060→4960. Native V11 and V14 Q fixture explicit replacement and deletion. Tests check exact undo and independent byte parser. Windows and licensed CAESAR II validation not verified.
+
+### Residual independent review EO-IR-05–07
+* Exact original 13-character decimal endpoint/coordinate identity is required
+  on every selected mapping; permissive diagnostic geometry does not confer
+  native write authority. D/E decimal spellings are valid when exactly integral.
+  Source and target are independently indexed, and the private writer rechecks.
+* A node-zero slot with an explicit CNODE creates unresolved association evidence
+  in the reverse inventory, not an active physical restraint. Affected edits
+  remain review-only; unrelated edits retain every opaque original byte.
+* Wall output prefers the existing canonical decimal token when representable,
+  otherwise exact source/custom scientific evidence. Downstream inherited
+  restoration uses the original resolved token. All physical section inequalities
+  and original-byte/inverse checks remain in force.
+* The mandatory original and expanded independent replay includes all 169
+  frozen predicates; it does not establish licensed CAESAR II qualification.

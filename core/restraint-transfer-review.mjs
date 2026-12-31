@@ -20,7 +20,7 @@ export function restraintNodeCoexistenceAdmission(sourceIndex,targetIndex,source
  for(const [side,index,node] of [['source',sourceIndex,sourceNode],['target',targetIndex,targetNode]]){
   if(!reverseByIndex.has(index))return 'Missing native restraint reference inventory at '+side+'; native copy held.';
   const refs=incomingRestraintReferences(index,node);
-  if(refs.length){const r=refs[0];return 'Incoming CNODE at '+side+' node '+node+' from node '+r.node+' (RESTRANT pointer '+r.pointer+', slot '+r.slot+', type '+r.type+'; '+refs.length+' reference(s)); compound restraint pair requires independent coupling review, not native copy.';}
+  if(refs.length){const r=refs[0];return (r.unresolvedOpaqueAssociation?'Unresolved opaque node-zero CNODE association at ':'Incoming CNODE at ')+side+' node '+node+' from node '+r.node+' (RESTRANT pointer '+r.pointer+', slot '+r.slot+', type '+r.type+'; '+refs.length+' reference(s)); compound restraint pair requires independent coupling review, not native copy.';}
  }
  return restraintCoexistenceAdmission(sourceIndex.get(sourceNode)??[],targetIndex.get(targetNode)??[]);
 }
@@ -36,7 +36,15 @@ export function restraintIndex(native){
   for(let i=0;i<24;i+=4){
    const rawRows=q.rawRows.slice(i,i+4),first=fixed(rawRows[0],6),cos=fixed(rawRows[1],3),[node,type,stiffness,gap,friction,cnode]=first.values;
    if(!Number.isSafeInteger(node)||node<0||!exactNativeRestraintToken(first.tokens[0],node))throw Error('Invalid exact native restraint node identity');
-   if(node===0)continue; // Exact inactive native slots may contain defaults; never treat them as free for insertion.
+   if(node===0){
+    // Node-zero records are NOT active restraints. Explicit CNODE establishes
+    // unresolved association; retain distinct evidence in the reverse index.
+    if(Number.isSafeInteger(cnode)&&cnode>0){
+     const id=String(cnode),ref=Object.freeze({node:'0',cnode:id,type,pointer:q.pointer,slot:i/4+1,rawCnodeToken:first.tokens[5],physical:false,cnodePhysical:physical.has(id),incidentOwner:false,unresolvedOpaqueAssociation:true,exactCnode:exactNativeRestraintToken(first.tokens[5],cnode),ownerElements:Object.freeze(q.owners.map(o=>Object.freeze({...o})))});
+     if(!reverse.has(id))reverse.set(id,[]);reverse.get(id).push(ref);
+    }
+    continue;
+   }
    if(!Number.isSafeInteger(type)||!Number.isSafeInteger(cnode)||cnode<0||!exactNativeRestraintToken(first.tokens[1],type)||!exactNativeRestraintToken(first.tokens[5],cnode))throw Error('Invalid exact native restraint type/CNODE identity');
    const id=String(node),record={node:id,type,stiffness,gap,friction,cnode:cnode?String(cnode):null,cos:cos.values,pointer:q.pointer,slot:i/4+1,ownerElements:q.owners,rawRows,rawFields:first.tokens,physical:physical.has(id),incidentOwner:q.owners.some(o=>o.from===id||o.to===id)};
    if(!result.has(id))result.set(id,[]);result.get(id).push(record);

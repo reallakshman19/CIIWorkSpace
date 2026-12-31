@@ -94,6 +94,44 @@ try{
   if(!allow){assert.deepEqual(result,{offered:false,denied:true},id);denies++;}
   else {const ref=JSON.parse(await fs.readFile(path.join(dir,id+'-receipt.json'),'utf8'));assert.equal(result.post,ref.postSha256,id);assert.equal(result.output,ref.output_text,id);assert.equal(result.undo,await shaText(b),id);assert.equal(result.control.oldCount,result.control.newCount);positive++;}
  }
+ // Repeat the newly frozen identity/CNODE denials through the real browser
+ // worker. For restraint witnesses add an independent valid wall operation;
+ // forged mixed selection must deny the whole transaction, not partial-write.
+ let residualDenied=0,residualMixed=0,scientificCopies=0;
+ for(const group of ['fresh-boundaries','fresh-identity','fresh-wall-identity']){
+  const all=(await fs.readFile(path.join(frozen,group+'.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+  for(const row of all.filter(r=>r.id.includes('endpoint-')&&r.expect==='HOLD'||r.id.includes('opaque-incoming-')||r.id.includes('exact-scientific-native-wall'))){
+   const {id,action,expect}=row,wall=id.includes('wall'),dir=path.join(frozen,group);
+   const a=await fs.readFile(path.join(dir,id+'-A.CII'),'utf8'),b=await fs.readFile(path.join(dir,id+'-B.CII'),'utf8');
+   const result=await page.evaluate(async ({a,b,wall,action,expect})=>{
+    const worker=new Worker(new URL('workers/workbench-worker.js',location.href),{type:'module'});let i=0;
+    const call=(kind,args)=>new Promise((resolve,reject)=>{const request=++i;worker.onmessage=({data})=>{if(data.request===request)resolve(data)};worker.onerror=e=>reject(Error(e.message));worker.postMessage({request,kind,...args})});
+    const hash=async t=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t)))].map(x=>x.toString(16).padStart(2,'0')).join('');
+    try{
+     // Override member 0 wall only for the independent mixed control.
+     if(!wall){const eol=a.includes('\r\n')?'\r\n':'\n',lines=a.split(eol),k=lines.findIndex(x=>x.trim()==='#$ ELEMENTS')+2;lines[k]=lines[k].slice(0,2)+'8'.padStart(13,' ')+lines[k].slice(15);a=lines.join(eol);}
+     const h={sourceSha:await hash(a),targetSha:await hash(b)},pairs=(wall?['19','20']:['90','19','20']).map(n=>({nodeA:n,nodeB:n,...h,confirmed:true}));
+     const m=await call('compareC',{a,b,options:{pairs,tolerance:{x:100,y:100,z:100}}});if(!m.receipt)throw Error(m.error);
+     const options={...h,mappingReceipt:m.receipt,confirmedPairs:pairs,confirmedMembers:[{elementA:0,elementB:0,confirmed:true}],properties:wall?['wall_thickness']:['wall_thickness','nodeAttachments','nodeRestraints'],acknowledged:true,direction:'A_TO_B'};
+     const p=await call('transfer_preview',{a,b,options});if(!p.receipt)throw Error(p.error);
+     const cs=p.receipt.engineeringOverrides,c=cs.find(x=>x.kind===(wall?'wall':'restraint')&&x.actions.includes(action)),valid=cs.find(x=>x.kind==='wall'&&x.actions.includes('source'));
+     const req={previewSha:p.receipt.receiptSha256,overrideSelections:[{id:c?.id??JSON.stringify(wall?['wall',0]:['slot','90',3,1,action]),action}],overrideAcknowledged:true,commonGlobalAxesReviewed:true};
+     const plan=await call('reviewed_transfer_copy',{a,b,options,reviewCopy:{...req,overridePhase:'preview'}});
+     if(expect==='HOLD'){
+      let mixed=false;if(!wall){if(!valid)throw Error('Independent wall control absent');const r=await call('reviewed_transfer_copy',{a,b,options,reviewCopy:{...req,overrideSelections:[{id:valid.id,action:'source'},...req.overrideSelections],overridePhase:'preview'}});mixed=!!r.error&&!r.receipt;}
+      return {offered:!!c,denied:!!plan.error&&!plan.receipt,mixed};
+     }
+     if(!plan.receipt||plan.receipt.output_text)throw Error(plan.error??'Preview leaked output');
+     const copy=await call('reviewed_transfer_copy',{a,b,options,reviewCopy:{...req,overridePlanId:plan.receipt.overridePlanId}});
+     return {offered:!!c,output:copy.receipt?.output_text,undo:copy.receipt?.undoSha256};
+    }finally{worker.terminate()}
+   },{a,b,wall,action,expect});
+   if(expect==='HOLD'){assert.deepEqual(result,{offered:false,denied:true,mixed:!wall},id);residualDenied++;if(!wall)residualMixed++;}
+   else{const ref=JSON.parse(await fs.readFile(path.join(dir,id+'-receipt.json'),'utf8'));assert.equal(result.output,ref.output_text,id);assert.equal(result.undo,await shaText(b),id);scientificCopies++;}
+  }
+ }
+ assert.equal(residualDenied,32);assert.equal(residualMixed,24);assert.equal(scientificCopies,2);
+ console.log(JSON.stringify({residualBrowserDenials:residualDenied,residualMixedAtomicDenials:residualMixed,exactScientificBrowserCopies:scientificCopies}));
  console.log(JSON.stringify({frozenBrowserDenials:denies,exactEmptyOwnerBrowserCopies:positive,customDirectionInvalidation:true}));
  assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'PASS',rows:r.counts.rows,selected:n,wall:copy.wallChanges.length,slots:copy.slotChanges.length,previewApprovalSeparated:true,compactEvidence:true,download:copy.postSha256,undo:copy.undoSha256}));
 }finally{if(browser)await browser.close();server.kill()}
