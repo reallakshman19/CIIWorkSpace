@@ -72,3 +72,18 @@ test('Conflicting raw/normalized component classes are visible and cannot admit 
  const x=type(a,'CLASSIFICATION_CONFLICT'),y=type(b,'PIPE');assert.ok(x&&y);assert.ok(a.warnings.some(w=>w.includes('conflicting declared/normalized classification')));const r=typeRule(a,b,x.key,y.key),p=objectPair(a,b,r,x.objects[0],y.objects[0]),f=fieldRule(a,b,r,'/name','/name'),l=preview(a,b,[r],[p],[f]);assert.equal(l.rows[0].status,'CLASSIFICATION_CONFLICT_REVIEW');await assert.rejects(exportCopy(a,b,[r],[p],[f],'A→B',[l.rows[0].id]),/held or stale/);
  const clean=type(a,'PIPE'),rr=typeRule(a,b,clean.key,y.key),pp=objectPair(a,b,rr,clean.objects[0],y.objects[1]),ff=fieldRule(a,b,rr,'/name','/name');assert.equal(preview(a,b,[rr],[pp],[ff]).rows[0].status,'METADATA_COPY_REVIEW');
 });
+test('UX-IR-01 strict XML parser rejects malformed untouched and edited attributes, invalid markup and refs',async()=>{
+ const xml=model('A');
+ const bad=['<UXML><X a="raw & x"/></UXML>','<UXML><X a="raw < x"/></UXML>','<UXML><X a="&#0;"/></UXML>','<UXML><X a="&#xD800;"/></UXML>','<UXML><p:X/></UXML>','<UXML><!--x--y--></UXML>','<UXML><![CDATA[x]]>]]></UXML>','<UXML/><UXML/>','<?xml version="1.0" encoding="UTF-16"?><UXML/>','<UXML><X a="1"a2="2"/></UXML>','<UXML xmlns:a="urn:a" xmlns:b="urn:a"><X a:x="1" b:x="2"/></UXML>',xml.replace('A name','A &ampbroken name')];
+ for(const x of bad)await assert.rejects(discover(x),/XML|UXML/);
+ const raw='\ufeff<?xml version="1.0" encoding="UTF-8"?>\r\n<UXML><X data="{&quot;value&quot;:&quot;a&amp;b&lt;c&#x20;é&quot;}"/><Other><![CDATA[a<b&c]]></Other></UXML>';
+ const d=await discover(raw);assert.equal(d.text,raw);assert.equal([...d.objects.values()].find(o=>o.collection==='X').value.value,'a&b<c é');
+ assert.equal([...d.objects.values()].find(o=>o.collection==='Other').value['#text'],'a<b&c');
+});
+test('UX-IR-03 missing, blank, numeric or alias-only identity remains inspectable but not writable',async()=>{
+ const src=await discover(model('A')),x=type(src,'PIPE');
+ for(const id of [undefined,null,'','   ',17]) {
+  const g=fromUxmlXml(model('B'));g.components[0].id=id;g.components[0].NodeNumber='B-pipe';const b=await discover(toUxmlXml(g)),y=type(b,'PIPE'),r=typeRule(src,b,x.key,y.key),pair=objectPair(src,b,r,x.objects[0],y.objects[0]),f=fieldRule(src,b,r,'/name','/name');
+  for(const dir of ['A→B','B→A']){const ledger=preview(src,b,[r],[pair],[f],dir);assert.equal(ledger.rows[0].status,'REVIEW_ONLY');await assert.rejects(exportCopy(src,b,[r],[pair],[f],dir,[ledger.rows[0].id]),/held or stale/);}
+ }
+});

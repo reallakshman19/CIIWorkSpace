@@ -1,6 +1,7 @@
 // Bounded normalized support-law review policy, not a source/native writer.
 // No generic property copy, no inferred host, no implicit defaults.
 import {readAxes} from '../../vendor/converters/vendor/uxml-axes/uxml-axes.mjs';
+import {uniqueCanonicalObject,authoredObject} from './identity.mjs';
 const pos=o=>o?.xyz;
 const d=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
 const key=(s)=>String(s??'');
@@ -16,7 +17,7 @@ function index(doc){
  const byId=new Map(),dupes=new Set(),supports=[],cells=new Map(),unresolved=[];
  let head=null,units=null,coupled=false;
  for(const o of doc.objects.values()){const k=JSON.stringify([o.collection,o.id]);if(byId.has(k))dupes.add(k);else byId.set(k,o);if(o.collection==='Header')head=o.value;if(o.collection==='Units')units=o.value;if(o.collection==='Supports')supports.push(o);if(['Components','Supports','Ports','Anchors'].includes(o.collection)&&hasCoupling(o.value))coupled=true;}
- const by=(collection,id)=>{const k=JSON.stringify([collection,key(id)]);return dupes.has(k)?null:byId.get(k)??null};
+ const by=(collection,id)=>{if(typeof id!=='string'||!id.trim())return null;const k=JSON.stringify([collection,id]),o=byId.get(k);return !dupes.has(k)&&uniqueCanonicalObject(doc,o)?o:null};
  const bucket=p=>p.map(x=>Math.floor(x/1e-6));
  for(const o of supports){if(hasCoupling(o.value))coupled=true;const p=by('Anchors',o.value.supportAnchorId);if(!pos(p)){unresolved.push(o.key);continue;}const k=bucket(pos(p)).join(',');if(!cells.has(k))cells.set(k,[]);cells.get(k).push({o,p:pos(p)});}
  const result={by,head,units,coupled,unresolved,neighbors(p){const b=bucket(p),out=[];for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)for(let k=-1;k<=1;k++)for(const n of cells.get([b[0]+i,b[1]+j,b[2]+k].join(','))??[])if(d(n.p,p)<=1e-6)out.push(n.o);return out}};
@@ -31,6 +32,7 @@ function validateStation(doc,o){
  const v=o.value,r=v.restraint;
  if(v.supportKind!=='REST'||!r||r.kind!=='REST'||r.frame!=='GLOBAL'||r.direction!=='Z'||r.unilateral!==true||Object.keys(r).some(k=>!allowedLaw.has(k))||v.restraints?.length||hasCoupling(v))return {ok:false,reason:'Require a single uncoupled global one-way +Z REST'};
  const by=idx.by;
+ if(by('Supports',o.canonicalId)!==o)return {ok:false,reason:'Missing or duplicate canonical support identity'};
  const c=by('Components',v.componentId),p=by('Anchors',v.supportAnchorId);
  if(c?.semantic!=='SUPPORT'||c.value.supportId!==o.id||!c.value.anchorIds?.includes(p?.id)||!pos(p)||p.value.componentId!==c.id)return {ok:false,reason:'Missing reciprocal support component and anchor ownership'};
  if(v.hostCandidates?.length!==1)return {ok:false,reason:'Require one explicit host candidate'};
@@ -38,6 +40,7 @@ function validateStation(doc,o){
  if(!certain.has(h.confidence)||pipe?.semantic!=='PIPE'||seg?.value.componentId!==pipe.id||!pipe.value.segmentIds?.includes(seg.id)||seg.value.type!=='PIPE_AXIS'||h.distanceMm!==0||typeof h.stationMm!=='number'||!Number.isFinite(h.stationMm))return {ok:false,reason:'Require unique explicit straight pipe host and station'};
  const A=by('Anchors',seg.value.startAnchorId),B=by('Anchors',seg.value.endAnchorId);
  if(!pos(A)||!pos(B)||A.value.componentId!==pipe.id||B.value.componentId!==pipe.id||!pipe.value.anchorIds?.includes(A.id)||!pipe.value.anchorIds?.includes(B.id))return {ok:false,reason:'Host has unresolved endpoint references'};
+ if(![o,c,p,pipe,seg,A,B].every(x=>authoredObject(doc,x)))return {ok:false,reason:'Unresolved or native-source provenance in affected support/host graph'};
  const length=d(pos(A),pos(B));if(!(length>0)||h.stationMm<0||h.stationMm>length)return {ok:false,reason:'Station outside host geometry'};
  const on=pos(A).map((x,i)=>x+(pos(B)[i]-x)*h.stationMm/length);
  if(d(on,pos(p))>1e-6)return {ok:false,reason:'Support point differs from station'};
