@@ -1,6 +1,6 @@
 // Independent UXML compare/transfer model. Never invoke CII writers or alter loaded originals.
 import {parseStrictXml,xmlAttribute} from '../../core/strict-xml.mjs';
-import {declaredId,uniqueCanonicalObject} from './identity.mjs';
+import {declaredId,uniqueCanonicalObject,pointWitness} from './identity.mjs';
 import {supportLawAdmission} from './engineering.mjs';
 import {fitProperRigidAnchors} from '../../vendor/method-c/cii-workspace-method-c-rigid-fit.js';
 const enc=new TextEncoder(), dec=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
@@ -114,6 +114,7 @@ export async function discover(bytes,name='model.uxml'){
  const seenObjectIds=new Set(),duplicateObjectIds=new Set();for(const o of objects.values()){if(o.canonicalId===null)continue;const k=JSON.stringify([o.collection,o.canonicalId]);if(seenObjectIds.has(k))duplicateObjectIds.add(k);else seenObjectIds.add(k)}
  const priorTransfer=[...objects.values()].some(o=>o.collection==='Header'&&Object.hasOwn(o.value,'uxmlTransferReview'));
  const pristine=canonicalModel&&!nativeSource&&!priorTransfer;warnings.push(...classificationWarnings);
+ for(const o of objects.values())if(o.collection==='Anchors'&&(Object.hasOwn(o.value,'point')||Object.hasOwn(o.value,'position'))&&!pointWitness(o))warnings.push('Anchor '+o.id+' has conflicting or malformed point/position declarations; spatial authority held');
  for(const o of objects.values())if(o.canonical&&o.canonicalId===null)warnings.push('Missing explicit canonical ID for '+o.collection+' record '+o.key+'; review only');
  if(duplicateAnchors.size)warnings.push(duplicateAnchors.size+' duplicate anchor identities; geometry review only');
  if(!canonicalModel)warnings.push('Noncanonical UXML: compare and transfer preview only');else if(nativeSource)warnings.push('Source-backed UXML: descriptive names only; native history is immutable and regeneration held');
@@ -137,7 +138,7 @@ export function fieldRule(a,b,rule,source,target){
 }
 export function register(a,b,pairs,tolerance=1){
  if(!a.authorityValid||!b.authorityValid||a.unit!=='MM'||b.unit!=='MM'||!Number.isFinite(tolerance)||tolerance<=0||pairs.length<3||pairs.length>32)return {accepted:false,reason:'Require 3–32 noncollinear reviewed MM anchor pairs'};
- const p=pairs.map(p=>{const x=a.objects.get(p.source),y=b.objects.get(p.target);return {source:{xyz:x?.collection==='Anchors'&&uniqueCanonicalObject(a,x)?x.xyz:null},target:{xyz:y?.collection==='Anchors'&&uniqueCanonicalObject(b,y)?y.xyz:null}}});
+ const p=pairs.map(p=>{const x=a.objects.get(p.source),y=b.objects.get(p.target);return {source:{xyz:x?.collection==='Anchors'&&uniqueCanonicalObject(a,x)&&pointWitness(x)?x.xyz:null},target:{xyz:y?.collection==='Anchors'&&uniqueCanonicalObject(b,y)&&pointWitness(y)?y.xyz:null}}});
  if(p.some(x=>!x.source.xyz||!x.target.xyz)||new Set(pairs.map(p=>p.source)).size!==pairs.length||new Set(pairs.map(p=>p.target)).size!==pairs.length)return {accepted:false,reason:'Ambiguous anchor pairs'};
  const f=fitProperRigidAnchors(p);if(!f)return {accepted:false,reason:'Noncollinear anchor basis required'};
  const transform=xyz=>f.rotation.map((r,i)=>r.reduce((s,n,j)=>s+n*xyz[j],f.translation[i]));

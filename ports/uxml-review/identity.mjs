@@ -46,7 +46,7 @@ const key=(collection,id)=>JSON.stringify([collection,id]);
 // connection. Canonical object lookup is injected by the caller's index.
 const PORT_COINCIDENCE_POWER=-6;
 export const PORT_COINCIDENCE_MM=10**PORT_COINCIDENCE_POWER;
-const physicalPoint=o=>Array.isArray(o?.xyz)&&o.xyz.length===3&&o.xyz.every(Number.isFinite);
+const isMap=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
 // Use the original JSON number witnesses at the established 1e-6 mm bound.
 // Binary rounding can collapse two distinct large coordinates into one point.
 // Keep the exact coefficient/exponent bounded before any BigInt powers.
@@ -59,28 +59,62 @@ export function decimalNumberWitness(f){
  if(coefficient!==0n&&f.value===0)return null;
  return {coefficient,power};
 }
+// A point and position are two spellings of the same coordinate declaration,
+// not alternative physical hypotheses. Do not resolve disagreement by choosing
+// the first truthy lane or by applying the inter-anchor coincidence tolerance.
+// Validate all explicitly declared aliases on original numerical tokens;
+// exact decimal-equivalent aliases are valid regardless of lexical form.
 const pointCache=new WeakMap();
-export function pointWitness(o){
- if(!physicalPoint(o))return null;
- if(pointCache.has(o))return pointCache.get(o);
- const lane=o.value.point!=null?'point':'position';
- const result=['x','y','z'].map((k,i)=>{const f=o.fields?.get('/'+lane+'/'+k);return f?.value===o.xyz[i]?decimalNumberWitness(f):null});
- const p=result.every(Boolean)?result:null;pointCache.set(o,p);return p;
-}
 const scaled=(x,p)=>x.coefficient*10n**BigInt(x.power-p);
-export function exactCoincident(a,b){
- const p=pointWitness(a),q=pointWitness(b);if(!p||!q)return false;
+function exactDecimalEqual(a,b){
+ const power=Math.min(a.power,b.power);
+ return scaled(a,power)===scaled(b,power);
+}
+export function coordinateClaims(o){
+ if(!o||!isMap(o.value))return {complete:false,consistent:false,points:[]};
+ if(pointCache.has(o))return pointCache.get(o);
+ const keys=Object.keys(o.value),lanes=['point','position'].filter(k=>Object.hasOwn(o.value,k));
+ const ambiguous=keys.some(k=>/^(?:point|position)$/i.test(k.replace(/[-_\s]/g,''))&&!lanes.includes(k));
+ const points=[];let complete=!ambiguous&&lanes.length>0;
+ for(const lane of lanes){
+  const v=o.value[lane];
+  if(!isMap(v)||Object.keys(v).length!==3||!['x','y','z'].every(k=>Object.hasOwn(v,k))){complete=false;continue;}
+  const p=['x','y','z'].map(k=>{const f=o.fields?.get('/'+lane+'/'+k);return typeof v[k]==='number'&&Number.isFinite(v[k])&&f?.value===v[k]?decimalNumberWitness(f):null;});
+  if(p.every(Boolean))points.push(p);else complete=false;
+ }
+ const consistent=complete&&points.length===lanes.length&&points.every(p=>p.every((x,i)=>exactDecimalEqual(x,points[0][i])));
+ const result={complete,consistent,points};pointCache.set(o,result);return result;
+}
+export function pointWitness(o){
+ const claims=coordinateClaims(o);return claims.consistent?claims.points[0]:null;
+}
+export function exactWitnessCoincident(p,q){
+ if(!p||!q)return false;
  const power=Math.min(PORT_COINCIDENCE_POWER,...p.map(x=>x.power),...q.map(x=>x.power));
  const squared=p.reduce((sum,x,i)=>{const delta=scaled(x,power)-scaled(q[i],power);return sum+delta*delta;},0n);
  const bound=10n**BigInt(PORT_COINCIDENCE_POWER-power);
  return squared<=bound*bound;
 }
+export function exactCoincident(a,b){return exactWitnessCoincident(pointWitness(a),pointWitness(b));}
 // Exact floor of each coordinate divided by the tolerance. Avoid loss at
 // large coordinate origins, including negative cells. Lookup remains indexed.
-export function exactPointCell(o){
- const p=pointWitness(o);if(!p)return null;
+export function exactWitnessCell(p){
+ if(!p)return null;
  return p.map(x=>{const d=x.power-PORT_COINCIDENCE_POWER;if(d>=0)return x.coefficient*10n**BigInt(d);
  const denom=10n**BigInt(-d),q=x.coefficient/denom;return x.coefficient<0n&&x.coefficient%denom!==0n?q-1n:q;});
+}
+export function exactPointCell(o){return exactWitnessCell(pointWitness(o));}
+// Array-like maps, null and alternate spellings cannot establish a unique
+// physical law or host. The secondary law inventory, if declared, must be
+// a real empty array. Unknown secondary laws stay available as evidence.
+export function typedSupportInventory(v){
+ if(!isMap(v))return {ok:false,reason:'Unresolved support inventory'};
+ if(Object.keys(v).some(k=>/^(?:restraint|restraints|hostcandidates)$/i.test(k.replace(/[-_\s]/g,''))&&!['restraint','restraints','hostCandidates'].includes(k)))return {ok:false,reason:'Ambiguous support inventory aliases'};
+ if(!isMap(v.restraint)||Object.hasOwn(v,'restraints')&&(!Array.isArray(v.restraints)||v.restraints.length!==0))return {ok:false,reason:'Require typed single restraint inventory; no additional laws'};
+ if(!Array.isArray(v.hostCandidates)||v.hostCandidates.length!==1||!isMap(v.hostCandidates[0]))return {ok:false,reason:'Require one explicit typed host candidate'};
+ const h=v.hostCandidates[0];
+ if(Object.keys(h).some(k=>!['componentId','segmentId','confidence','stationMm','distanceMm'].includes(k)))return {ok:false,reason:'Unresolved additional host candidate declaration'};
+ return {ok:true,law:v.restraint,host:h};
 }
 // For straight host D=B-A, s is the exact arc station in mm. All inputs
 // are scaled to integers. Compare |W-sD/|D||² <= tol² without approximating
@@ -141,6 +175,7 @@ function provenanceContext(doc){
    mark(get('Ports',v.connectsTo));
   }
   if(c&&listed)children.get(c.key).push(o);
+  if(o.collection==='Anchors'&&(Object.hasOwn(v,'point')||Object.hasOwn(v,'position'))&&!pointWitness(o))mark(o,c);
   if(o.collection==='Segments'){
    const a=endpoint(o,v.startAnchorId),b=endpoint(o,v.endAnchorId);
    if(!a||!b||a===b||!c||!refs(c,'Anchors').has(a.id)||!refs(c,'Anchors').has(b.id))mark(o,c,a,b);
