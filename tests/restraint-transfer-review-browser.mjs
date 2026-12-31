@@ -39,7 +39,11 @@ try{
  // leaves either canvas, and the same path remains selectable.
  const selectedLine=page.locator('#trLinks [data-review-link="confirmed"][data-node-a="4960"]');
  await selectedLine.waitFor({state:'attached'});const linkHandle=await selectedLine.elementHandle();
- await page.locator('#trCanA').scrollIntoViewIfNeeded();const box=await page.locator('#trCanA').boundingBox();await page.mouse.move(box.x+box.width*.15,box.y+box.height*.2);await page.mouse.wheel(0,-3200);
+ await page.locator('#trCanA').evaluate(e=>e.scrollIntoView({block:'center',inline:'nearest'}));
+ // Ten-tab navigation can wrap to two sticky rows. Choose a visibly hit-testable
+ // canvas point rather than delivering the wheel to the sticky navigation.
+ const point=await page.locator('#trCanA').evaluate(e=>{const r=e.getBoundingClientRect();for(const fx of [.15,.3,.45])for(const fy of [.2,.35,.5,.65]){const x=r.left+r.width*fx,y=r.top+r.height*fy,h=document.elementFromPoint(x,y);if(h===e||h?.closest('#trLinks'))return {x,y};}throw Error('Transfer canvas has no visible wheel target');});
+ await page.mouse.move(point.x,point.y);await page.mouse.wheel(0,-3200);
  await page.waitForFunction(()=>Number(document.querySelector('#trLinks').dataset.offscreenConfirmed)>0);
  assert.equal(await page.locator('#trLinks [data-review-link="confirmed"]').count(),41);
  assert.equal(await selectedLine.evaluate((e,old)=>e===old,linkHandle),true);
