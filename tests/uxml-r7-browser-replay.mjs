@@ -7,6 +7,6 @@ export async function replayR7(page,pr){
  },pr);
  const rows=result.engineering;assert.equal(result.intervals.length,40);for(const row of result.intervals)assert.equal(row.pass,true,JSON.stringify(row));
  console.log(JSON.stringify({r7IntervalBrowserCases:result.intervals.length}));
- for(const row of rows)assert.equal(row.pass,true,JSON.stringify(row));assert.equal(rows.length,pr===18?180:96);
+ for(const row of rows)assert.equal(row.pass,true,JSON.stringify(row));assert.equal(rows.length,pr===18?204:108);
  console.log(JSON.stringify({r7OwnershipBrowserCases:rows.length,isolatedDenials:rows.filter(r=>r.isolated).length,mixedDenials:rows.filter(r=>r.mixed).length,cleanExactCopies:rows.filter(r=>r.exact).length}));
 }
