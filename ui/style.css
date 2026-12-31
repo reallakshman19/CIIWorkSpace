@@ -571,3 +571,9 @@ header{gap:12px}
 .mapping-links.connect-active [data-review-link]{pointer-events:none}
 .common-review-issue.review-actionable{cursor:pointer}
 .common-review-issue.review-actionable:hover{border-color:#f59e0b}
+
+/* A mapping persists as a dashed continuation if either endpoint leaves its pane. */
+.mapping-links [data-review-link][data-offscreen="true"]{stroke-dasharray:6 4;opacity:.8}
+.mapping-links [data-edge-continuation]{fill:var(--panel,#fff);stroke:#64748b;stroke-width:1.5;pointer-events:none}
+.mapping-links [data-edge-continuation="confirmed"]{stroke:#0d9488}
+.mapping-links [data-edge-continuation="anchor"]{stroke:#a78bfa}

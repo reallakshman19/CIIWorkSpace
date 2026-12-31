@@ -16,6 +16,7 @@ jobs:
           node-version: '22'
       - run: python3 fixtures/restore.py
       - run: npm test
+      - run: node tests/independent-pr14-replay.mjs
       - run: node tests/native-v14-scale.mjs
       - run: node tests/component-compare-scale.mjs
       - run: node tests/transfer-preview-scale.mjs
@@ -40,7 +41,7 @@ jobs:
       - name: Compare cold and warm tabs against exact deployed baseline
         run: |
           set -o pipefail
-          git worktree add --detach "$RUNNER_TEMP/cii-ui-baseline" 69562cf7180bc7aac5cd810120bbff3addf66b32
+          git worktree add --detach "$RUNNER_TEMP/cii-ui-baseline" 0f51368cdfb019ab94ffbf0909c8936dfc624e6b
           node tests/tab-performance-browser.mjs "$RUNNER_TEMP/cii-ui-baseline" | tee tab-performance.json
       - uses: actions/upload-artifact@v4
         with:

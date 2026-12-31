@@ -4,6 +4,7 @@ import {once} from 'node:events';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
+import {parseSections} from '../core/native-profile.mjs';
 const require=createRequire(import.meta.url),{chromium}=require('playwright'),root=fileURLToPath(new URL('..',import.meta.url));
 const server=spawn('python3',['launch_preview.py','--no-open','--port','8142'],{cwd:root,stdio:['ignore','pipe','ignore']});
 let browser;
@@ -27,6 +28,22 @@ try{
  await page.locator('#confirmCandidates').click();await wait('Method C review complete');const mapped=await download('#exportC');assert.equal(mapped.pairs.length,41);
  await page.locator('[data-tab="transfer"]').click();await page.locator('#trMethod').selectOption('C');await page.locator('#trSelectAll').click();
  await page.waitForFunction(()=>document.querySelector('#main').textContent.includes('41 explicitly selected'));
+ // Master checkbox selects every unique whole-member row, never the held one.
+ await page.locator('#trMemberMaster').check();
+ await page.waitForFunction(()=>document.querySelector('#main').textContent.includes('38 selected / 38 unique candidates'));
+ assert.equal(await page.locator('input[data-member-a]:checked').count(),38);
+ await page.locator('#trMemberClear').click();assert.equal(await page.locator('input[data-member-a]:checked').count(),0);
+ await page.locator('#trMemberAll').click();assert.equal(await page.locator('input[data-member-a]:checked').count(),38);
+ // Actual wheel zoom: all 41 mappings remain represented even when a node
+ // leaves either canvas, and the same path remains selectable.
+ const selectedLine=page.locator('#trLinks [data-review-link="confirmed"][data-node-a="4960"]');
+ await selectedLine.waitFor({state:'attached'});const linkHandle=await selectedLine.elementHandle();
+ await page.locator('#trCanA').scrollIntoViewIfNeeded();const box=await page.locator('#trCanA').boundingBox();await page.mouse.move(box.x+box.width*.15,box.y+box.height*.2);await page.mouse.wheel(0,-3200);
+ await page.waitForFunction(()=>Number(document.querySelector('#trLinks').dataset.offscreenConfirmed)>0);
+ assert.equal(await page.locator('#trLinks [data-review-link="confirmed"]').count(),41);
+ assert.equal(await selectedLine.evaluate((e,old)=>e===old,linkHandle),true);
+ assert.ok(await page.locator('#trLinks [data-edge-continuation]').count()>0);
+ await page.locator('#trFit').click();await page.waitForFunction(()=>Number(document.querySelector('#trLinks').dataset.offscreenConfirmed)===0);
  await page.locator('#trF-nodeName').check();await page.locator('#trF-nodeRestraints').check();await page.locator('#trAck').check();await page.locator('#trGenerate').click();await wait('Read-only transfer preview');
  const r=await download('#trJSON');assert.equal(r.sourceSha,'9a9cb14db4c13f5aac41cc74a60e7e528722eb5003d09f07192762ab6bfb1a2b');assert.equal(r.targetSha,'abfa3ffc9281fe75d4170b2d885d554cb1f120dadedae7c7ab609548b63cc060');assert.equal(r.counts.rows,82);assert.ok(r.previewIssueId);
  const row=r.rows.find(x=>x.property==='nodeRestraints'&&x.source.node==='4560');assert.equal(row.target.node,'1000');assert.equal(row.proposed.actions[0].target.friction,0);assert.equal(row.proposed.actions[0].source.friction,.3);assert.equal(row.proposed.actions[0].status,'CONDITIONAL_EXISTING_SLOT_CHANGE');assert.ok(row.proposed.retainedTargetSlots.some(x=>x.type===8));assert.equal(r.write_authority,'NONE');assert.equal(r.output_text,undefined);
@@ -42,6 +59,45 @@ try{
  await page.locator('#trGenerate').click();await wait('Read-only transfer preview');const regenerated=await download('#trJSON');
  assert.notEqual(regenerated.previewIssueId,r.previewIssueId);assert.notEqual(regenerated.receiptSha256,r.receiptSha256);
  assert.ok(await page.locator('#trCopyDownload').isDisabled());assert.ok(await page.locator('#trCopyBuild').isDisabled());assert.equal(await page.locator('#trCopyP0').isChecked(),false);
+ // Whole-member operating fields and nodal names now go through one
+ // independently controlled new-copy writer with optional reviewed friction.
+ for(const id of ['temperature2','insulation_thickness','fluidDensity','diameter','nodeAttachments'])await page.locator('#trF-'+id).check();
+ await page.locator('#trAck').check();await page.locator('#trGenerate').click();await wait('Read-only transfer preview');
+ await page.locator('#trCopyP0').check();await page.locator('#trCopyAxes').check();await page.locator('#trCopyAck').check();
+ await page.locator('#trNativeAll').click();await page.locator('#trNativeAck').check();
+ await page.locator('#trNativeBuild').click();await wait('Reviewed transfer CII copy ready');
+ const combined=await download('#trNativeReceipt');assert.equal(combined.nameChanges.length,29);assert.equal(combined.memberChanges.length,87);assert.equal(combined.frictionChanges.length,1);assert.equal(combined.undoSha256,r.targetSha);
+ const mixedDownload=page.waitForEvent('download');await page.locator('#trNativeDownload').click();const mf=await mixedDownload;
+ assert.match(mf.suggestedFilename(),/\.CII$/);assert.equal(await fs.readFile(await mf.path(),'utf8'),combined.output_text);
+ await page.locator('#trNativeAck').uncheck();assert.ok(await page.locator('#trNativeDownload').isDisabled());
+ console.log(JSON.stringify({pairs:41,wholeMembers:38,zoomContinuations:'PASS',nativeNames:29,nativeMemberFields:87,nativeFrictionFields:1,combinedSha:combined.postSha256,exactUndo:combined.undoSha256}));
+ // Exercise actual UI denial on two audit counterexamples without
+ // modifying sealed fixtures. The same native T geometry carries a changed
+ // impossible T2 at 65–67 and a changed T2 on a genuine tee at 615–620.
+ const parts=parseSections(beforeText);
+ for(const [i,raw] of [[11,'-273.151'],[124,'309']]){
+  const row=parts.headers.get('ELEMENTS')+1+15*i+1,start=2+4*13;
+  parts.lines[row]=parts.lines[row].slice(0,start)+raw.padStart(13,' ')+parts.lines[row].slice(start+13);
+ }
+ const badText=parts.lines.join(parts.eol),badPage=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true});
+ badPage.on('pageerror',e=>errors.push(e.message));await badPage.goto(url);
+ const badWait=async text=>{await badPage.waitForFunction(t=>document.querySelector('#status')?.textContent.includes(t)||document.querySelector('#status')?.classList.contains('error'),text,{timeout:60000});assert.match(await badPage.locator('#status').innerText(),new RegExp(text))};
+ for(const [side,buffer] of [['A',badText],['B',beforeText]]){
+  await badPage.locator('#file'+side).setInputFiles({name:side+'.CII',mimeType:'application/octet-stream',buffer:Buffer.from(buffer)});
+  await badPage.locator('[data-review-scope="prepare:'+side+'"]').waitFor({timeout:60000});await badWait('Validation complete');
+  await badPage.locator('#promote').click();await badPage.locator('#ack').check();await badPage.locator('#confirmPromote').click();await badPage.locator('#dialog').waitFor({state:'hidden'});
+ }
+ await badPage.locator('[data-tab="compare"]').click();await badPage.locator('#methodC').click();
+ for(const n of ['65','67','615','620']){
+  await badPage.locator('#nodeA').fill(n);await badPage.locator('#selectA').click();await badPage.locator('#nodeB').fill(n);await badPage.locator('#selectB').click();await badPage.locator('#pairConfirm').click();
+ }
+ await badPage.locator('#runC').click();await badWait('Method C review complete');
+ await badPage.locator('[data-tab="transfer"]').click();await badPage.locator('#trMethod').selectOption('C');await badPage.locator('#trSelectAll').click();await badPage.locator('#trMemberAll').click();
+ await badPage.locator('#trF-temperature2').check();await badPage.locator('#trAck').check();await badPage.locator('#trGenerate').click();await badWait('Read-only transfer preview');
+ const denialDownload=badPage.waitForEvent('download');await badPage.locator('#trJSON').click();const denialLedger=JSON.parse(await fs.readFile(await(await denialDownload).path(),'utf8'));
+ assert.equal(denialLedger.rows.length,2);assert.ok(denialLedger.rows.every(row=>!row.nativeTransfer.eligible));assert.match(await badPage.locator('#main').innerText(),/Absolute temperature below/);assert.match(await badPage.locator('#main').innerText(),/Fitting\/rigid\/offset/);
+ assert.ok(await badPage.locator('#trNativeAll').isDisabled());assert.ok(await badPage.locator('#trNativeBuild').isDisabled());assert.ok(await badPage.locator('#trNativeDownload').isDisabled());
+ await badPage.close();console.log('TR-IR-01/02 actual browser: impossible temperature and tee-owned member both visible in proposal ledger, no native selection/build/download.');
  assert.deepEqual(errors,[]);
  console.log('Pinned actual S1/T browser: 57 source nodes, two anchors, 41 unique mapped, 82 transfer rows, 4560→1000 conditional friction 0→0.3; guide retained, separately acknowledged one-field native review copy downloaded byte-exact.');
 }finally{if(browser)await browser.close();server.kill()}
