@@ -1,3 +1,4 @@
+import {parseStrictXml} from '../../core/strict-xml.mjs';
 import {requireLoopbackRuntime} from '../../core/runtime-mode.mjs';
 /**
  * Standalone Workbench adapter to the audited 3D_Converters PR588 routes.
@@ -165,13 +166,13 @@ function stableProjection(doc){
   return stable(copy);
 }
 function transferReviewOrigin(text){
- const root=parsePsi116Structure(text);if(localName(root)!=='uxml')return false;
+ const root=parseStrictXml(text);if(localName(root)!=='uxml')return false;
  const headers=root.children.filter(n=>localName(n)==='header');
  for(const n of headers){if(n.attributes.data==null)continue;const h=JSON.parse(n.attributes.data);if(Object.hasOwn(h,'uxmlTransferReview'))return true;}return false;
 }
 async function uxmlToXml(bytes,name,options){
   const text=decode(bytes);
-  checkXml(text);
+  checkXml(text);parseStrictXml(text);
   const doc=fromUxmlXml(text);
   const builder=builderOrigin(doc);
   const inputXml=doc.sources.filter(s=>s.id==='INPUTXML-ORIGINAL'||s.format==='CAESARII_INPUTXML'&&typeof s.sourceText==='string');
@@ -238,9 +239,9 @@ async function uxmlToCii(bytes,name,options){
   if(/\.zip$/i.test(name))files=await (await import('../../vendor/converters/tabs/model-converters/history/run.js')).unpackProject(files[0]);
   else if(options.historyBytes)files.push(input(options.historyName||'external.ciihistory.zip',await bytesOf(options.historyBytes),'history'));
   const primary=files.find(f=>f.role==='primary'),text=decode(primary.bytes);
-  checkXml(text);
+  checkXml(text);parseStrictXml(text);
   const {isPtsReviewArchive,ptsOriginalSource}=await import('../../vendor/converters/tabs/model-converters/history/pts-review-source.js');
-  const pts=isPtsReviewArchive(text),doc=fromUxmlXml(pts?ptsOriginalSource(text):text);
+  const pts=isPtsReviewArchive(text),inner=pts?ptsOriginalSource(text):text;if(pts)parseStrictXml(inner);const doc=fromUxmlXml(inner);
   for(const source of doc.sources||[])if(psiSource(source)&&typeof source.sourceText==='string'&&await hash(utf8.encode(source.sourceText))!==source.hash)return held(name,'Embedded PSI116 source hash mismatch; no native write.');
   if(builderOrigin(doc))return held(name,'XML Builder origin is source-review only, regardless of the editable UXML header. Native CII generation is not qualified.');
   const sourceVersion=/^CII (11|14)$/.exec(doc.header?.axes?.source?.format||'')?.[1];

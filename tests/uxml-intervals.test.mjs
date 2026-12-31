@@ -48,3 +48,16 @@ test('Contradictory normalized fitting classification cannot masquerade as strai
  const A=await discover(toUxmlXml(a)),B=await discover(toUxmlXml(b));const pairs=['start','end','third'].map(n=>({source:[...A.objects.values()].find(o=>o.id==='A'+n).key,target:[...B.objects.values()].find(o=>o.id==='B'+n).key}));
  const result=intervalReview(A,B,pairs,pairs,.001);assert.equal(result.rows[0].status,'INCOMPLETE_OR_DISCONNECTED');assert.equal(result.rows[0].covers.length,1);
 });
+test('UX-IR-04–06 duplicated segments/ports, explicit off-axis branches and inconsistent section lanes hold',async()=>{
+ const changes=[
+  (a,b)=>{const s=structuredClone(a.segments[0]);s.componentId='remote';s.startAnchorId='R1';s.endAnchorId='R2';a.segments.push(s);a.components.push({id:'remote',type:'PIPE',anchorIds:['R1','R2'],segmentIds:[s.id],derived:{engineeringGeometry:{odMm:114.3,wallThicknessMm:6.02}}});a.anchors.push({id:'R1',componentId:'remote',point:{x:0,y:1000,z:0}},{id:'R2',componentId:'remote',point:{x:1000,y:1000,z:0}})},
+  (a,b)=>b.ports.push({...b.ports[1],connectsTo:'ENDPOINT'}),
+  (a,b)=>b.ports.unshift({...b.ports[1],connectsTo:'ENDPOINT'}),
+  (a,b)=>{const c=b.components[0],s=b.segments[0],p=b.anchors.find(x=>x.id===s.endAnchorId);b.anchors.push({id:'branch-end',componentId:c.id,point:{...p.point,y:p.point.y+350}});c.anchorIds.push('branch-end');c.segmentIds.push('branch');b.segments.push({id:'branch',componentId:c.id,type:'PIPE_AXIS',startAnchorId:p.id,endAnchorId:'branch-end'})},
+  (a,b)=>{b.components[1].rawAttributes={odMm:200};b.components[1].normalized={type:'PIPE',odMm:200}},
+  (a,b)=>{a.components[0].rawAttributes={wallThicknessMm:4}},
+  (a,b)=>{b.units.bore='IN'},
+  (a,b)=>{b.components[1].derived.engineeringGeometry.wallThicknessMm=100}
+ ];
+ for(const change of changes){const a=graph('A',false),b=graph('B',true);change(a,b);const A=await discover(toUxmlXml(a)),B=await discover(toUxmlXml(b)),pairs=['start','end','third'].map(n=>({source:[...A.objects.values()].find(o=>o.id==='A'+n).key,target:[...B.objects.values()].find(o=>o.id==='B'+n).key}));const r=intervalReview(A,B,pairs,pairs,.001);assert.ok(!r.rows.some(x=>x.status==='SPLIT_COVERAGE_REVIEW'));assert.equal(r.authority,'READ_ONLY_NO_TRANSFER');}
+});
