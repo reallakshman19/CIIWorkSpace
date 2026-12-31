@@ -29,3 +29,23 @@ test('Clear and restore identical UI approvals during an async preview/copy cann
   delay='transfer_preview';const next=click('trGenerate');assert.equal(view.state.copy,null);assert.match(host.innerHTML,/id="trJSON" disabled/);deferred(r);await next;assert.equal(view.state.copy,null);
  }finally{globalThis.document=oldDocument}
 });
+test('Whole-member master selects every unique candidate across pages; clearing mappings revokes preview and reviewed CII',async()=>{
+ const oldDocument=globalThis.document,els=new Map();globalThis.document={getElementById:id=>{if(!els.has(id))els.set(id,{});return els.get(id)}};
+ const el=id=>document.getElementById(id),host={innerHTML:''},view=new TransferPreviewView(),a={sha:'A',text:'a'},b={sha:'B',text:'b'},pairs=Array.from({length:121},(_,i)=>({nodeA:String(i+1),nodeB:String(i+1001)})),mapping={method:'C',write_authority:'NONE',pairs},ticket={a,b,epoch:1,methodTokens:{C:1},generations:[1,1],authority:[]};
+ const mk=offset=>({elements:Array.from({length:120},(_,i)=>({from:String(i+offset),to:String(i+offset+1),index:i,delta:[10,0,0]}))});
+ const A=mk(1),B=mk(1001);B.elements.push({...B.elements[0],index:120}); // two parallel candidates => HOLD
+ const session={A,B,pair:()=>ticket,currentMethod:m=>m==='C'?mapping:null};
+ const r={receiptSha256:'receipt',properties:['nodeName'],counts:{rows:1,byStatus:{}},rows:[{property:'nodeName',source:{side:'A',node:'1'},target:{side:'B',node:'1001'},before:{value:'OLD'},proposed:{value:'NEW'},status:'PROPOSED_REVIEW_ONLY',nativeTransfer:{eligible:true,kind:'name'},warnings:[]}],warnings:[]};
+ let delayed,delay=false;const copy={postSha256:'new',undoSha256:'old',output_text:'native text',nameChanges:[{}],memberChanges:[],frictionChanges:[]};
+ const ctx={session,native:x=>x,invoke:async kind=>kind==='transfer_preview'?r:delay?new Promise(resolve=>{delayed=resolve}):copy,status:()=>{},download:()=>{},rerender:()=>view.render(host,ctx),guard:fn=>fn()};
+ const check=(id,v)=>el(id).onchange({target:{checked:v}}),click=id=>el(id).onclick();
+ try{
+  ctx.rerender();click('trSelectAll');check('trMemberMaster',true);assert.equal(view.state.members.size,119);assert.ok(!view.state.members.has(JSON.stringify([0,0])));assert.match(host.innerHTML,/119 selected \/ 119 unique candidates/);
+  click('trMemberNext');assert.match(host.innerHTML,/51–100 \/ 120/);
+  click('trMemberClear');assert.equal(view.state.members.size,0);click('trMemberAll');assert.equal(view.state.members.size,119);assert.equal(view.state.ack,false);
+  check('trF-nodeName',true);check('trAck',true);await click('trGenerate');click('trNativeAll');check('trNativeAck',true);
+  delay=true;const pending=click('trNativeBuild');check('trNativeAck',false);check('trNativeAck',true);delayed(copy);await assert.rejects(pending,/Stale native transfer copy selection/);assert.equal(view.state.nativeResult,null);
+  delay=false;await click('trNativeBuild');assert.equal(view.state.nativeResult,copy);
+  click('trMemberClear');assert.equal(view.state.nativeResult,null);assert.equal(view.state.result,null);assert.match(host.innerHTML,/id="trNativeDownload" disabled/);
+ }finally{globalThis.document=oldDocument}
+});

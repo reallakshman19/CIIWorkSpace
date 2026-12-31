@@ -23,4 +23,4 @@ export function reviewedCandidates(receipt,pairs,anchors,excluded){
  const links=candidateLinks(receipt,pairs,anchors,excluded);
  return selectUniqueReviewed(links.filter(q=>q.kind==='anchor'||q.eligible),pairs);
 }
-export const mappingSvg=id=>'<svg id="'+id+'" class="mapping-links" aria-label="Mapping connections"><path data-link="confirmed"/><path data-link="pending"/><path data-link="dragging"/><g data-review-links></g><circle data-drop-ring r="9" visibility="hidden"/><text data-drop-label visibility="hidden"/></svg>';
+export const mappingSvg=id=>'<svg id="'+id+'" class="mapping-links" aria-label="Mapping connections"><path data-link="confirmed"/><path data-link="pending"/><path data-link="dragging"/><g data-review-links></g><g data-edge-continuations></g><circle data-drop-ring r="9" visibility="hidden"/><text data-drop-label visibility="hidden"/></svg>';

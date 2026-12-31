@@ -106,6 +106,7 @@ self.onmessage=async({data:m})=>{try{if(m.kind==='invalidate_mapping'){mappingAu
  case 'delete_preview':{const base=diagnose(m.text,options),t=topologyReview(base,m.text,options);if(!permittedNativeActions(base,t).some(a=>a.id===m.actionId))throw Error('Deletion gated');const p=preview_cii_action(m.text,JSON.stringify(options),m.actionId);receipt=p;break}
  case 'delete_apply':{const base=diagnose(m.text,options),t=topologyReview(base,m.text,options);if(!permittedNativeActions(base,t).some(a=>a.id===m.actionId))throw Error('Deletion gated');receipt=apply_cii_action(m.text,JSON.stringify(options),m.actionId,m.previewSha,m.explicit===true);break};
  case 'closure':receipt=previewLoopClosure(diagnose(m.text,options),m.text,options,m.closureOptions,m.explicit===true);break;
+ case 'reviewed_transfer_copy':{const result=await mappingAuthority.combinedCopy(m.a,m.b,options,m.reviewCopy);receipt=result.receipt;deliveryToken=result.token;deliveryApproval=result.approval;break;}
  case 'restraint_review_copy':{const result=await mappingAuthority.copy(m.a,m.b,options,m.reviewCopy);receipt=result.receipt;deliveryToken=result.token;deliveryApproval=result.approval;break;}
  case 'transfer_preview':{const result=await mappingAuthority.build(m.a,m.b,options);receipt=result.receipt;deliveryToken=result.token;deliveryApproval=result.approval;break;}
  case 'compareA':{mappingAuthority.invalidate('A');const epoch=mappingAuthority.epoch('A');receipt=await compareA(m.a,m.b,options);deliveryToken=await mappingAuthority.remember(receipt,epoch);break;}
