@@ -1,3 +1,4 @@
+import {replayR4} from './uxml-r4-browser-replay.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
@@ -45,6 +46,12 @@ try{
  const incoming=fromUxmlXml(sampleUxml('A'));incoming.segments.push({...structuredClone(incoming.segments[0]),id:'A-orphan-native',sourceRefs:[{sourceId:'cii-native-index',recordId:'E1'}]});
  const withMutation=change=>{const g=fromUxmlXml(sampleUxml('A'));change(g);return toUxmlXml(g)};
  const fresh=[
+  ['inventory-nbsp',sampleUxml('A').replace('<Sources>','<Sources>&#160;')],
+  ['structured-provenance',withMutation(g=>g.segments[0].provenance={format:'CAESAR II native CII',record:7})],
+  ['header-coupling',withMutation(g=>g.header.additionalRestraints=[{supportAnchorId:'A-NR',cnode:'REMOTE',type:14}])],
+  ['adapter-coupling',withMutation(g=>g.adapter.cnode='A-NR')],
+  ['station-precision',sampleUxml('A').split('\n').map(l=>l.includes('&quot;id&quot;:&quot;A-NR&quot;')?l.replace('&quot;x&quot;:500','&quot;x&quot;:500.0000010000000000001'):l).join('\n')],
+
   ['root-mixed',sampleUxml('A').replace(/(<UXML[^>]*>)/,'$1\nUNQUALIFIED CUSTODY\n')],
   ['root-native',sampleUxml('A').replace('<UXML ','<UXML sourceFormat="CAESAR II native CII" ')],
   ['segment-cnode',withMutation(g=>g.segments[0].cnode='REMOTE')],
@@ -61,5 +68,6 @@ try{
   await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');await id(panel,'generate').click();
   await panel.locator('tbody tr').filter({hasText:'REVIEW_ONLY'}).waitFor();assert.ok(await panel.locator('.ux-row').isDisabled());await id(panel,'all').click();assert.ok(await id(panel,'copy').isDisabled());assert.equal(await id(panel,'download').count(),0);
  }
+ await replayR4(page,16);
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log(JSON.stringify({status:'PASS',typeConnector:true,geometryConnectorZoom:true,fieldConnector:true,actualDownload:true,actualSupportLawCopy:true,exactUndo:true,staleInvalidation:true,external,errors}));
 }finally{await browser?.close();server.kill()}

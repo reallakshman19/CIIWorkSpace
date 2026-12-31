@@ -10,14 +10,29 @@ export function uniqueCanonicalObject(doc,o){
 // authority.  References may still be inspected; mere presence never proves
 // authored provenance.  Keep this local to the affected object and its owned
 // graph so a separate clean object is not disqualified by a dangling reference.
-function hasProvenance(value){
- const todo=[value];while(todo.length){const v=todo.pop();if(!v||typeof v!=='object')continue;
+// Unqualified provenance declarations cannot establish authored authority.
+// The sole structured source exception is the documented positional axes
+// declaration on the Header; other nested sources/provenance/record claims
+// remain unresolved, regardless of whether their textual format is known.
+function authoredAxesSource(x){
+ return !!(x&&typeof x==='object'&&!Array.isArray(x)&&
+ Object.keys(x).every(k=>['format','up','map','plantNorth'].includes(k))&&
+ typeof x.format==='string'&&/^(?:authored|synthetic)(?:$|[ _-])/i.test(x.format)&&
+ !/(?:\bcii\b|caesar|native|psi116|inputxml)/i.test(x.format)&&
+ (x.up==='+Y'&&x.map==='X,-Z,Y'||x.up==='+Z'&&x.map==='X,Y,Z')&&
+ (x.plantNorth==null||typeof x.plantNorth==='string'&&/^[+-][XYZ]$/.test(x.plantNorth)&&x.plantNorth[1]!==x.up[1]));
+}
+function hasProvenance(value,header=false){
+ const todo=[{v:value,path:[]}];while(todo.length){const {v,path}=todo.pop();if(!v||typeof v!=='object')continue;
   for(const [k,x] of Object.entries(v)){
    const name=k.replace(/[-_\s]/g,'').toLowerCase();
    const nonempty=x!==undefined&&x!==null&&x!==''&&!(Array.isArray(x)&&x.length===0);
    if(nonempty&&(/^(?:sourceref(?:s)?|sourceid|sourcerecord(?:id)?|recordid|native(?:source|record|reference|ref|revision|index|pointer|custody|archive|origin).*|cii(?:native|record|source|revision|pointer|element|node|fromnode|tonode)).*$/.test(name)))return true;
-   if((name==='source'||name==='sourceformat')&&typeof x==='string'&&/(?:\bcii\b|caesar|native|psi116)/i.test(x))return true;
-   if(x&&typeof x==='object')todo.push(x);
+   if(['source','sourceformat','provenance','origin','custody'].includes(name)&&nonempty){
+    if(header&&path.length===1&&path[0]==='axes'&&k==='source'&&authoredAxesSource(x))continue;
+    return true;
+   }
+   if(x&&typeof x==='object')todo.push({v:x,path:[...path,k]});
   }
  }return false;
 }
@@ -35,27 +50,51 @@ const physicalPoint=o=>Array.isArray(o?.xyz)&&o.xyz.length===3&&o.xyz.every(Numb
 // Use the original JSON number witnesses at the established 1e-6 mm bound.
 // Binary rounding can collapse two distinct large coordinates into one point.
 // Keep the exact coefficient/exponent bounded before any BigInt powers.
-function pointWitness(o){
- if(!physicalPoint(o))return null;
- const lane=o.value.point!=null?'point':'position';
- const result=['x','y','z'].map((k,i)=>{
-  const f=o.fields?.get('/'+lane+'/'+k),m=typeof f?.lexeme==='string'&&f.type==='number'&&f.value===o.xyz[i]?f.lexeme.match(/^([+-]?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/):null;
-  if(!m||m[2].length+(m[3]?.length??0)>128)return null;
-  const exp=Number(m[4]??0),power=exp-(m[3]?.length??0);
-  if(!Number.isInteger(exp)||Math.abs(exp)>512||Math.abs(power)>512||!Number.isFinite(Number(f.lexeme)))return null;
-  let coefficient=BigInt(m[2]+(m[3]??''));if(m[1]==='-')coefficient=-coefficient;
-  if(coefficient!==0n&&f.value===0)return null;
-  return {coefficient,power};
- });
- return result.every(Boolean)?result:null;
+export function decimalNumberWitness(f){
+ const m=typeof f?.lexeme==='string'&&f.type==='number'?f.lexeme.match(/^([+-]?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/):null;
+ if(!m||m[2].length+(m[3]?.length??0)>128)return null;
+ const exp=Number(m[4]??0),power=exp-(m[3]?.length??0);
+ if(!Number.isInteger(exp)||Math.abs(exp)>512||Math.abs(power)>512||!Number.isFinite(Number(f.lexeme))||Number(f.lexeme)!==f.value)return null;
+ let coefficient=BigInt(m[2]+(m[3]??''));if(m[1]==='-')coefficient=-coefficient;
+ if(coefficient!==0n&&f.value===0)return null;
+ return {coefficient,power};
 }
-function exactCoincident(a,b){
+const pointCache=new WeakMap();
+export function pointWitness(o){
+ if(!physicalPoint(o))return null;
+ if(pointCache.has(o))return pointCache.get(o);
+ const lane=o.value.point!=null?'point':'position';
+ const result=['x','y','z'].map((k,i)=>{const f=o.fields?.get('/'+lane+'/'+k);return f?.value===o.xyz[i]?decimalNumberWitness(f):null});
+ const p=result.every(Boolean)?result:null;pointCache.set(o,p);return p;
+}
+const scaled=(x,p)=>x.coefficient*10n**BigInt(x.power-p);
+export function exactCoincident(a,b){
  const p=pointWitness(a),q=pointWitness(b);if(!p||!q)return false;
  const power=Math.min(PORT_COINCIDENCE_POWER,...p.map(x=>x.power),...q.map(x=>x.power));
- const scale=x=>x.coefficient*10n**BigInt(x.power-power);
- const squared=p.reduce((sum,x,i)=>{const delta=scale(x)-scale(q[i]);return sum+delta*delta;},0n);
+ const squared=p.reduce((sum,x,i)=>{const delta=scaled(x,power)-scaled(q[i],power);return sum+delta*delta;},0n);
  const bound=10n**BigInt(PORT_COINCIDENCE_POWER-power);
  return squared<=bound*bound;
+}
+// Exact floor of each coordinate divided by the tolerance. Avoid loss at
+// large coordinate origins, including negative cells. Lookup remains indexed.
+export function exactPointCell(o){
+ const p=pointWitness(o);if(!p)return null;
+ return p.map(x=>{const d=x.power-PORT_COINCIDENCE_POWER;if(d>=0)return x.coefficient*10n**BigInt(d);
+ const denom=10n**BigInt(-d),q=x.coefficient/denom;return x.coefficient<0n&&x.coefficient%denom!==0n?q-1n:q;});
+}
+// For straight host D=B-A, s is the exact arc station in mm. All inputs
+// are scaled to integers. Compare |W-sD/|D||² <= tol² without approximating
+// sqrt: compare signs before squaring LHS*sqrt(D·D) <= 2s(W·D).
+export function exactStationReview(a,b,p,station){
+ const A=pointWitness(a),B=pointWitness(b),P=pointWitness(p),S=decimalNumberWitness(station);
+ if(!A||!B||!P||!S)return {ok:false,reason:'Unresolved exact station geometry'};
+ const power=Math.min(PORT_COINCIDENCE_POWER,S.power,...[...A,...B,...P].map(x=>x.power));
+ const D=B.map((x,i)=>scaled(x,power)-scaled(A[i],power)),W=P.map((x,i)=>scaled(x,power)-scaled(A[i],power)),s=scaled(S,power),tol=10n**BigInt(PORT_COINCIDENCE_POWER-power);
+ const dot=(x,y)=>x.reduce((n,v,i)=>n+v*y[i],0n),l2=dot(D,D);
+ if(l2===0n||s<0n||s*s>l2)return {ok:false,reason:'Station outside host geometry'};
+ const lhs=dot(W,W)+s*s-tol*tol,rhs=2n*s*dot(W,D);
+ const ok=lhs<=0n&&rhs>=0n?true:lhs>=0n&&rhs<0n?false:lhs>=0n?lhs*lhs*l2<=rhs*rhs:lhs*lhs*l2>=rhs*rhs;
+ return {ok,reason:ok?null:'Support point differs from station'};
 }
 const hasId=(v,id)=>Array.isArray(v)&&v.includes(id);
 export function reciprocalPortReview(p,get,unit,member=(owner,collection,id)=>hasId(owner.value[ownerFields[collection]],id)){
@@ -71,7 +110,7 @@ function provenanceContext(doc){
  if(provenanceIndex.has(doc))return provenanceIndex.get(doc);
  const by=new Map(),global=[],bad=new Set(),children=new Map(),declared=new Map(),carriers=new Map();
  for(const o of doc.objects.values()){
-  if(['Header','Adapter'].includes(o.collection))global.push(o.value);
+  if(['Header','Adapter'].includes(o.collection))global.push(o);
   if(uniqueCanonicalObject(doc,o))by.set(key(o.collection,o.canonicalId),o);
  }
  const get=(c,id)=>typeof id==='string'&&id.length&&id.trim()===id?by.get(key(c,id)):null;
@@ -133,10 +172,10 @@ function provenanceContext(doc){
  // for each selected interval/field. The graph contains component → owned
  // record edges only; shared-anchor references do not recursively absorb
  // adjacent owners or their native ancestry.
- const provenanceBad=new Set();for(const o of doc.objects.values())if(hasProvenance(o.value))provenanceBad.add(o.key);
+ const provenanceBad=new Set();for(const o of doc.objects.values())if(hasProvenance(o.value,o.collection==='Header'))provenanceBad.add(o.key);
  const badOwners=new Set(),provenanceOwners=new Set();
  for(const [owner,list] of children){if(list.some(x=>bad.has(x.key)))badOwners.add(owner);if(list.some(x=>provenanceBad.has(x.key)))provenanceOwners.add(owner);}
- const result={bad,badOwners,provenanceBad,provenanceOwners,global:global.some(hasProvenance)};provenanceIndex.set(doc,result);return result;
+ const result={bad,badOwners,provenanceBad,provenanceOwners,global:global.some(o=>hasProvenance(o.value,o.collection==='Header'))};provenanceIndex.set(doc,result);return result;
 }
 // Structural graph custody is distinct from authored/source eligibility.
 // Existing valid native topology can still be compared without a write claim.
