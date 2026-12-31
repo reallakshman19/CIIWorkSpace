@@ -8,8 +8,8 @@
     "tabs/pipeline-3d-model/pipeline-3d-model-dom-write.js": "21d28b361b471be4e9c7ae1baa7c075c4bd08126479a1d9a1869c74e34fe0bca",
     "tabs/pipeline-3d-model/pipeline-3d-model-geometry.js": {
       "sourceSha256": "144cfe7f48c8c3d8824ad0be28c3d1d006f6a56ed4840cbcdad79399da10c5f8",
-      "adoptedSha256": "4fea36b8b83586a13b0f3b974ffe84f37887ee921439877fd0af230f871e37ae",
-      "adaptation": "Field-aware finite decimal/exponent TSV parsing for all three tables; preserve numeric labels and exact source row indices. Preserve pinned loose/list geometry paths and existing marker correction. Strict alternate point coordinates with signed/exponent support; mixed source formats rejected. Exact source decimal rejects nonzero underflow. All supported table row delimiters use one positional finite-decimal contract; unknown/mixed AutoCAD rows and arc metadata rejected."
+      "adoptedSha256": "8c97510ddf01e71aecfb648ea14fbdc08fd020fb80ed991fbcdea9855a85ef58",
+      "adaptation": "Field-aware finite decimal/exponent TSV parsing for all three tables; preserve numeric labels and exact source row indices. Preserve pinned loose/list geometry paths and existing marker correction. Strict alternate point coordinates with signed/exponent support; mixed source formats rejected. Exact source decimal rejects nonzero underflow. All supported table row delimiters use one positional finite-decimal contract; unknown/mixed AutoCAD rows rejected; signed bulge/radius/sweep/chord consistency and optional center validation; full-row coordinates, source arc field custody."
     },
     "tabs/pipeline-3d-model/pipeline-3d-model-inputxml-readiness.js": "146bcc198e20bd89cb8bfb2bd7984763248ee2bb6a8c0b13f492541ef7c3025e",
     "tabs/pipeline-3d-model/pipeline-3d-model-engineering-configuration-fields.js": {

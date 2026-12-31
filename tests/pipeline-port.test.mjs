@@ -252,3 +252,44 @@ test('PR12-IR-01 LIST structured source rejects arbitrary mixed rows and malform
  for(const text of [base.table2Paste.replace('240.17','1e-1000'),base.table2Paste.replace('240.17','12mm'),base.table2Paste.replace('240.17','0x10'),base.table2Paste+'\n5 100'])assert.throws(()=>parseListPastes({...base,table2Paste:text}),/Malformed LIST|mixed LIST/);
  assert.equal(parseListPastes(base).table2Rows.length,10);
 });
+
+test('PR12 residual IR-01 CAD segment evidence: strict rows, signed bulge, radius, sweep, center and export gate',async()=>{
+ const {parseTable2}=await import(source('geometry'));
+ const pts=(m='',tail='')=>'at point X=0 Y=1 Z=0\n'+(m?m+'\n':'')+'at point X=10 Y=1 Z=0'+(tail?'\n'+tail:'');
+ const hold=[
+  pts('bulge 1'),pts('bulge -1'),'at point X=0 Y=1 Z=0\nbulge 1\nat point X=8 Y=7 Z=0',
+  pts('bulge 1\nbulge 0'),pts('','bulge 1'),pts('bulge 1\nradius 10\nstart angle 0\nend angle 57.29577951308232'),
+  pts().replace('at point X=0','BAD 37 at point X=0'),
+  pts('bulge 0\nradius 5\nstart angle 0\nend angle 180'),pts('radius 5'),
+  pts('bulge 1\nradius 5\nradius 5\nstart angle 0\nend angle 180'),
+  pts('bulge 1\nradius 5\nstart angle 180\nend angle 0\ncenter point, X=5 Y=2 Z=0'),
+  pts('bulge 1\nradius 5\nstart angle 180\nend angle 0\ncenter point, X=5 Y=1 Z=0\ncenter point, X=5 Y=1 Z=0'),
+  pts('bulge 1\nradius 5\nstart angle 180\nend angle 0\ncenter point, X=5 Y=1 Z=0').replace('X=10 Y=1 Z=0','X=10 Y=1 Z=1'),
+  'bulge 0\n'+pts(),pts('','bulge 0'), 'Closed\n'+pts(),pts('','center point, X=5 Y=1 Z=0'),
+  pts('bulge 1\nradius 5\nstart angle 180\nend angle 0\ncenter point, X=5 Y=1 Z=0').replace('start angle 180','start angle 0'),
+  'length 15.708\n'+pts('bulge 0'),'length 10\nlength 10\n'+pts(),pts('bulge 1\nradius 5\nstart angle 0\nend angle 540'),pts('bulge 1\nradius 6\nstart angle 0\nend angle 180')];
+ for(const src of hold)assert.throws(()=>buildPipelineReview({...positiveInput,table2Text:src}),/Malformed/i,src);
+ assert.throws(()=>buildPipelineReview({...positiveInput,table1Text:'BAD 37 at point X=0 Y=0 Z=0\nat point X=10 Y=0 Z=0'}),/Malformed/);
+ const straight=buildPipelineReview({...positiveInput,table2Text:pts('bulge 0')});
+ assert.equal(straight.exportAllowed,true);
+ for(const middle of [
+  'bulge 1\nradius 5\nstart angle 180\nend angle 0',
+  'bulge 1\nradius 5\nstart angle 180\nend angle 0\ncenter point, X=5 Y=1 Z=0',
+  'bulge -1\nradius 5\nstart angle 180\nend angle 0\ncenter point, X=5 Y=1 Z=0'
+ ]){
+  const raw=pts(middle),rows=parseTable2(raw);
+  assert.equal(rows[1].horizontal,15.708);
+  assert.equal(rows[1].segmentSource.arc.radius.rawLine,'radius 5');
+  assert.equal(rows[1].segmentSource.arc.bulge.value,Number(middle.split('\n')[0].split(' ')[1]));
+  const r=buildPipelineReview({...positiveInput,table2Text:raw});
+  assert.equal(r.exportAllowed,false);assert.throws(()=>getReviewedXml(r),/HOLD/);
+ }
+ const exact='length 15.708\n'+pts('bulge 1\nradius 5\nstart angle 180\nend angle 0');
+ const fit=buildPipelineReview({...positiveInput,table1Text:'START\t100\t200\t0\nEND\t115.708\t200\t0',table2Text:exact});
+ assert.equal(fit.exportAllowed,true);assert.equal(fit.sourceInput.table2Text,exact);
+ const major=pts('bulge 2\nradius 6.25\nstart angle 0\nend angle 253.73979529168804');
+ assert.equal(parseTable2(major)[1].horizontal,27.679);
+ const varying='at point X=0 Y=1 Z=0\nbulge 1\nradius 5\nstart angle 0\nend angle 180\nat point X=8 Y=7 Z=0';
+ const rr=buildPipelineReview({...positiveInput,table2Text:varying});
+ assert.equal(rr.exportAllowed,false);assert.equal(rr.output.coordinateRows.find(p=>p.x===110000).z,4820);
+});

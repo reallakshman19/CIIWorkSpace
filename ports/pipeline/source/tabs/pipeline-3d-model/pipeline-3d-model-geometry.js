@@ -138,7 +138,7 @@ function chainGlobalPositions(points) {
   return points;
 }
 
-const AT_POINT_RE = /at\s*point\s*X\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*Y\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*Z\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*$/i;
+const AT_POINT_RE = /^\s*at\s*point\s*X\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*Y\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*Z\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*$/i;
 const cadDecimal='([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?)';
 function cadScalar(line,descriptor){
  const m=String(line).trim().match(new RegExp('^'+descriptor+'\\s+'+cadDecimal+'$','i'));
@@ -384,57 +384,90 @@ export function table1ToTabText(points) {
 
 
 
-// True arc length for a curved LWPOLYLINE segment: radius × swept angle.
-// The swept angle is |end − start|, wrapped into [0,360); values above 180
-// are the minor complement (these dumps list start/end for the drawn arc,
-// which is always the small sweep here).
-function arcLength(radius, startDeg, endDeg) {
-  let sweep = Math.abs(endDeg - startDeg) % 360;
-  if (sweep > 180) sweep = 360 - sweep;
-  return radius * (sweep * Math.PI) / 180;
+// Table 2 CAD grade chainage is measured in its XY plane. For curved
+// segments require explicit, mutually consistent bulge, radius and sweep.
+// The guard below is numerical consistency only, not an engineering tolerance.
+// Center is optional, but when present it must agree with both endpoints,
+// absolute polar angles and the signed sweep. Never discard any arc field.
+function cadSegmentLength(a,b,arc) {
+  const deny=reason=>{throw Error('Malformed AutoCAD arc: '+reason);};
+  const chord=Math.hypot(b.x-a.x,b.y-a.y);
+  if(!Number.isFinite(chord)||chord<=0||a.z!==b.z)deny('unsupported zero or nonplanar segment');
+  const keys=Object.keys(arc);
+  if(!keys.length||(keys.length===1&&arc.bulge?.value===0))return chord;
+  const {bulge,radius,start,end,center}=Object.fromEntries(keys.map(k=>[k,arc[k].value]));
+  if(!Number.isFinite(bulge)||bulge===0||!Number.isFinite(radius)||radius<=0||
+      !Number.isFinite(start)||!Number.isFinite(end))deny('incomplete or contradictory bulge, radius and angles');
+  const near=(x,y)=>Number.isFinite(x)&&Number.isFinite(y)&&Math.abs(x-y)<=1e-8*Math.max(1,Math.abs(x),Math.abs(y));
+  const mod=x=>((x%360)+360)%360;
+  const sweep=4*Math.atan(Math.abs(bulge));
+  if(!(sweep>0&&sweep<2*Math.PI)||Math.abs(start)>360||Math.abs(end)>360)deny('unsupported sweep or polar angle');
+  const degrees=sweep*180/Math.PI;
+  const declared=mod(Math.sign(bulge)*(end-start));
+  if(!near(degrees,declared)||!near(chord,2*radius*Math.sin(sweep/2)))deny('bulge, radius, sweep and endpoint chord disagree');
+  if(center){
+    const {x,y,z}=center;
+    const bearing=p=>mod(Math.atan2(p.y-y,p.x-x)*180/Math.PI);
+    const angleNear=(x,y)=>near(mod(x-y+180)-180,0);
+    if(z!==a.z||!near(Math.hypot(a.x-x,a.y-y),radius)||!near(Math.hypot(b.x-x,b.y-y),radius)||
+      !angleNear(bearing(a),start)||!angleNear(bearing(b),end))deny('center contradicts endpoints or angles');
+  }
+  const length=radius*sweep;
+  if(!Number.isFinite(length)||length<chord&&!near(length,chord))deny('arc length not representable');
+  return length;
 }
 
-// Alternative Table 2 input: an AutoCAD LWPOLYLINE "LIST" console dump —
-// vertex lines interleaved with per-segment arc metadata (bulge / center /
-// radius / start angle / end angle) for curved segments, plus "Press ENTER
-// to continue:" pagination noise. The arc block appears AFTER the segment's
-// first vertex and BEFORE its second, so we buffer any radius/start/end angle
-// seen since the last vertex and, on reaching the next vertex, measure that
-// segment as a true arc (radius × swept angle) instead of a straight chord.
-// Segments with no arc block fall back to chord distance. Horizontal =
-// cumulative along-route distance; Elevation = each vertex's Y value, taken
-// as-is (anchoring/offset is applied later by the caller if requested).
+// Per-segment metadata belongs strictly between the two point declarations.
 function parseTable2AltFormat(text) {
-  const rows = [];
-  let prev = null;
-  let cumulative = 0;
-  let pendingArc = {};
-  for (const rawLine of splitLines(text)) {
-    const clean=rawLine.trim();
-    for(const [key,pattern] of [['radius','radius'],['start','start\\s*angle'],['end','end\\s*angle']])if(new RegExp('^'+pattern+'\\b','i').test(clean)){
-      if(!prev||Object.hasOwn(pendingArc,key))throw Error('Duplicate or misplaced AutoCAD arc evidence: '+rawLine);
-      pendingArc[key]=cadScalar(clean,pattern);break;
+  const rows=[];
+  let prev=null,cumulative=0,pendingArc={},entitySeen=false;
+  const metadata=new Map();
+  const lines=String(text||'').split(/\r?\n/);
+  for(let i=0;i<lines.length;i++){
+    const rawLine=lines[i],clean=rawLine.trim();
+    if(!clean)continue;
+    const remember=(key,value)=>{
+      if(!prev||Object.hasOwn(pendingArc,key))throw Error('Malformed AutoCAD arc: duplicate or misplaced '+key+' at row '+(i+1));
+      pendingArc[key]={value,lineIndex:i,rawLine};
+    };
+    const field=[['bulge','bulge'],['radius','radius'],['start','start\\s*angle'],['end','end\\s*angle']]
+      .find(([,pattern])=>new RegExp('^'+pattern+'\\b','i').test(clean));
+    if(field){remember(field[0],cadScalar(clean,field[1]));continue;}
+    if(/^center(?:\s+point)?[, ]/i.test(clean)){
+      const m=clean.replace(/^center(?:\s+point)?[, ]*/i,'at point ').match(AT_POINT_RE);
+      if(!m||!m.slice(1).every(isFiniteDecimal))throw Error('Malformed AutoCAD center: '+rawLine);
+      remember('center',{x:Number(m[1]),y:Number(m[2]),z:Number(m[3])});continue;
     }
-    if(/^(?:radius|start\s*angle|end\s*angle)\b/i.test(clean))continue;
-    if(/^bulge\b/i.test(clean)){cadScalar(clean,'bulge');continue;}
-    if(/^center(?:\s+point)?[, ]/i.test(clean)){if(!clean.replace(/^center(?:\s+point)?[, ]*/i,'at point ').match(AT_POINT_RE)||!clean.replace(/^center(?:\s+point)?[, ]*/i,'at point ').match(AT_POINT_RE).slice(1).every(isFiniteDecimal))throw Error('Malformed AutoCAD center: '+rawLine);continue;}
-    if(/^(?:constant\s*width|area|length)\b/i.test(clean)){cadScalar(clean,/^constant/i.test(clean)?'constant\\s*width':clean.split(/\s/)[0]);continue;}
+    if(/^closed$/i.test(clean))throw Error('Malformed AutoCAD Table 2: closed polyline is unsupported');
+    if(/^lwpolyline\b/i.test(clean)){
+      if(entitySeen||prev)throw Error('Malformed AutoCAD Table 2: multiple or misplaced polyline entities');
+      entitySeen=true;
+    }
+    if(/^(?:constant\s*width|area|length)\b/i.test(clean)){
+      if(prev)throw Error('Malformed AutoCAD Table 2: misplaced polyline metadata');
+      const key=/^constant/i.test(clean)?'constant\\s*width':clean.split(/\s/)[0].toLowerCase();
+      if(metadata.has(key))throw Error('Malformed AutoCAD Table 2: duplicate polyline metadata');
+      metadata.set(key,cadScalar(clean,key));continue;
+    }
     if(benignCadLine(clean))continue;
-    const pointMatch = rawLine.match(AT_POINT_RE);
-    if(/at\s*point\s*X\s*=/i.test(rawLine)&&(!pointMatch||!pointMatch.slice(1).every(isFiniteDecimal)))throw Error('Malformed AutoCAD coordinate: '+rawLine);
-    if (!pointMatch) throw Error('Malformed or mixed AutoCAD Table 2 row: '+rawLine);
-    const p = { x: Number(pointMatch[1]), y: Number(pointMatch[2]) };
-    if (prev) {
-      const chord = Math.hypot(p.x - prev.x, p.y - prev.y);
-      const useArc = pendingArc.radius != null && pendingArc.start != null && pendingArc.end != null;
-      if(Object.keys(pendingArc).length&&(!useArc||pendingArc.radius<=0))throw Error('Incomplete or invalid AutoCAD arc metadata');
-      cumulative += useArc ? arcLength(pendingArc.radius, pendingArc.start, pendingArc.end) : chord;
+    const m=rawLine.match(AT_POINT_RE);
+    if(!m||!m.slice(1).every(isFiniteDecimal))throw Error('Malformed or mixed AutoCAD Table 2 row: '+rawLine);
+    const p={x:Number(m[1]),y:Number(m[2]),z:Number(m[3])};
+    if(prev){
+      const length=cadSegmentLength(prev,p,pendingArc);
+      cumulative+=length;
+      if(!Number.isFinite(cumulative)||!Number.isFinite(round(cumulative))||round(cumulative)<=rows.at(-1).horizontal)
+        throw Error('Malformed AutoCAD Table 2: cumulative chainage is not representable');
     }
-    rows.push({ horizontal: round(cumulative), elevation: p.y });
-    prev = p;
-    pendingArc = {};
+    rows.push({horizontal:round(cumulative),elevation:p.y,lineIndex:i,rawLine,
+      ...(prev?{segmentSource:{from:prev,to:p,arc:pendingArc}}:{})});
+    prev=p;pendingArc={};
   }
-  if(Object.keys(pendingArc).length)throw Error('Trailing incomplete AutoCAD arc metadata');
+  if(Object.keys(pendingArc).length)throw Error('Malformed AutoCAD arc: trailing metadata without endpoint');
+  // Polyline length is a redundant source witness. Allow only the existing
+  // millimetre station reporting resolution, never a route-fit tolerance.
+  if(metadata.has('length')&&(metadata.get('length')<=0||Math.abs(metadata.get('length')-cumulative)>0.001))
+    throw Error('Malformed AutoCAD Table 2: declared length contradicts measured chainage');
   return rows;
 }
 
