@@ -60,7 +60,15 @@ try{
  // Fresh residual authority denial through actual UI: foreign metadata and
  // unlisted incoming native-source segment both remain inspectable but held.
  const incoming=fromUxmlXml(sampleUxml('A'));incoming.segments.push({...structuredClone(incoming.segments[0]),id:'A-orphan-native',sourceRefs:[{sourceId:'cii-native-index',recordId:'E1'}]});
- for(const [label,xml] of [['foreign-units',sampleUxml('A').replace('<Units data=','<Units xmlns="urn:foreign-authority" data=')],['incoming-native',toUxmlXml(incoming)]]){
+ const withMutation=change=>{const g=fromUxmlXml(sampleUxml('A'));change(g);return toUxmlXml(g)};
+ const fresh=[
+  ['root-mixed',sampleUxml('A').replace(/(<UXML[^>]*>)/,'$1\nUNQUALIFIED CUSTODY\n')],
+  ['root-native',sampleUxml('A').replace('<UXML ','<UXML sourceFormat="CAESAR II native CII" ')],
+  ['segment-cnode',withMutation(g=>g.segments[0].cnode='REMOTE')],
+  ['segment-coupling',withMutation(g=>g.segments[0].additionalRestraints=[{type:14,cnode:'REMOTE'}])],
+  ['port-noncoincident',withMutation(g=>{g.components[0].portIds=['A-X1'];g.components[2].portIds=['A-X2'];g.ports.push({id:'A-X1',componentId:'A-C1',anchorId:'A-N1',connectsTo:'A-X2'},{id:'A-X2',componentId:'A-C3',anchorId:'A-N4',connectsTo:'A-X1'})})]
+ ];
+ for(const [label,xml] of [['foreign-units',sampleUxml('A').replace('<Units data=','<Units xmlns="urn:foreign-authority" data=')],['incoming-native',toUxmlXml(incoming)],...fresh]){
   await page.locator('[data-tab="uxml-compare"]').click();panel=page.locator('[data-port="uxml-compare"]');
   await id(panel,'sample').click();await panel.getByText('Sample-A.uxml',{exact:false}).waitFor();await panel.getByText('Sample-B.uxml',{exact:false}).waitFor();
   await id(panel,'fileA').setInputFiles({name:label+'.uxml',mimeType:'application/xml',buffer:Buffer.from(xml)});await panel.getByText(label+'.uxml',{exact:false}).waitFor();
@@ -69,6 +77,16 @@ try{
   await panel.locator('[data-stage="fields"]').click();await endpoint('A','/restraint/frictionCoefficient [object').click();await endpoint('B','/restraint/frictionCoefficient [object').click();
   await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');await id(panel,'generate').click();
   await panel.locator('tbody tr').filter({hasText:'REVIEW_ONLY'}).waitFor();assert.ok(await panel.locator('.ux-row').isDisabled());await id(panel,'all').click();await id(panel,'ack').check();assert.ok(await id(panel,'copy').isDisabled());assert.equal(await id(panel,'download').count(),0);
+ }
+ // Actual process-field UI denial for both numeric catalogue lexical forms.
+ for(const token of ['1.'+'0'.repeat(128)+'1','0e999999']){
+  await page.locator('[data-tab="uxml-compare"]').click();panel=page.locator('[data-port="uxml-compare"]');await id(panel,'sample').click();await panel.getByText('Sample-A.uxml',{exact:false}).waitFor();await panel.getByText('Sample-B.uxml',{exact:false}).waitFor();
+  const xml=withMutation(g=>g.components[0].rawAttributes['CATALOGUE-FIELD-SOURCES']='{"wallThicknessMm":{"sourceValue":'+token+'}}');
+  await id(panel,'fileA').setInputFiles({name:'catalogue-bad.uxml',mimeType:'application/xml',buffer:Buffer.from(xml)});await panel.getByText('catalogue-bad.uxml',{exact:false}).waitFor();
+  await panel.locator('[data-stage="types"]').click();await endpoint('A','· PIPE (3)').click();await endpoint('B','· PIPE (3)').click();
+  await panel.locator('[data-stage="geometry"]').click();await id(panel,'objA').selectOption({label:'A-C1'});await id(panel,'objB').selectOption({label:'B-C1'});await id(panel,'pair').click();
+  await panel.locator('[data-stage="fields"]').click();await endpoint('A','/derived/engineeringAttributes/TEMPERATURE-1').click();await endpoint('B','/derived/engineeringAttributes/TEMPERATURE-1').click();
+  await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');await id(panel,'generate').click();await panel.getByRole('cell',{name:/^ENGINEERING_AUTHORITY_REVIEW/}).waitFor();await id(panel,'all').click();await id(panel,'ack').check();assert.ok(await id(panel,'copy').isDisabled());assert.equal(await id(panel,'download').count(),0);
  }
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log(JSON.stringify({status:'PASS',typeConnector:true,geometryConnectorZoom:true,fieldConnector:true,actualDownload:true,actualSupportLawCopy:true,exactUndo:true,staleInvalidation:true,malformedXmlIntakeDenied:true,heldProvenanceCopyDenied:true,residualAuthorityCopyDenied:true,external,errors}));
 

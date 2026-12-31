@@ -84,3 +84,32 @@ test('UX-IR-R02 reverse claimant membership: incoming unlisted anchor/port/suppo
   for(const dir of ['A→B','B→A']){const row=preview(A,B,[r],[p],fields,dir).rows[0];assert.equal(row.status,'REVIEW_ONLY');await assert.rejects(exportCopy(A,B,[r],[p],fields,dir,[row.id]),/held or stale/);}
  }
 });
+
+// R04–R06: canonical root envelope, whole restraint coupling inventory,
+// and the same physical connection witness used by interval review.
+test('R04–R06 exact root, segment coupling and reciprocal-port authority with clean controls',async()=>{
+ const A0=toUxmlXml(graph('A',.3)),B0=toUxmlXml(graph('B',0));
+ const mutate=(text,change)=>{const g=fromUxmlXml(text);change(g);return toUxmlXml(g)};
+ const connect=(g,side,offset)=>{let c=g.components[0],a=g.anchors[1];const id=side+'-P2',n0=side+'-P2-start',n1=side+'-P2-end';
+  g.components.push({id,type:'PIPE',anchorIds:[n0,n1],segmentIds:[id+'-seg'],portIds:[id+'-port']});g.anchors.push({id:n0,componentId:id,point:{x:a.point.x+offset,y:a.point.y,z:a.point.z}},{id:n1,componentId:id,point:{x:a.point.x+1000+offset,y:a.point.y,z:a.point.z}});
+  g.segments.push({id:id+'-seg',componentId:id,type:'PIPE_AXIS',startAnchorId:n0,endAnchorId:n1});c.portIds=[c.id+'-port'];g.ports.push({id:c.id+'-port',componentId:c.id,anchorId:a.id,connectsTo:id+'-port'},{id:id+'-port',componentId:id,anchorId:n0,connectsTo:c.id+'-port'});
+ };
+ const cases=[
+  [false,(t)=>t.replace(/(<UXML[^>]*>)/,'$1\nUNQUALIFIED CUSTODY\n')],
+  [false,t=>t.replace(/(<UXML[^>]*>)/,'$1&#160;')],
+  [false,t=>t.replace('<UXML ','<UXML sourceFormat="CAESAR II" ')],
+  [false,t=>t.replace('<UXML ','<UXML xmlns:f="urn:foreign" f:sourceFormat="CII" ')],
+  [false,t=>t.replace('profile="UXML-TOPOLOGY-FULL"','profile="UNKNOWN"')],
+  [false,t=>mutate(t,g=>g.segments[0]['C-NODE']='REMOTE')],
+  [false,t=>mutate(t,g=>g.segments[0]['additional restraints']=[{type:14,cnode:'REMOTE'}])],
+  [false,(t,s)=>mutate(t,g=>connect(g,s,10))],
+  [true,(t,s)=>mutate(t,g=>connect(g,s,0))],
+  [true,t=>t.replace('<UXML ','<UXML xmlns:free="urn:unused" ')],
+  [true,t=>t.replace(/(<UXML[^>]*>)/,'$1\n   \t\r\n')]
+ ];
+ for(const [ok,change] of cases)for(const side of ['A','B']){
+  const A=await discover(side==='A'?change(A0,'A'):A0),B=await discover(side==='B'?change(B0,'B'):B0);
+  const x=[...A.objects.values()].find(o=>o.collection==='Supports'),y=[...B.objects.values()].find(o=>o.collection==='Supports'),r=typeRule(A,B,x.typeKey,y.typeKey),p=objectPair(A,B,r,x.key,y.key),f=fieldRule(A,B,r,'/restraint/frictionCoefficient','/restraint/frictionCoefficient');
+  for(const dir of ['A→B','B→A']){const row=preview(A,B,[r],[p],[f],dir).rows[0];assert.equal(row.status,ok?'SUPPORT_LAW_COPY_REVIEW':'REVIEW_ONLY');if(ok){const o=await exportCopy(A,B,[r],[p],[f],dir,[row.id]);assert.equal(o.original,dir==='A→B'?B.text:A.text)}else await assert.rejects(exportCopy(A,B,[r],[p],[f],dir,[row.id]),/held or stale/);}
+ }
+});

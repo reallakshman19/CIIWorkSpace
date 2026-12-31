@@ -65,3 +65,18 @@ test('UX-IR-R01/R02 foreign metadata and incoming graph provenance hold both dir
   for(const dir of ['A→B','B→A']){const row=preview(A,B,[r],[p],[f],dir).rows[0];assert.equal(row.status,'ENGINEERING_AUTHORITY_REVIEW');await assert.rejects(exportCopy(A,B,[r],[p],[f],dir,[row.id]),/held or stale/);}
  }
 });
+test('R04/R06/R07 authored process graph custody and original catalogue lexeme: local hold, clean independent copy, no mixed admission',async()=>{
+ const {sampleUxml}=await import('../ports/uxml-review/sample.mjs'),key='TEMPERATURE-1',path=der(key);
+ const addClean=(g,side)=>{const id=side+'-INDEPENDENT',a=id+'-A',b=id+'-B',s=id+'-S';g.components.push({id,type:'PIPE',anchorIds:[a,b],segmentIds:[s],derived:{engineeringAttributes:{[key]:side==='A'?100:50}}});g.anchors.push({id:a,componentId:id,point:{x:5000,y:7000,z:0}},{id:b,componentId:id,point:{x:6000,y:7000,z:0}});g.segments.push({id:s,type:'PIPE_AXIS',componentId:id,startAnchorId:a,endAnchorId:b});};
+ const cases=['port','catalogue-numeric','catalogue-exponent'];
+ for(const name of cases)for(const side of ['A','B']){
+  const a=fromUxmlXml(sampleUxml('A')),b=fromUxmlXml(sampleUxml('B'));addClean(a,'A');addClean(b,'B');const g=side==='A'?a:b;
+  if(name==='port'){const x=g.components[0],y=g.components[2];x.portIds=[side+'-P1'];y.portIds=[side+'-P2'];g.ports.push({id:side+'-P1',componentId:x.id,anchorId:side+'-N1',connectsTo:side+'-P2'},{id:side+'-P2',componentId:y.id,anchorId:side+'-N4',connectsTo:side+'-P1'})}
+  else g.components[0].rawAttributes[' catalogue_field sources ']={wallThicknessMm:{sourceValue:73491826}};
+  let Atext=toUxmlXml(a),Btext=toUxmlXml(b);
+  if(name!=='port'){const token=name==='catalogue-numeric'?'1.'+'0'.repeat(128)+'1':'0e999999';if(side==='A')Atext=Atext.replace('73491826',token);else Btext=Btext.replace('73491826',token)}
+  const A=await discover(Atext),B=await discover(Btext),obj=(d,id)=>[...d.objects.values()].find(o=>o.id===id),x=obj(A,'A-C1'),y=obj(B,'B-C1'),r=typeRule(A,B,x.typeKey,y.typeKey),p1=objectPair(A,B,r,x.key,y.key),p2=objectPair(A,B,r,obj(A,'A-INDEPENDENT').key,obj(B,'B-INDEPENDENT').key,[p1]),f=fieldRule(A,B,r,path,path);
+  for(const dir of ['A→B','B→A']){const l=preview(A,B,[r],[p1,p2],[f],dir);assert.deepEqual(l.rows.map(o=>o.status),['ENGINEERING_AUTHORITY_REVIEW','AUTHORED_PROCESS_COPY_REVIEW']);
+   await assert.rejects(exportCopy(A,B,[r],[p1,p2],[f],dir,l.rows.map(x=>x.id)),/held or stale/);const out=await exportCopy(A,B,[r],[p1,p2],[f],dir,[l.rows[1].id]);assert.equal(out.original,dir==='A→B'?B.text:A.text);}
+ }
+});
