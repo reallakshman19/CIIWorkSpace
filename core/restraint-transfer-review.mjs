@@ -1,6 +1,7 @@
 // Native restraint review only. No pointer assignment, CII mutation, or write authority.
 // Basis: core/native-profile.mjs (24-row RESTRANT blocks), pinned vendor/dialect/
 // cii_v11_v14_records.py (4-row slots), core/cii-graphic-bridge.mjs (raw terms).
+import {restraintSlotAdmission} from './restraint-transfer-postimage.mjs';
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 function fixed(row,n){
  if(typeof row!=='string'||row.length<2+13*n||row.slice(0,2).trim()||row.slice(2+13*n).trim())throw Error('Invalid fixed restraint row width');
@@ -38,7 +39,9 @@ export function reviewRestraints({sourceModel,targetModel,sourceIndex,targetInde
   if(!sameNative||!knownAxis(r)||from.filter(x=>x.type===r.type&&equal(x.cos,r.cos)).length!==1||candidates.length!==1||!knownAxis(candidates[0])){
    actions.push({source:r,target:candidates.length===1?candidates[0]:null,status:'HOLD_UNQUALIFIED_OR_MISSING_SLOT',reason:'Only a unique existing, same-dialect metric +Y slot with no CNODE and verified incident owner is in this proof scope.'});continue;
   }
-  const t=candidates[0],changed=law(r).map((v,i)=>v!==law(t)[i]);
+  const t=candidates[0],admission=restraintSlotAdmission(r,t);
+  if(admission){actions.push({source:r,target:t,status:'HOLD_UNQUALIFIED_OR_MISSING_SLOT',reason:admission});continue;}
+  const changed=law(r).map((v,i)=>v!==law(t)[i]);
   actions.push({source:r,target:t,status:changed.some(Boolean)?'CONDITIONAL_EXISTING_SLOT_CHANGE':'RAW_LAW_EQUAL_REVIEW_ONLY',changedFields:['stiffness','gap','friction'].filter((_,i)=>changed[i]),conditional:changed.some(Boolean),reason:changed.some(Boolean)?'Requires independently confirmed common axes and explicit physical mapping; preserve all target pointers, other slots and tags.':'Raw numeric terms match; no physical equivalence claim.'});
  }
  if(!from.length)warnings.push('Source has no native restraint here: preserve all target restraints; no inferred deletion.');

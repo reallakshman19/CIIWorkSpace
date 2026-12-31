@@ -4,13 +4,14 @@ import {once} from 'node:events';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
-import {parseSections} from '../core/native-profile.mjs';
+import {parseSections,inspectNativeProfile,shaText} from '../core/native-profile.mjs';
+import {restraintIndex} from '../core/restraint-transfer-review.mjs';
 const require=createRequire(import.meta.url),{chromium}=require('playwright'),root=fileURLToPath(new URL('..',import.meta.url));
 const server=spawn('python3',['launch_preview.py','--no-open','--port','8142'],{cwd:root,stdio:['ignore','pipe','ignore']});
 let browser;
 try{
  const [chunk]=await once(server.stdout,'data'),url=String(chunk).match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0];assert.ok(url);
- browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+ browser=await chromium.launch({headless:true,args:['--no-sandbox'],...(process.env.CII_CHROMIUM_PATH?{executablePath:process.env.CII_CHROMIUM_PATH}:{})});
  const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(url);
  const wait=async text=>{await page.waitForFunction(t=>document.querySelector('#status')?.textContent.includes(t)||document.querySelector('#status')?.classList.contains('error'),text,{timeout:60000});assert.match(await page.locator('#status').innerText(),new RegExp(text));};
  for(const [side,file] of [['A','S1.CII'],['B','T.CII']]){
@@ -59,6 +60,18 @@ try{
  await page.locator('#trGenerate').click();await wait('Read-only transfer preview');const regenerated=await download('#trJSON');
  assert.notEqual(regenerated.previewIssueId,r.previewIssueId);assert.notEqual(regenerated.receiptSha256,r.receiptSha256);
  assert.ok(await page.locator('#trCopyDownload').isDisabled());assert.ok(await page.locator('#trCopyBuild').isDisabled());assert.equal(await page.locator('#trCopyP0').isChecked(),false);
+ // The screenshot path: selecting only raw node attachments must expose
+ // decoded native fields and a direct review-copy download, not a ledger of
+ // undifferentiated UNASSESSED raw record counts.
+ await page.locator('#trF-nodeName').uncheck();await page.locator('#trF-nodeRestraints').uncheck();
+ await page.locator('#trF-nodeAttachments').check();await page.locator('#trAck').check();await page.locator('#trGenerate').click();await wait('Read-only transfer preview');
+ const attachment=await download('#trJSON');assert.equal(attachment.rows.length,41);assert.equal(attachment.counts.byStatus.RESTRAINT_TERMS_EQUAL,31);assert.equal(attachment.counts.byStatus.RESTRAINT_CHANGE_REVIEW,1);
+ assert.match(await page.locator('#main').innerText(),/RESTRAINT_TERMS_EQUAL/);assert.match(await page.locator('#main').innerText(),/Decoded physical node restraint slots/);
+ await page.locator('#trCopyAll').click();await page.locator('#trCopyAxes').check();await page.locator('#trCopyAck').check();
+ await page.locator('#trCopyBuild').click();await wait('Native CII friction review copy ready');const rawCopy=await download('#trCopyReceipt');
+ assert.equal(rawCopy.output_text,copy.output_text);assert.equal(rawCopy.undoSha256,r.targetSha);
+ await page.locator('#trF-nodeName').check();await page.locator('#trF-nodeRestraints').check();
+ console.log(JSON.stringify({rawAttachmentOnlyRows:41,equal:31,actualNativeEdit:1,post:rawCopy.postSha256,undo:rawCopy.undoSha256}));
  // Whole-member operating fields and nodal names now go through one
  // independently controlled new-copy writer with optional reviewed friction.
  for(const id of ['temperature2','insulation_thickness','fluidDensity','diameter','nodeAttachments'])await page.locator('#trF-'+id).check();
@@ -98,6 +111,22 @@ try{
  assert.equal(denialLedger.rows.length,2);assert.ok(denialLedger.rows.every(row=>!row.nativeTransfer.eligible));assert.match(await badPage.locator('#main').innerText(),/Absolute temperature below/);assert.match(await badPage.locator('#main').innerText(),/Fitting\/rigid\/offset/);
  assert.ok(await badPage.locator('#trNativeAll').isDisabled());assert.ok(await badPage.locator('#trNativeBuild').isDisabled());assert.ok(await badPage.locator('#trNativeDownload').isDisabled());
  await badPage.close();console.log('TR-IR-01/02 actual browser: impossible temperature and tee-owned member both visible in proposal ledger, no native selection/build/download.');
+ // Actual existing-slot law UI: synthetic finite k, gap and friction,
+ // based on unchanged target geometry with exact raw fixed-field edits.
+ const lawSlot=restraintIndex(inspectNativeProfile(beforeText)).get('1000').find(x=>x.type===14);
+ function lawVariant(k,g,mu){const q=parseSections(beforeText),line=q.headers.get('RESTRANT')+1+(lawSlot.pointer-1)*24+(lawSlot.slot-1)*4;for(const [i,v] of [[2,k],[3,g],[4,mu]]){const start=2+13*i;q.lines[line]=q.lines[line].slice(0,start)+String(v).padStart(13,' ')+q.lines[line].slice(start+13);}return q.lines.join(q.eol);}
+ const lawSource=lawVariant(20000,2,'3.000000E-01'),lawTarget=lawVariant(10000,1,'0.000000E+00'),lawPage=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true});lawPage.on('pageerror',e=>errors.push(e.message));await lawPage.goto(url);
+ const lawWait=async text=>{await lawPage.waitForFunction(t=>document.querySelector('#status')?.textContent.includes(t)||document.querySelector('#status')?.classList.contains('error'),text,{timeout:60000});assert.match(await lawPage.locator('#status').innerText(),new RegExp(text))};
+ for(const [side,buffer] of [['A',lawSource],['B',lawTarget]]){await lawPage.locator('#file'+side).setInputFiles({name:side+'.CII',mimeType:'application/octet-stream',buffer:Buffer.from(buffer)});await lawPage.locator('[data-review-scope="prepare:'+side+'"]').waitFor({timeout:60000});await lawWait('Validation complete');await lawPage.locator('#promote').click();await lawPage.locator('#ack').check();await lawPage.locator('#confirmPromote').click();await lawPage.locator('#dialog').waitFor({state:'hidden'});}
+ await lawPage.locator('[data-tab="compare"]').click();await lawPage.locator('#methodC').click();
+ await lawPage.locator('#nodeA').fill('1000');await lawPage.locator('#selectA').click();await lawPage.locator('#nodeB').fill('1000');await lawPage.locator('#selectB').click();await lawPage.locator('#pairConfirm').click();await lawPage.locator('#runC').click();await lawWait('Method C review complete');
+ await lawPage.locator('[data-tab="transfer"]').click();await lawPage.locator('#trMethod').selectOption('C');await lawPage.locator('#trSelectAll').click();await lawPage.locator('#trF-nodeAttachments').check();await lawPage.locator('#trAck').check();await lawPage.locator('#trGenerate').click();await lawWait('Read-only transfer preview');
+ assert.match(await lawPage.locator('#main').innerText(),/stiffness: 10000 → 20000/);
+ await lawPage.locator('#trCopyAll').click();await lawPage.locator('#trCopyAxes').check();await lawPage.locator('#trCopyAck').check();await lawPage.locator('#trNativeAck').check();await lawPage.locator('#trNativeBuild').click();await lawWait('Reviewed transfer CII copy ready');
+ const ld=lawPage.waitForEvent('download');await lawPage.locator('#trNativeReceipt').click();const lr=JSON.parse(await fs.readFile(await(await ld).path(),'utf8'));
+ assert.equal(lr.restraintLawChanges.length,2);assert.equal(lr.frictionChanges.length,1);assert.equal(lr.output_text,lawSource);assert.equal(lr.undoSha256,await shaText(lawTarget));
+ const actualDownload=lawPage.waitForEvent('download');await lawPage.locator('#trNativeDownload').click();assert.equal(await fs.readFile(await(await actualDownload).path(),'utf8'),lawSource);
+ await lawPage.close();console.log(JSON.stringify({existingLawBrowser:'PASS',changedFields:3,post:lr.postSha256,exactUndo:lr.undoSha256}));
  assert.deepEqual(errors,[]);
  console.log('Pinned actual S1/T browser: 57 source nodes, two anchors, 41 unique mapped, 82 transfer rows, 4560→1000 conditional friction 0→0.3; guide retained, separately acknowledged one-field native review copy downloaded byte-exact.');
 }finally{if(browser)await browser.close();server.kill()}

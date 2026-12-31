@@ -41,7 +41,7 @@ jobs:
       - name: Compare cold and warm tabs against exact deployed baseline
         run: |
           set -o pipefail
-          git worktree add --detach "$RUNNER_TEMP/cii-ui-baseline" baef2cd263662d9653ae18be937c1f7df2eb38aa
+          git worktree add --detach "$RUNNER_TEMP/cii-ui-baseline" 5846546d5596cbdcb1af7d54b2a19689eb112ca5
           node tests/tab-performance-browser.mjs "$RUNNER_TEMP/cii-ui-baseline" | tee tab-performance.json
       - uses: actions/upload-artifact@v4
         with:
