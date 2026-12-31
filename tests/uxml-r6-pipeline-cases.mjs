@@ -115,3 +115,19 @@ export const r7OwnershipCases=[
  ['separate-incomplete-reverse',(g,s)=>{host(g,s);const q=pipeline(g,s,2);link(c(g,s,4),q);q.componentIds=[]},true],
  ['compound-split-malformed',(g,s)=>{const p=host(g,s);link(c(g,s,4),p);p.componentIds=[s+'-C1'];p.rawAttributes.componentIds=[s+'-C4'];c(g,s,1).rawAttributes=[{pipelineId:p.id}]},false],
 ];
+
+// R18: diagnostic-only attribution of exact known values inside a malformed
+// recognized relationship. No type coercion, no diagnostic-only resolution.
+// Exercise full reverse assertions, absent reverse, disjoint pipeline, unknown
+// tokens, and unrecognized metadata at each legitimate declaration location.
+export const r8DiagnosticCases=[];
+const r8shape=(shape,v)=>shape==='array'?[v]:shape==='map'?{claim:v}:shape==='nested'?{claims:[{candidate:v}]}:[0,{candidate:v},null];
+for(const lane of ['root','rawAttributes','normalized','derived'])for(const relation of ['pipelineId','pipelineRef'])for(const shape of ['array','map','nested','mixed'])for(const scenario of ['complete','no-reverse','disjoint','unknown','unrecognized']){
+ r8DiagnosticCases.push([lane+'-'+relation+'-'+shape+'-'+scenario,(g,s)=>{
+  const p=host(g,s),o=c(g,s,4);
+  if(scenario!=='no-reverse')p.componentIds=[s+'-C1'];
+  const q=scenario==='disjoint'?pipeline(g,s,2):p;if(scenario==='disjoint')q.componentIds=[];
+  const v=scenario==='unknown'?s+'-NONEXISTENT':relation==='pipelineId'?q.id:q.pipelineRef;
+  const dest=lane==='root'?o:(o[lane]??={});dest[scenario==='unrecognized'?'unrelatedProperty':relation]=r8shape(shape,v);
+ },scenario!=='complete']);
+}

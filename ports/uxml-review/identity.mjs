@@ -149,11 +149,14 @@ export function reciprocalPortReview(p,get,unit,member=(owner,collection,id)=>ha
 const pipelineKey=k=>k.replace(/[-_\s]/g,'').toLowerCase();
 const validRelationship=v=>typeof v==='string'&&v.length>0&&v.trim()===v&&!/[\u0000-\u001f\u007f]/.test(v);
 function pipelineClaims(o){
- const ids=new Set(),refs=new Set(),members=new Set(),inventories=[];let invalid=false,reverseInvalid=false;
+ const ids=new Set(),refs=new Set(),diagnosticIds=new Set(),diagnosticRefs=new Set(),members=new Set(),inventories=[];let invalid=false,reverseInvalid=false;
  // Keep diagnostic names from malformed declarations for affected-owner attribution,
  // but never derive authority from them. A reverse list is a complete assertion,
  // not a fragment which may be combined with another declaration.
- const collectMembers=x=>{const todo=[x];while(todo.length){const v=todo.pop();if(validRelationship(v))members.add(v);else if(v&&typeof v==='object')for(const child of Object.values(v))todo.push(child);}};
+ // Retain exact string values of a recognized malformed assertion only in a
+ // diagnostic set. Never inspect arbitrary metadata or coerce values/keys.
+ const collectDiagnostic=(x,out)=>{const todo=[x];while(todo.length){const v=todo.pop();if(validRelationship(v))out.add(v);else if(v&&typeof v==='object')for(const child of Object.values(v))todo.push(child);}};
+ const collectMembers=x=>collectDiagnostic(x,members);
  const lanes=new Set(['rawAttributes','normalized','derived']);
  const todo=[{v:o.value,depth:0,validLane:isMap(o.value)}];
  while(todo.length){const {v,depth,validLane}=todo.pop();if(!v||typeof v!=='object')continue;
@@ -161,10 +164,10 @@ function pipelineClaims(o){
    const n=pipelineKey(k);
    if(n==='pipelineid'||n==='pipelineref'||n==='pipelinereference'){
     // Empty string is a documented schema default only at a typed location.
-    if(!validLane)invalid=true;
-    if(x==='')continue;
-    if(!validRelationship(x))invalid=true;
-    else (n==='pipelineid'?ids:refs).add(x);
+    const isId=n==='pipelineid',authoritative=isId?ids:refs,diagnostic=isId?diagnosticIds:diagnosticRefs;
+    if(x===''&&validLane)continue;
+    if(!validLane||!validRelationship(x)){invalid=true;collectDiagnostic(x,diagnostic);}
+    else authoritative.add(x);
    }else if(o.collection==='Pipelines'&&(n==='componentids'||n==='componentid'||n==='components')){
     const inventory=new Set();inventories.push(inventory);
     if(!validLane||!Array.isArray(x)||n==='componentid'){
@@ -184,24 +187,28 @@ function pipelineClaims(o){
  // *within* an assertion are not. Keep the union only for diagnostic marking.
  const first=inventories[0];
  if(first&&inventories.some(set=>set.size!==first.size||[...set].some(id=>!first.has(id))))reverseInvalid=true;
- return {ids,refs,members,invalid:invalid||ids.size>1||refs.size>1,reverseInvalid,reverse:inventories.length>0};
+ return {ids,refs,diagnosticIds,diagnosticRefs,members,invalid:invalid||ids.size>1||refs.size>1,reverseInvalid,reverse:inventories.length>0};
 }
 function pipelineAuthority(doc,get,mark){
- const byRef=new Map(),claims=new Map(),records=[],resolved=new Map(),pipelineBad=new Set();
+ const byRef=new Map(),refClaims=new Map(),claims=new Map(),records=[],resolved=new Map(),pipelineBad=new Set();
+ const addRef=(index,ref,p)=>{if(!index.has(ref))index.set(ref,new Set());index.get(ref).add(p);};
  const pclaims=o=>{if(!claims.has(o.key))claims.set(o.key,pipelineClaims(o));return claims.get(o.key)};
  for(const o of doc.objects.values())if(o.collection==='Pipelines'){
   records.push(o);const c=pclaims(o);
-  for(const ref of c.refs){if(!byRef.has(ref))byRef.set(ref,[]);byRef.get(ref).push(o);}
+  // Only typed scalar references can resolve an owner. Diagnostic references
+  // do participate in ambiguity/attribution, but cannot resolve ownership.
+  for(const ref of c.refs){addRef(byRef,ref,o);addRef(refClaims,ref,o);}
+  for(const ref of c.diagnosticRefs)addRef(refClaims,ref,o);
   if(!uniqueCanonicalObject(doc,o)||c.invalid||c.reverseInvalid||[...c.ids].some(x=>x!==o.canonicalId))pipelineBad.add(o.key);
  }
- for(const list of byRef.values())if(list.length!==1)for(const p of list)pipelineBad.add(p.key);
+ for(const list of refClaims.values())if(list.size!==1)for(const p of list)pipelineBad.add(p.key);
  const resolve=(o,c)=>{
   if(c.invalid)return {ok:false,p:null};
   const id=[...c.ids][0],ref=[...c.refs][0];
   if(id===undefined&&ref===undefined)return {ok:true,p:null};
   const i=id===undefined?null:get('Pipelines',id),r=ref===undefined?null:byRef.get(ref);
-  const p=i??r?.[0];
-  return {ok:!!(p&&uniqueCanonicalObject(doc,p)&&!pipelineBad.has(p.key)&&(id===undefined||i===p)&&(ref===undefined||r?.length===1&&r[0]===p)),p};
+  const p=i??(r?.size===1?[...r][0]:null);
+  return {ok:!!(p&&uniqueCanonicalObject(doc,p)&&!pipelineBad.has(p.key)&&(id===undefined||i===p)&&(ref===undefined||r?.size===1&&r.has(p))),p};
  };
  // Components explicitly declare their own pipeline. A failed or conflicting
  // link holds just that component. The pipeline's provenance itself is not
@@ -231,8 +238,8 @@ function pipelineAuthority(doc,get,mark){
   // member is harmless merely because that member's claim is malformed.
   // Diagnostic attribution does not confer actual ownership.
   if(!r?.ok){const c=pclaims(o),implicated=new Set();
-   for(const id of c.ids){const q=get('Pipelines',id);if(q)implicated.add(q);}
-   for(const ref of c.refs)for(const q of byRef.get(ref)??[])implicated.add(q);
+   for(const id of new Set([...c.ids,...c.diagnosticIds])){const q=get('Pipelines',id);if(q)implicated.add(q);}
+   for(const ref of new Set([...c.refs,...c.diagnosticRefs]))for(const q of refClaims.get(ref)??[])implicated.add(q);
    for(const q of implicated)if(pclaims(q).reverse)pipelineBad.add(q.key);
   }
  }
