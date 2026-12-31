@@ -1,7 +1,7 @@
 // Native restraint review only. No pointer assignment, CII mutation, or write authority.
 // Basis: core/native-profile.mjs (24-row RESTRANT blocks), pinned vendor/dialect/
 // cii_v11_v14_records.py (4-row slots), core/cii-graphic-bridge.mjs (raw terms).
-import {restraintSlotAdmission} from './restraint-transfer-postimage.mjs';
+import {restraintSlotAdmission,restraintCoexistenceAdmission} from './restraint-transfer-postimage.mjs';
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 function fixed(row,n){
  if(typeof row!=='string'||row.length<2+13*n||row.slice(0,2).trim()||row.slice(2+13*n).trim())throw Error('Invalid fixed restraint row width');
@@ -36,18 +36,19 @@ export function reviewRestraints({sourceModel,targetModel,sourceIndex,targetInde
  if(!sameNative)warnings.push('Native dialect, vertical-axis convention or UNITS differ; no raw transfer.');
  for(const r of from){
   const candidates=to.filter(t=>t.type===r.type&&equal(t.cos,r.cos)&&t.cnode===r.cnode);
-  // The postimage writer requires ONE type-14 slot at each node,
-  // regardless of cosine or CNODE. A matched simple slot is not a qualified
-  // edit when another +Y/native type-14 slot makes either node compound.
-  // Keep the candidate visible as evidence, not selectable for a bulk copy.
-  if(r.type===14&&(from.filter(x=>x.type===14).length!==1||to.filter(x=>x.type===14).length>1)){
-   actions.push({source:r,target:candidates.length===1?candidates[0]:null,status:'HOLD_UNQUALIFIED_OR_MISSING_SLOT',reason:'Multiple native type-14 slots at source or target; compound restraint pair requires independent review, not native copy.'});continue;
+  // Shared with the private writer: keep unsupported compound contexts
+  // visible in the ledger without offering a native write.
+  const coexistence=r.type===14?restraintCoexistenceAdmission(from,to):null;
+  if(coexistence&&(from.filter(x=>x.type===14).length!==1||to.filter(x=>x.type===14).length!==1||candidates.length!==1||!equal(law(r),law(candidates[0])))){
+   actions.push({source:r,target:candidates.length===1?candidates[0]:null,status:'HOLD_UNQUALIFIED_OR_MISSING_SLOT',reason:coexistence});continue;
   }
   if(!sameNative||!knownAxis(r)||from.filter(x=>x.type===r.type&&equal(x.cos,r.cos)).length!==1||candidates.length!==1||!knownAxis(candidates[0])){
    actions.push({source:r,target:candidates.length===1?candidates[0]:null,status:'HOLD_UNQUALIFIED_OR_MISSING_SLOT',reason:'Only a unique existing, same-dialect metric +Y slot with no CNODE and verified incident owner is in this proof scope.'});continue;
   }
   const t=candidates[0],admission=restraintSlotAdmission(r,t);
   if(admission){actions.push({source:r,target:t,status:'HOLD_UNQUALIFIED_OR_MISSING_SLOT',reason:admission});continue;}
+  // Exact equal raw terms can still be reported without authorizing any write.
+  if(coexistence)warnings.push(coexistence);
   const changed=law(r).map((v,i)=>v!==law(t)[i]);
   actions.push({source:r,target:t,status:changed.some(Boolean)?'CONDITIONAL_EXISTING_SLOT_CHANGE':'RAW_LAW_EQUAL_REVIEW_ONLY',changedFields:['stiffness','gap','friction'].filter((_,i)=>changed[i]),conditional:changed.some(Boolean),reason:changed.some(Boolean)?'Requires independently confirmed common axes and explicit physical mapping; preserve all target pointers, other slots and tags.':'Raw numeric terms match; no physical equivalence claim.'});
  }

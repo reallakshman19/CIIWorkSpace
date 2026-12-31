@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {inspectNativeProfile,parseSections,shaText} from '../core/native-profile.mjs';
 import {restraintIndex} from '../core/restraint-transfer-review.mjs';
-import {restraintLawCandidates,frictionCandidates} from '../core/restraint-transfer-postimage.mjs';
+import {restraintLawCandidates,frictionCandidates,restraintCoexistenceAdmission} from '../core/restraint-transfer-postimage.mjs';
 import {reviewedCandidates} from '../ui/mapping-review.mjs';
 import {run} from './worker-smoke.mjs';
 const a=fs.readFileSync(new URL('../benchmarks/method-c/S1.CII',import.meta.url),'utf8'),b=fs.readFileSync(new URL('../benchmarks/method-c/T.CII',import.meta.url),'utf8');
@@ -71,4 +71,49 @@ test('Compound same-type different-CNODE slot is held consistently in both direc
   const x=out.frictionChanges[0];assert.equal(out.output_text,original.slice(0,x.byteOffset)+x.newToken+original.slice(x.byteOffset+13));
  }
  console.log('Compound native worker: both directions × raw/typed/both selectors, rejected atomic mixed selection, clean bulk exact output and undo.');
+});
+
+test('Overlapping and coupled companions on either side hold only the affected law group; clean copy and undo remain exact',async()=>{
+ const src=token(token(a,'4560',2,'20000'),'4560',3,'2'),orig=token(token(b,'1000',2,'10000'),'1000',3,'1');
+ const q=restraintIndex(inspectNativeProfile(orig)).get('1000').find(r=>r.type===14);
+ const anchor=restraintIndex(inspectNativeProfile(a)).get('5229').find(r=>r.type===1);
+ const replace=(row,i,v)=>row.slice(0,2+13*i)+String(v).padStart(13,' ')+row.slice(15+13*i);
+ const variant=(type,cos,cnode=0,mu=0)=>{
+  const p=parseSections(orig),at=p.headers.get('RESTRANT')+1+(q.pointer-1)*24+8;
+  assert.equal(Number(p.lines[at].slice(2,15)),0);
+  const rows=(type===1?anchor:q).rawRows.slice();rows[0]=replace(replace(replace(replace(rows[0],0,1000),1,type),5,cnode),4,mu);
+  for(let i=0;i<3;i++)rows[1]=replace(rows[1],i,cos[i]);
+  p.lines.splice(at,4,...rows);return p.lines.join(p.eol);
+ };
+ for(const [type,cos,cnode,mu] of [[3,[0,1,0]],[1,[0,0,0]],[17,[0,1,0]],[8,[0,1,0]],[2,[1,0,0],995],[8,[1,0,0],0,0.3],[99,[1,0,0]]]){
+  const dst=variant(type,cos,cnode,mu);
+  for(const direction of ['A_TO_B','B_TO_A'])for(const properties of (type===1||type===3||type===17?[['nodeAttachments'],['nodeRestraints'],['nodeAttachments','nodeRestraints']]:[['nodeAttachments']])){
+   const {options,preview}=await setup(src,dst,[['4560','1000'],['5190','1115']],properties,direction);
+   const held=preview.rows.filter(r=>r.source.node===(direction==='A_TO_B'?'4560':'1000'));
+   for(const row of held){const sub=row.property==='nodeAttachments'?row.proposed.restraintReview:row.proposed;assert.ok(sub.actions.some(a=>a.source.type===14&&a.status.startsWith('HOLD')&&a.reason.includes('compound restraint pair')));}
+   const c=restraintLawCandidates(preview);assert.equal(c.length,1);assert.equal(c[0].targetNode,direction==='A_TO_B'?'1115':'5190');
+   const request=selection(preview,c),unsafe={sourceNode:direction==='A_TO_B'?'4560':'1000',targetNode:direction==='A_TO_B'?'1000':'4560',confirmed:true,fields:['stiffness','gap','friction']};
+   for(const selectedPairs of [[unsafe],[...request.selectedPairs,unsafe]]){
+    const bad=await run('reviewed_transfer_copy',{a:src,b:dst,options,reviewCopy:{...request,selectedPairs}});assert.ok(bad.error);assert.equal(bad.receipt,undefined);
+   }
+   const out=await call('reviewed_transfer_copy',{a:src,b:dst,options,reviewCopy:request}),original=direction==='A_TO_B'?dst:src,heldNode=direction==='A_TO_B'?'1000':'4560';assert.equal(out.frictionChanges.length,1);assert.equal(out.restraintLawChanges.length,0);assert.equal(out.undoSha256,await shaText(original));
+   assert.deepEqual(restraintIndex(inspectNativeProfile(out.output_text)).get(heldNode),restraintIndex(inspectNativeProfile(original)).get(heldNode));
+   const x=out.frictionChanges[0];assert.equal(out.output_text,original.slice(0,x.byteOffset)+x.newToken+original.slice(x.byteOffset+13));
+  }
+ }
+});
+
+test('Single companion policy checks axes, type, CNODE, friction and exact owner evidence rather than merely counting slots',()=>{
+ const [rest,guide]=restraintIndex(inspectNativeProfile(b)).get('1000');
+ const change=(r,type,cos,cnode=0,friction=0)=>{
+  const q=structuredClone(r);q.type=type;q.cos=cos;q.cnode=cnode?String(cnode):null;q.friction=friction;
+  for(const [i,v] of [[1,type],[4,friction],[5,cnode]])q.rawFields[i]=String(v).padStart(13,' ');
+  q.rawRows[0]=q.rawRows[0].slice(0,2)+q.rawFields.join('');q.rawRows[1]='  '+cos.map(v=>String(v).padStart(13,' ')).join('');return q;
+ };
+ for(const q of [guide,change(guide,2,[1,0,0]),change(guide,4,[0,0,1]),change(guide,9,[0,0,1])])assert.equal(restraintCoexistenceAdmission([rest],[rest,q]),null);
+ for(const q of [change(guide,1,[0,0,0]),change(guide,3,[0,1,0]),change(guide,17,[0,1,0]),change(guide,8,[0,1,0]),change(guide,8,[1,0,0],995),change(guide,8,[1,0,0],0,0.3),change(guide,99,[1,0,0]),{...guide,incidentOwner:false},{...guide,rawRows:[guide.rawRows[0],guide.rawRows[1],'malformed',guide.rawRows[3]]}]){
+  assert.match(restraintCoexistenceAdmission([rest],[rest,q]),/compound restraint pair/);
+  assert.match(restraintCoexistenceAdmission([rest,q],[rest]),/compound restraint pair/);
+ }
+ assert.match(restraintCoexistenceAdmission([rest],[rest,guide,change(guide,9,[1,0,0])]),/Multiple companion slots/);
 });

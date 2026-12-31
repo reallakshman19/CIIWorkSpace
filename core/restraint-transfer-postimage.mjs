@@ -85,6 +85,26 @@ const exact=(t,n)=>typeof t==='string'&&t.length===13&&Number.isFinite(n)&&(!n||
 // V14 rows 3–4 are compact length-prefixed text (vendor dialect writer).
 const textRow=t=>{if(typeof t!=='string'||!/^ {7} *\d+ /.test(t))return false;const n=Number(t.slice(7,12));return Number.isSafeInteger(n)&&n>=0&&n<=100&&t[12]===' '&&t.slice(13+n).trim()===''&&t.slice(13,13+n).length===n&&/^[\x20-\x7e]*$/.test(t.slice(13,13+n));};
 const simple=r=>r&&r.type===14&&r.cnode===null&&same(r.cos,[0,1,0])&&r.physical&&r.incidentOwner&&r.ownerElements.length===1&&r.rawFields.length===6&&r.rawFields.every((t,i)=>exact(t,[Number(r.node),14,r.stiffness,r.gap,r.friction,0][i]))&&r.rawRows.length===4&&r.rawRows[1].slice(0,2).trim()===''&&[0,1,0].every((v,i)=>exact(r.rawRows[1].slice(2+13*i,15+13*i),v))&&r.rawRows[1].slice(41).trim()===''&&r.rawRows.slice(2).every(textRow)&&r.stiffness>=0&&r.gap>=0&&r.friction>=0;
+// Coexistence authority applies to all native slots at the physical node,
+// not only the selected type-14. The only companions admitted here are
+// explicitly horizontal, zero-friction, unconnected, incident simple slots
+// with exact native evidence. No arbitrary-direction, rotational, anchor,
+// snubber or coupled restraint is inferred to be independent.
+const horizontalCompanion=r=>{
+ const x=[1,0,0],z=[0,0,1],nx=[-1,0,0],nz=[0,0,-1];
+ const allowed={2:[x,nx],4:[z,nz],8:[x,nx,z,nz],9:[x,nx,z,nz],13:[x],15:[z],16:[nx],18:[nz]}[r.type];
+ return !!allowed&&allowed.some(v=>same(v,r.cos))&&r.cnode===null&&r.physical&&r.incidentOwner&&r.ownerElements.length===1&&r.stiffness>=0&&r.gap>=0&&r.friction===0&&r.rawFields.length===6&&r.rawFields.every((t,i)=>exact(t,[Number(r.node),r.type,r.stiffness,r.gap,0,0][i]))&&r.rawRows.length===4&&r.rawRows[1].slice(0,2).trim()===''&&r.cos.every((v,i)=>exact(r.rawRows[1].slice(2+13*i,15+13*i),v))&&r.rawRows[1].slice(41).trim()===''&&r.rawRows.slice(2).every(textRow);
+};
+export function restraintCoexistenceAdmission(sourceSlots,targetSlots){
+ for(const [side,records] of [['source',sourceSlots],['target',targetSlots]]){
+  if(records.filter(r=>r.type===14).length>1)return 'Multiple native type-14 slots at '+side+'; compound restraint pair requires independent review, not native copy.';
+  const other=records.filter(r=>r.type!==14);
+  const incompatible=other.find(r=>!horizontalCompanion(r));
+  if(incompatible)return 'Overlapping or unqualified restraint type '+incompatible.type+' at '+side+' (slot '+incompatible.slot+'); compound restraint pair requires independent review, not native copy.';
+  if(other.length>1)return 'Multiple companion slots at '+side+'; compound restraint pair requires independent review, not native copy.';
+ }
+ return null;
+}
 export function restraintSlotAdmission(s,t){return !simple(s)||!simple(t)?'Unsupported restraint slot, auxiliary text, native numeric token, owner or signed axis':null;}
 export function restraintLawAdmission(s,t,fields){
  const slot=restraintSlotAdmission(s,t);if(slot)return slot;
