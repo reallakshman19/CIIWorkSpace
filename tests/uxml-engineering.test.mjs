@@ -44,3 +44,9 @@ test('Multi-endpoint type groups are not engineering or metadata copy authority'
  const l=preview(A,B,[multi],[mp],fields);assert.ok(l.rows.every(x=>x.status==='CARDINALITY_REVIEW_ONLY'));
  await assert.rejects(exportCopy(A,B,[multi],[mp],fields,'A→B',[l.rows[0].id]),/held or stale/);
 });
+test('Contradictory normalized pipe/support owner never qualifies a support law',async()=>{
+ for(const side of ['A','B'])for(const idx of [0,1]){
+  const change=d=>{d.components[idx].normalizedType=idx===0?'PIPE':'SUPPORT';d.components[idx].type='ELBOW'};
+  const {A,B,r,p,fields}=await prepare(graph('A',.3,side==='A'?{change}:{}),graph('B',0,side==='B'?{change}:{}));const row=preview(A,B,[r],[p],fields).rows[0];assert.equal(row.status,'REVIEW_ONLY');await assert.rejects(exportCopy(A,B,[r],[p],fields,'A→B',[row.id]),/held or stale/);
+ }
+});
