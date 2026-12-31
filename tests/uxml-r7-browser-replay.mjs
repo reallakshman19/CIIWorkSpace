@@ -5,6 +5,6 @@ export async function replayR7(page,pr){
   const call=(kind,args)=>new Promise((resolve,reject)=>{const id=++seq;worker.onmessage=({data})=>{if(data.id===id)resolve(data)};worker.onerror=e=>reject(Error(e.message));worker.postMessage({id,kind,args})});
   try{return await runPipelineCases(core,call,pr,r7OwnershipCases)}finally{worker.terminate()}
  },pr);
- for(const row of rows)assert.equal(row.pass,true,JSON.stringify(row));assert.equal(rows.length,pr===18?180:96);
+ for(const row of rows)assert.equal(row.pass,true,JSON.stringify(row));assert.equal(rows.length,pr===18?204:108);
  console.log(JSON.stringify({r7OwnershipBrowserCases:rows.length,isolatedDenials:rows.filter(r=>r.isolated).length,mixedDenials:rows.filter(r=>r.mixed).length,cleanExactCopies:rows.filter(r=>r.exact).length}));
 }

@@ -7,6 +7,8 @@ async function call(kind,args){reply=null;await self.onmessage({data:{kind,args,
 test('R16/R17 typed declarations and complete independent reverse sets through actual worker',async()=>{
  const rows=await runPipelineCases(core,call,16,r7OwnershipCases);
  for(const r of rows)assert.equal(r.pass,true,JSON.stringify(r));
- assert.equal(rows.length,96);
+ assert.equal(rows.length,108);
  console.log(JSON.stringify({r7OwnershipCases:rows.length,isolatedDenials:rows.filter(r=>r.isolated).length,mixedDenials:rows.filter(r=>r.mixed).length,cleanExactCopies:rows.filter(r=>r.exact).length}));
 });
+
+test('Malformed pipeline itself and every related complete-membership assertion held without affecting a disjoint pipeline',async()=>{const {graphOwnerReview,authoredObject}=await import('../ports/uxml-review/identity.mjs');const objects=new Map(),add=(collection,id,value)=>{const o={key:collection+id,collection,canonical:true,canonicalId:id,id,value:{id,...value}};objects.set(o.key,o);return o};const p=add('Pipelines','P',{pipelineRef:'L',componentIds:['C1']}),a=add('Components','C1',{pipelineId:'P'}),b=add('Components','C2',{rawAttributes:[{pipelineId:'P'}]}),q=add('Pipelines','Q',{pipelineRef:'M',componentIds:['C3']}),c=add('Components','C3',{pipelineId:'Q'}),doc={objects,pristine:true,duplicateObjectIds:new Set()};assert.equal(graphOwnerReview(doc,p),false);assert.equal(authoredObject(doc,a),false);assert.equal(authoredObject(doc,b),false);assert.equal(graphOwnerReview(doc,q),true);assert.equal(authoredObject(doc,c),true)});

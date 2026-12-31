@@ -224,8 +224,17 @@ function pipelineAuthority(doc,get,mark){
  // assertion for every affected member of that pipeline, not merely the
  // omitted component. A separate pipeline remains independently eligible.
  for(const o of doc.objects.values())if(o.collection==='Components'){
-  const p=resolved.get(o.key)?.p;
+  const r=resolved.get(o.key),p=r?.p;
   if(p&&pclaims(p).reverse&&!pclaims(p).members.has(o.canonicalId))pipelineBad.add(p.key);
+  // An explicitly complete reverse list must also reconcile every attributable
+  // unresolved forward assertion. It cannot certify that an omitted eligible
+  // member is harmless merely because that member's claim is malformed.
+  // Diagnostic attribution does not confer actual ownership.
+  if(!r?.ok){const c=pclaims(o),implicated=new Set();
+   for(const id of c.ids){const q=get('Pipelines',id);if(q)implicated.add(q);}
+   for(const ref of c.refs)for(const q of byRef.get(ref)??[])implicated.add(q);
+   for(const q of implicated)if(pclaims(q).reverse)pipelineBad.add(q.key);
+  }
  }
  for(const o of doc.objects.values())if(o.collection==='Components'){
   const p=resolved.get(o.key)?.p;
@@ -239,6 +248,7 @@ function pipelineAuthority(doc,get,mark){
   const owner=get('Components',o.value.componentId),r=resolve(o,c),own=owner&&resolved.get(owner.key);
   if(!r.ok||!r.p||!own?.ok||r.p!==own.p||pipelineBad.has(r.p.key))mark(o,owner);
  }
+ for(const p of records)if(pipelineBad.has(p.key))mark(p);
  const sourced=new Set();for(const p of records)if(hasProvenance(p.value))sourced.add(p.key);
  const owners=new Set();for(const [k,r] of resolved)if(r.p&&sourced.has(r.p.key))owners.add(k);
  // Follow only the declared owner, never adjacent-owner or whole pipeline

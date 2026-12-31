@@ -110,5 +110,8 @@ export const r7OwnershipCases=[
  ['support-array-claim',(g,s)=>{const p=host(g,s),sup=g.supports[0];link(g.components.find(x=>x.id===sup.componentId),p);sup.rawAttributes=[{pipelineRef:p.pipelineRef}]},false,true],
  ['support-map-claim',(g,s)=>{const p=host(g,s),sup=g.supports[0];link(g.components.find(x=>x.id===sup.componentId),p);sup.rawAttributes={pipelineRef:p.pipelineRef}},true,true],
  ['unrelated-invalid-pipeline',(g,s)=>{const p=pipeline(g,s);link(c(g,s,4),p);p.normalized=[{pipelineId:p.id}]},true],
+ ['reverse-unresolved-unlisted-claim',(g,s)=>{const p=host(g,s);p.componentIds=[s+'-C1'];c(g,s,4).rawAttributes=[{pipelineId:p.id}]},false],
+ ['no-reverse-unresolved-sibling',(g,s)=>{const p=host(g,s);c(g,s,4).rawAttributes=[{pipelineId:p.id}]},true],
+ ['separate-incomplete-reverse',(g,s)=>{host(g,s);const q=pipeline(g,s,2);link(c(g,s,4),q);q.componentIds=[]},true],
  ['compound-split-malformed',(g,s)=>{const p=host(g,s);link(c(g,s,4),p);p.componentIds=[s+'-C1'];p.rawAttributes.componentIds=[s+'-C4'];c(g,s,1).rawAttributes=[{pipelineId:p.id}]},false],
 ];
