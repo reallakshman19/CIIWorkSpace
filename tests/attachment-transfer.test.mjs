@@ -52,3 +52,23 @@ test('Rigid stiffness transition, zero/negative/nonrepresentable numeric terms a
   const bad=await run('reviewed_transfer_copy',{a:src,b,options,reviewCopy:{previewSha:preview.receiptSha256,commonGlobalAxesReviewed:true,acknowledged:true,selectedRows:[0],selectedPairs:[]}});assert.ok(bad.error);
  }
 });
+
+test('Compound same-type different-CNODE slot is held consistently in both directions and selectors; clean bulk copy proceeds',async()=>{
+ const orig=token(token(b,'1000',2,'10000'),'1000',3,'1'),src=token(token(a,'4560',2,'20000'),'4560',3,'2');
+ const q=restraintIndex(inspectNativeProfile(orig)).get('1000').find(r=>r.type===14),p=parseSections(orig),at=p.headers.get('RESTRANT')+1+(q.pointer-1)*24+8;
+ // This is an inactive slot in the real target's unique owner block.
+ assert.equal(Number(p.lines[at].slice(2,15)),0);
+ const compound=q.rawRows.slice();compound[0]=compound[0].slice(0,67)+'995'.padStart(13,' ')+compound[0].slice(80);p.lines.splice(at,4,...compound);
+ const dst=p.lines.join(p.eol),model=inspectNativeProfile(dst);assert.ok(model.geometryOk);const inventory=restraintIndex(model);assert.equal(inventory.get('1000').filter(r=>r.type===14).length,2);assert.equal(inventory.get('1000').find(r=>r.cnode==='995').slot,3);
+ for(const direction of ['A_TO_B','B_TO_A'])for(const properties of [['nodeAttachments'],['nodeRestraints'],['nodeAttachments','nodeRestraints']]){
+  const {options,preview}=await setup(src,dst,[['4560','1000'],['5190','1115']],properties,direction);
+  const held=preview.rows.filter(r=>r.source.node===(direction==='A_TO_B'?'4560':'1000'));assert.ok(held.length);
+  for(const row of held){const sub=row.property==='nodeAttachments'?row.proposed.restraintReview:row.proposed;assert.ok(sub.actions.some(a=>a.status.startsWith('HOLD')&&a.reason.includes('Multiple native type-14')));assert.ok(row.warnings.join(' ').includes('compound restraint pair'));}
+  const c=restraintLawCandidates(preview);assert.equal(c.length,1);assert.equal(c[0].targetNode,direction==='A_TO_B'?'1115':'5190');
+  const request=selection(preview,c),bad=await run('reviewed_transfer_copy',{a:src,b:dst,options,reviewCopy:{...request,selectedPairs:[...request.selectedPairs,{sourceNode:direction==='A_TO_B'?'4560':'1000',targetNode:direction==='A_TO_B'?'1000':'4560',confirmed:true,fields:['stiffness','gap','friction']}]}});assert.ok(bad.error);assert.equal(bad.receipt,undefined);
+  const out=await call('reviewed_transfer_copy',{a:src,b:dst,options,reviewCopy:request}),original=direction==='A_TO_B'?dst:src,heldNode=direction==='A_TO_B'?'1000':'4560';assert.equal(out.frictionChanges.length,1);assert.equal(out.restraintLawChanges.length,0);assert.equal(out.undoSha256,await shaText(original));
+  assert.deepEqual(restraintIndex(inspectNativeProfile(out.output_text)).get(heldNode),restraintIndex(inspectNativeProfile(original)).get(heldNode));
+  const x=out.frictionChanges[0];assert.equal(out.output_text,original.slice(0,x.byteOffset)+x.newToken+original.slice(x.byteOffset+13));
+ }
+ console.log('Compound native worker: both directions × raw/typed/both selectors, rejected atomic mixed selection, clean bulk exact output and undo.');
+});

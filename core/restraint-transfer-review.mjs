@@ -36,6 +36,13 @@ export function reviewRestraints({sourceModel,targetModel,sourceIndex,targetInde
  if(!sameNative)warnings.push('Native dialect, vertical-axis convention or UNITS differ; no raw transfer.');
  for(const r of from){
   const candidates=to.filter(t=>t.type===r.type&&equal(t.cos,r.cos)&&t.cnode===r.cnode);
+  // The postimage writer requires ONE type-14 slot at each node,
+  // regardless of cosine or CNODE. A matched simple slot is not a qualified
+  // edit when another +Y/native type-14 slot makes either node compound.
+  // Keep the candidate visible as evidence, not selectable for a bulk copy.
+  if(r.type===14&&(from.filter(x=>x.type===14).length!==1||to.filter(x=>x.type===14).length>1)){
+   actions.push({source:r,target:candidates.length===1?candidates[0]:null,status:'HOLD_UNQUALIFIED_OR_MISSING_SLOT',reason:'Multiple native type-14 slots at source or target; compound restraint pair requires independent review, not native copy.'});continue;
+  }
   if(!sameNative||!knownAxis(r)||from.filter(x=>x.type===r.type&&equal(x.cos,r.cos)).length!==1||candidates.length!==1||!knownAxis(candidates[0])){
    actions.push({source:r,target:candidates.length===1?candidates[0]:null,status:'HOLD_UNQUALIFIED_OR_MISSING_SLOT',reason:'Only a unique existing, same-dialect metric +Y slot with no CNODE and verified incident owner is in this proof scope.'});continue;
   }
@@ -46,8 +53,8 @@ export function reviewRestraints({sourceModel,targetModel,sourceIndex,targetInde
  }
  if(!from.length)warnings.push('Source has no native restraint here: preserve all target restraints; no inferred deletion.');
  if(actions.some(x=>x.status==='CONDITIONAL_EXISTING_SLOT_CHANGE'))warnings.push('Direction/frame remains '+frameStatus+'; conditional difference is not authorized for native write.');
- if(actions.some(x=>x.status.startsWith('HOLD')))warnings.push('Missing, ambiguous or unsupported restraint law remains reviewed warning; no new slot or deletion.');
- const kept=to.filter(t=>!actions.some(a=>a.target?.pointer===t.pointer&&a.target?.slot===t.slot));
+ if(actions.some(x=>x.status.startsWith('HOLD')))warnings.push('Missing, ambiguous or unsupported restraint law remains reviewed warning; no new slot or deletion.',...[...new Set(actions.filter(x=>x.status.startsWith('HOLD')).map(x=>x.reason))]);
+ const kept=to.filter(t=>!actions.some(a=>!a.status.startsWith('HOLD')&&a.target?.pointer===t.pointer&&a.target?.slot===t.slot));
  if(kept.length)warnings.push('Retain '+kept.length+' other target restraint slot(s), including guides/line stops; source absence is not deletion.');
  return {before:{value:to.length?to.map(fmt).join(' | '):null,owners:to},proposed:{value:from.length?from.map(fmt).join(' | '):null,owners:from,actions,retainedTargetSlots:kept.map(({pointer,slot,type})=>({pointer,slot,type})),frameStatus,sameNative},status:actions.some(a=>a.status==='CONDITIONAL_EXISTING_SLOT_CHANGE')?'WARNING_REVIEW_ONLY':'UNASSESSED',warnings,writeAuthority:'NONE',basis:'Exact fixed-field RESTRANT slot/IEL ownership; same raw UNITS and IZUP, unique existing +Y scope; no frame or native write authority.'};
 }
