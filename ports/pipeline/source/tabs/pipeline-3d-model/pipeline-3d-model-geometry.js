@@ -160,73 +160,89 @@ function isAltPointFormatText(text) {
   return /at\s*point\s*X\s*=/i.test(text);
 }
 
-// Multiple blank-line-separated blocks in the alt-format input mean the
-// route was exported from more than one sheet — one block per sheet.
-function splitIntoBlocks(text) {
-  return String(text || '')
-    .split(/\n\s*\n/)
-    .map((block) => block.trim())
-    .filter(Boolean);
-}
-
-function parseAltFormatBlock(blockText, lineOffset) {
-  const rawPoints = [];
-  let constantWidth = null;
-  let area = null;
-  let length = null;
-  const lines = String(blockText).split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i];
-    const pointMatch = rawLine.match(AT_POINT_RE);
-    if(/at\s*point\s*X\s*=/i.test(rawLine)&&(!pointMatch||!pointMatch.slice(1).every(isFiniteDecimal)))throw Error('Malformed AutoCAD coordinate: '+rawLine);
-    if (pointMatch) {
-      const [, x, y, z] = pointMatch;
-      rawPoints.push({ x: Number(x), y: Number(y), z: Number(z), lineIndex: lineOffset + i, rawLine });
+// Parse one complete route source transaction. Blank padding before the first
+// vertex does not detach headers. A new sheet requires a new preamble across
+// a blank separator (or a separate anonymous point block). Multiple sheets
+// remain a geometry review, not authority to fabricate joined native pipe.
+function parseCadRouteSheets(text) {
+  const blocks=[];
+  let block={rawPoints:[],fields:{}},gap=false;
+  const deny=(i,reason)=>{throw Error('Malformed AutoCAD Table 1 row '+(i+1)+': '+reason);};
+  const begin=()=>({rawPoints:[],fields:{}});
+  const finish=()=>{
+    if(!block.rawPoints.length)throw Error('Malformed AutoCAD Table 1: metadata without route vertices');
+    if(block.rawPoints.length<2)throw Error('Malformed AutoCAD Table 1: every sheet/entity requires at least two vertices');
+    let measured=0;
+    const points=block.rawPoints;
+    for(let i=1;i<points.length;i++){
+      const d=Math.hypot(points[i].x-points[i-1].x,points[i].y-points[i-1].y);
+      if(!Number.isFinite(d)||d<=0)throw Error('Malformed AutoCAD Table 1: zero or nonfinite horizontal route segment');
+      measured+=d;
+    }
+    if(!Number.isFinite(measured)||!Number.isFinite(round(measured)))throw Error('Malformed AutoCAD Table 1: nonrepresentable route length');
+    const f=block.fields,declared=f.length?.value??null;
+    // A reporting-resolution check, not a geometric or engineering fit
+    // tolerance. Half the declared decimal unit plus tiny arithmetic guard,
+    // capped at the existing 1 mm station resolution. Mismatches remain
+    // visible in the original reviewed geometry but cannot authorize export.
+    const tolerance=f.length?Math.min(0.001,0.5*f.length.resolution+1e-9):null;
+    const discrepancy=declared===null?null:declared-measured;
+    const issues=[];
+    if(declared!==null&&Math.abs(discrepancy)>tolerance)issues.push({code:'PORT_ROUTE_LENGTH_REVIEW_HOLD',message:'Declared Table 1 sheet length '+declared+' m disagrees with measured horizontal length '+measured+' m (source reporting guard '+tolerance+' m).'});
+    if(points.some(p=>p.z!==points[0].z))issues.push({code:'PORT_ROUTE_PLANE_REVIEW_HOLD',message:'Table 1 CAD route has varying source Z; planar horizontal route remains review only.'});
+    blocks.push({rawPoints:points,meta:{constantWidth:f.constantWidth?.value??null,area:f.area?.value??null,length:declared,measuredHorizontalLength:measured,lengthDiscrepancy:discrepancy,lengthReportingGuard:tolerance,sourceFields:f,sourceStartRow:block.start,sourceEndRow:points.at(-1).lineIndex,issues}});
+    block=begin();
+  };
+  const resolution=token=>{
+    const [mantissa,exponent='0']=token.toLowerCase().split('e');
+    return 10**(Number(exponent)-(mantissa.split('.')[1]?.length??0));
+  };
+  for(const [i,rawLine] of String(text||'').split(/\r?\n/).entries()){
+    const clean=rawLine.trim();
+    if(!clean){gap=true;continue;}
+    if(/^press enter to continue:$/i.test(clean))continue;
+    if(/^closed$/i.test(clean))deny(i,'closed route unsupported; no open-path substitution');
+    const point=rawLine.match(AT_POINT_RE);
+    const scalar=[['constantWidth','constant\\s*width'],['area','area'],['length','length']].find(([,pattern])=>new RegExp('^'+pattern+'\\b','i').test(clean));
+    const header=/^lwpolyline(?:\s+layer:\s*"[^"]+")?$/i.test(clean)?'entity':/^open$/i.test(clean)?'status':/^space:\s*model space$/i.test(clean)?'space':/^handle\s*=\s*[0-9a-f]+$/i.test(clean)?'handle':null;
+    const preamble=scalar||header;
+    // Explicit entity/status/metadata after vertices is not padding. With a
+    // blank separator it starts a genuinely separate reviewed sheet.
+    if(preamble&&block.rawPoints.length){
+      if(!gap)deny(i,'misplaced route metadata or ambiguous entity boundary');
+      finish();
+    }else if(point&&gap&&block.rawPoints.length&&!Object.keys(block.fields).length){
+      // Preserve the historical anonymous multi-sheet convention but never
+      // infer a native connection across such an ambiguous boundary.
+      finish();
+    }
+    gap=false;
+    if(block.start===undefined)block.start=i;
+    if(point){
+      if(!point.slice(1).every(isFiniteDecimal))deny(i,'nonfinite or inexact coordinate token');
+      const [,x,y,z]=point;
+      block.rawPoints.push({x:Number(x),y:Number(y),z:Number(z),lineIndex:i,rawLine});
       continue;
     }
-    const clean=rawLine.trim();
-    if(/^constant\s*width\b/i.test(clean)){constantWidth=cadScalar(clean,'constant\\s*width');continue;}
-    if(/^area\b/i.test(clean)){area=cadScalar(clean,'area');continue;}
-    if(/^length\b/i.test(clean)){length=cadScalar(clean,'length');continue;}
-    if(!clean||benignCadLine(clean))continue;
-    throw Error('Malformed or mixed AutoCAD Table 1 row: '+rawLine);
-  }
-  return { rawPoints, meta: { constantWidth, area, length } };
-}
-
-function parseAltPointFormat(text) {
-  const lines = String(text || '').split(/\r?\n/);
-  const blocks = [];
-  let currentBlockLines = [];
-  let currentOffset = 0;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim() === '') {
-      if (currentBlockLines.length > 0) {
-        blocks.push({ block: currentBlockLines.join('\n'), offset: currentOffset });
-        currentBlockLines = [];
-      }
-    } else {
-      if (currentBlockLines.length === 0) currentOffset = i;
-      currentBlockLines.push(lines[i]);
+    const remember=(key,value,extra={})=>{
+      if(Object.hasOwn(block.fields,key))deny(i,'duplicate '+key+' declaration');
+      block.fields[key]={value,lineIndex:i,rawLine,...extra};
+    };
+    if(scalar){
+      const [key,pattern]=scalar,value=cadScalar(clean,pattern);
+      if(key==='length'&&value<=0)deny(i,'nonpositive route length');
+      const token=clean.split(/\s+/).at(-1);
+      remember(key,value,{token,resolution:resolution(token)});continue;
     }
+    if(header){
+      if(header==='entity'&&Object.keys(block.fields).length)deny(i,'entity header after other route metadata');
+      remember(header,header==='status'?'OPEN':clean);continue;
+    }
+    deny(i,'malformed coordinate or unsupported/mixed source: '+rawLine);
   }
-  if (currentBlockLines.length > 0) {
-    blocks.push({ block: currentBlockLines.join('\n'), offset: currentOffset });
-  }
-  if (blocks.length === 0) return [];
-  return (blocks.map(b=>parseAltFormatBlock(b.block,b.offset)).find(b=>b.rawPoints.length)?.rawPoints||[]).map((p, i) => ({
-    label: `Point ${i + 1}`,
-    x: p.x,
-    y: p.y,
-    z: p.z,
-    originX: 0,
-    originY: 0,
-    originZ: 0,
-    angleDeg: 0,
-    originalAngleDeg: 0,
-    lineIndex: p.lineIndex,
-    rawLine: p.rawLine,
-  }));
+  if(block.rawPoints.length||Object.keys(block.fields).length)finish();
+  if(blocks.length>1)for(const b of blocks)b.meta.issues.push({code:'PORT_ROUTE_SHEET_REVIEW_HOLD',message:'Multiple CAD sheets/entities require explicit reviewed match-line authority; auto-aligned geometry is preview only.'});
+  return blocks;
 }
 
 function bearingDeg(a, b) {
@@ -345,28 +361,13 @@ export function groupPointsIntoSheets(points) {
 // chainGlobalPositions) rather than by re-reading the Origin column again.
 export function parseTable1(text) {
   if (isAltPointFormatText(text)) {
-    if(String(text).split(/\r?\n/).some(l=>l.includes('\t')&&!/at\s*point|constant\s*width|^\s*(?:area|length)/i.test(l)))throw Error('Mixed explicit TSV and AutoCAD Table 1 formats');
-    const lines = String(text || '').split(/\r?\n/);
-    const rawBlocks = [];
-    let currentBlockLines = [];
-    let currentOffset = 0;
-    for (let i = 0; i < lines.length; i++) {
-      if (lines[i].trim() === '') {
-        if (currentBlockLines.length > 0) {
-          rawBlocks.push({ block: currentBlockLines.join('\n'), offset: currentOffset });
-          currentBlockLines = [];
-        }
-      } else {
-        if (currentBlockLines.length === 0) currentOffset = i;
-        currentBlockLines.push(lines[i]);
-      }
-    }
-    if (currentBlockLines.length > 0) {
-      rawBlocks.push({ block: currentBlockLines.join('\n'), offset: currentOffset });
-    }
-    const blocks = rawBlocks.map(b => parseAltFormatBlock(b.block, b.offset)).filter((block) => block.rawPoints.length);
-    if (blocks.length > 1) return buildMultiSheetTable1(blocks);
-    return chainGlobalPositions(parseAltPointFormat(text));
+    const blocks=parseCadRouteSheets(text);
+    if(blocks.length>1)return buildMultiSheetTable1(blocks);
+    const block=blocks[0];
+    return chainGlobalPositions((block?.rawPoints||[]).map((p,i)=>({
+      ...p,label:`Point ${i+1}`,originX:0,originY:0,originZ:0,
+      angleDeg:0,originalAngleDeg:0,sheetIndex:0,sheetMeta:block.meta
+    })));
   }
   return chainGlobalPositions(explicitRows(text,1).map(({c,lineIndex,rawLine})=>{
     const [x,y,z,originX=0,originY=0,originZ=0,angleDeg=0]=c.slice(1).map(Number);

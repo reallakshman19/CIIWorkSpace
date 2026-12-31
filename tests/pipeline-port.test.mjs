@@ -293,3 +293,41 @@ test('PR12 residual IR-01 CAD segment evidence: strict rows, signed bulge, radiu
  const rr=buildPipelineReview({...positiveInput,table2Text:varying});
  assert.equal(rr.exportAllowed,false);assert.equal(rr.output.coordinateRows.find(p=>p.x===110000).z,4820);
 });
+
+test('PR12 IR-01-R2 CAD route source transaction, metadata custody and legacy/profile export gate',async()=>{
+ const {parseTable1,groupPointsIntoSheets}=await import(source('geometry'));
+ const points='at point X=100 Y=200 Z=0\nat point X=110 Y=200 Z=0';
+ const raw='LWPOLYLINE Layer: "Route"\nSpace: Model space\nHandle = abc\nOpen\nlength 10\n\n'+points;
+ const r=buildPipelineReview({...positiveInput,table1Text:raw});
+ assert.equal(r.exportAllowed,true);
+ assert.deepEqual(r.output.coordinateRows.map(p=>[p.x,p.y,p.z]),[[100000,200000,1000],[110000,200000,2000]]);
+ const sheets=reviewEvidence(r).table1RouteSheets;
+ assert.equal(sheets.length,1);assert.equal(sheets[0].meta.sourceFields.entity.rawLine,'LWPOLYLINE Layer: "Route"');
+ assert.equal(sheets[0].meta.sourceFields.status.value,'OPEN');
+ assert.equal(sheets[0].meta.sourceFields.length.rawLine,'length 10');
+ assert.equal(sheets[0].meta.measuredHorizontalLength,10);
+ assert.equal(sheets[0].coordinateSourceRows[0].lineIndex,6);
+ assert.equal(sheets[0].coordinateSourceRows[0].rawLine,points.split('\n')[0]);
+ const invalid=['Closed\nlength 20\n'+points,'Closed\nlength 20\n\n'+points,
+  'Open\nlength 10\nlength 20\n'+points,
+  'LWPOLYLINE Layer: "A"\nOpen\nat point X=100 Y=200 Z=0\nLWPOLYLINE Layer: "B"\nOpen\nat point X=110 Y=200 Z=0',
+  'LWPOLYLINE Layer: "A"\nat point X=100 Y=200 Z=0\n\nLWPOLYLINE Layer: "B"\nat point X=110 Y=200 Z=0',
+  'Open\nOpen\n'+points,'Open\nlength 0\n'+points,points+'\nlength 10',points+'\n\nlength 10','BAD 37 '+points,
+  'Open\nlength 10\narea 1\narea 1\n'+points,'Open\n'+points.replace('X=110','X=100'),
+  'Open\nlength 10\n'+points.replace('at point X=110','bulge 1\nat point X=110')];
+ for(const sourceText of invalid)assert.throws(()=>buildPipelineReview({...positiveInput,table1Text:sourceText}),/Malformed AutoCAD/,sourceText);
+ for(const sourceText of ['Open\nlength 100\n'+points,'Open\nlength 10.0001\n'+points,points.replace('X=110 Y=200 Z=0','X=110 Y=200 Z=1')]){
+  const held=buildPipelineReview({...positiveInput,table1Text:sourceText});
+  assert.equal(held.exportAllowed,false);assert.ok(held.localBlockers.some(x=>/PORT_ROUTE_(LENGTH|PLANE)_REVIEW_HOLD/.test(x.code)));assert.throws(()=>getReviewedXml(held),/HOLD/);assert.throws(()=>pipelineConverterInput(held),/HOLD/);
+ }
+ const blocks='Open\nlength 5\nat point X=100 Y=200 Z=0\nat point X=105 Y=200 Z=0\n\nOpen\nlength 5\nat point X=0 Y=0 Z=0\nat point X=5 Y=0 Z=0';
+ const held=buildPipelineReview({...positiveInput,table1Text:blocks});
+ assert.equal(held.exportAllowed,false);assert.ok(held.localBlockers.some(x=>x.code==='PORT_ROUTE_SHEET_REVIEW_HOLD'));assert.equal(groupPointsIntoSheets(parseTable1(blocks)).length,2);
+ assert.throws(()=>getReviewedXml(held),/HOLD/);
+ const multi=buildPipelineReview({...positiveInput,mode:'profile',table1Text:SAMPLE_TABLE_1_MULTISHEET,profileRaw:gradeRaw()});
+ assert.equal(multi.output.coordinateRows.length,30);assert.equal(multi.exportAllowed,false);
+ assert.ok(multi.localBlockers.some(x=>x.code==='PORT_ROUTE_LENGTH_REVIEW_HOLD'));
+ assert.ok(multi.localBlockers.some(x=>x.code==='PORT_ROUTE_SHEET_REVIEW_HOLD'));
+ assert.equal(reviewEvidence(multi).table1RouteSheets.length,2);
+ assert.ok(Math.abs(reviewEvidence(multi).table1RouteSheets[0].meta.measuredHorizontalLength-511.101439)<1e-6);
+});

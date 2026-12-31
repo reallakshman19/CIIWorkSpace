@@ -99,6 +99,7 @@ try{
  // Independent IR01/02: raw UI entrance, not a call to a post-parser core object.
  const rawSection=idx=>`{"sections":[{"analysisSectionId":"AS1","startElementIndex":${idx},"profileId":"normal-metallic","outsideDiameterMm":100,"boundaryAuthority":"USER_SETTINGS_UI","boundarySourceReference":"Synthetic explicitly specified test only","sourceAuthority":"USER_SETTINGS_UI","sourceReference":"Synthetic explicitly specified test only"}]}`;
  const cadPts=(m='',tail='')=>'at point X=0 Y=1 Z=0\n'+(m?m+'\n':'')+'at point X=10 Y=1 Z=0'+(tail?'\n'+tail:'');
+ const routePts='at point X=100 Y=200 Z=0\nat point X=110 Y=200 Z=0';
  const inputCases=[
    ['table2','0 0x10\n10 2'],['table2','0 12mm\n10 2'],['table2','0 1e-1000\n10 2'],['table2','0 1\n5 NaN\n10 2'],
    ['table1','START 100 200 0\nBAD NaN 205 0\nEND 110 200 0'],['table2','at point X=0 Y=1 Z=0\n5\t100\nat point X=10 Y=1 Z=0'],
@@ -110,7 +111,14 @@ try{
    ['table2',cadPts('bulge 1\nradius 10\nstart angle 0\nend angle 57.29577951308232')],
    ['table2',cadPts().replace('at point X=0','BAD 37 at point X=0')],
    ['table2',cadPts('bulge 1\nradius 5\nstart angle 180\nend angle 0\ncenter point, X=5 Y=2 Z=0')],
-   ['table2','at point X=0 Y=1 Z=0\nbulge 1\nradius 5\nstart angle 0\nend angle 180\nat point X=8 Y=7 Z=0']];
+   ['table2','at point X=0 Y=1 Z=0\nbulge 1\nradius 5\nstart angle 0\nend angle 180\nat point X=8 Y=7 Z=0'],
+   ['table1','Closed\nlength 20\n'+routePts],
+   ['table1','Open\nlength 100\n'+routePts],
+   ['table1','Open\nlength 10\nlength 20\n'+routePts],
+   ['table1','LWPOLYLINE Layer: "A"\nOpen\nat point X=100 Y=200 Z=0\nLWPOLYLINE Layer: "B"\nOpen\nat point X=110 Y=200 Z=0'],
+   ['table1','Closed\nlength 20\n\n'+routePts],['table1','BAD 37 '+routePts],
+   ['table1','Open\nlength 10.0001\n'+routePts],
+   ['table1','Open\nlength 5\nat point X=100 Y=200 Z=0\nat point X=105 Y=200 Z=0\n\nOpen\nlength 5\nat point X=0 Y=0 Z=0\nat point X=5 Y=0 Z=0']];
  const setRaw=async (patch={})=>{await tab('input').click();await page.evaluate(({input,patch})=>{for(const [k,v] of Object.entries({table1:input.table1Text,table2:input.table2Text,table3:input.table3Text,extra:'',...patch})){const e=document.querySelector('[data-p="'+k+'"]');e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}));}},{input:positiveInput,patch});};
  let deniedDownloads=0;const denialListener=()=>deniedDownloads++;page.on('download',denialListener);
  for(const [key,val] of inputCases){await setRaw({[key]:val});await p('run').click();await page.waitForFunction(()=>!document.querySelector('[data-p="run"]').disabled&&/malformed|mixed|source JSON|HOLD/i.test(document.querySelector('[data-p="status"]').textContent));
@@ -125,7 +133,12 @@ try{
  await setRaw(arcPatch);await p('run').click();await page.waitForFunction(()=>document.querySelector('[data-p="status"]').textContent.includes('Source XML ready.'));
  await tab('export').click();const arcDownload=page.waitForEvent('download');await p('download-xml').click();
  assert.equal(await fs.readFile(await(await arcDownload).path(),'utf8'),buildPipelineReview({...positiveInput,table1Text:arcPatch.table1,table2Text:arcPatch.table2}).output.xmlText);
- console.log(JSON.stringify({sourceExportDenials:inputCases.length,positiveArcChainage:15.708,positiveArcNativeXml:'byte-identical'}));
+ const openPatch={table1:'LWPOLYLINE Layer: "Route"\nOpen\nlength 10\n\n'+routePts};
+ await setRaw(openPatch);await p('run').click();await page.waitForFunction(()=>document.querySelector('[data-p="status"]').textContent.includes('Source XML ready.'));
+ await tab('export').click();const routeDownload=page.waitForEvent('download');await p('download-xml').click();
+ assert.equal(await fs.readFile(await(await routeDownload).path(),'utf8'),buildPipelineReview({...positiveInput,table1Text:openPatch.table1}).output.xmlText);
+ console.log(JSON.stringify({sourceExportDenials:inputCases.length,positiveArcChainage:15.708,positiveArcNativeXml:'byte-identical',positiveRouteNativeXml:'byte-identical',positiveRouteLength:10}));
+
  await setRaw();await p('run').click();await page.waitForFunction(()=>document.querySelector('[data-p="status"]').textContent.includes('Source XML ready.'));await tab('export').click();
  // Draft download and actual upload round-trip; restore deliberately invalidates previous result.
  const ddl=page.waitForEvent('download');await p('save-draft-top').click();const draftPath=await(await ddl).path();

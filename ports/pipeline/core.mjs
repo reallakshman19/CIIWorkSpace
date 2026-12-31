@@ -105,6 +105,12 @@ export function buildPipelineReview(input={}) {
     const grade=parseTable2ARows(profileRaw.table2a);
     if(grade.length<2||grade.some(row=>!Number.isFinite(row.stationValue)||!Number.isFinite(row.elevationValue))) throw new Error('Table 2A requires at least two explicit finite grade station/elevation rows');
   }else extraWarnings=validateLegacy(table1Text,table2Text,table3Text);
+  // CAD sheet metadata is retained per source sheet, in both legacy and
+  // profile routes. Never authorize native export from a contradicted or
+  // automatically joined route just because engineering properties are set.
+  const routeSheets=new Map();
+  for(const p of t1)if(p.sheetMeta)routeSheets.set(p.sheetIndex,p.sheetMeta);
+  for(const [sheet,meta] of routeSheets)for(const issue of meta.issues||[])extraWarnings.push({...issue,message:`Sheet ${sheet+1}: ${issue.message}`});
   if(t1.some(p=>[p.x,p.y,p.z,p.globalX,p.globalY,p.globalZ].some(v=>!Number.isFinite(v)))) throw Error('Nonfinite Table 1 coordinates');
   if(t1.some(p=>p.originalAngleDeg!==undefined && Math.abs(((p.angleDeg-p.originalAngleDeg+540)%360)-180)>0.1 && !p.sheetMeta)) extraWarnings.push({code:'PORT_SHEET_TRANSFORM_REVIEW_HOLD',message:'Declared sheet angle differs from continuity-derived transform by more than 0.1°; review source match-line geometry before export.'});
   if(t1.some(p=>!p.sheetMeta&&[p.originX,p.originY,p.originZ].some((v,i)=>Math.abs(v-[t1[0].originX,t1[0].originY,t1[0].originZ][i])>0.001)))extraWarnings.push({code:'PORT_SHEET_ORIGIN_REVIEW_HOLD',message:'Explicit Table 1 origins disagree with the single origin authority. Review the match-line transforms before export.'});
@@ -139,7 +145,7 @@ export function buildPipelineReview(input={}) {
     output.orchestration?.ready===true && output.inputXmlDocumentPlan?.ready===true &&
     typeof output.xmlText==='string' && /<PIPINGELEMENT\b/.test(output.xmlText);
   if(!input.sourceReference && !input.configurationDraft) allWarnings.push({code:'PORT_ENGINEERING_AUTHORITY_HOLD',message:'Engineering source reference required before export.'});
-  const localBlockers=allWarnings.filter(w=>/OUTSIDE_ROUTE_HOLD|GRADE_COVERAGE_HOLD|ENGINEERING_AUTHORITY_HOLD|MARKER_STATION_CONFLICT_HOLD|SHEET_TRANSFORM_REVIEW_HOLD|SHEET_ORIGIN_REVIEW_HOLD|NUMERIC_AUTHORITY_HOLD|grade_profile_extrapolated|table3_h_clamped/.test(w.code||''));
+  const localBlockers=allWarnings.filter(w=>/OUTSIDE_ROUTE_HOLD|GRADE_COVERAGE_HOLD|ENGINEERING_AUTHORITY_HOLD|MARKER_STATION_CONFLICT_HOLD|SHEET_TRANSFORM_REVIEW_HOLD|SHEET_ORIGIN_REVIEW_HOLD|ROUTE_LENGTH_REVIEW_HOLD|ROUTE_SHEET_REVIEW_HOLD|ROUTE_PLANE_REVIEW_HOLD|NUMERIC_AUTHORITY_HOLD|grade_profile_extrapolated|table3_h_clamped/.test(w.code||''));
   const exportAllowed=sourceApproved && blockers.length===0 && localBlockers.length===0;
   const result={output, warnings:allWarnings, blockers, localBlockers, exportAllowed, profileIssues:configured.issues, scopedProfile:configured.profile, sourceInput:{...sourceInput,engineeringExtraJson:input.engineeringExtraJson??null, listSourceEvidence:listBound?list:null,ocrSourceEvidence:ocrBound?ocr:null,catalogueWitness:input.catalogueWitness||null,scopedProfile:configured.profile,scopedProfileKey:profileKey(configured.profile)}};
   return result;
@@ -169,7 +175,7 @@ export function reviewArtifacts(review){
 
 export function reviewEvidence(review){
   return {schema:'CiiWorkbench.PipelineReview.v1',sourceRevision:SOURCE_REVISION,authority:'REVIEW_ONLY',
-    input:review.sourceInput, sourceDiagnostics:review.output.diagnostics, engineeringBlockers:review.blockers,
+    input:review.sourceInput, table1RouteSheets:(review.output.sheets||[]).filter(s=>s.meta).map(s=>({...s,coordinateSourceRows:review.output.table1Points.slice(s.startIndex,s.endIndex+1).map(p=>({lineIndex:p.lineIndex,rawLine:p.rawLine,x:p.x,y:p.y,z:p.z}))})), sourceDiagnostics:review.output.diagnostics, engineeringBlockers:review.blockers,
     localBlockers:review.localBlockers,warnings:review.warnings,exportAllowed:review.exportAllowed,
     coordinateRows:review.output.coordinateRows, inputXmlCoordinateRows:review.output.inputXmlCoordinateRows,
     sourceDocumentPlan:review.output.inputXmlDocumentPlan,reviewEnvelope:adaptReview('pipeline',review,{profile:review.scopedProfile})};
