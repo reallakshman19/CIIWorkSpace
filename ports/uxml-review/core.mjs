@@ -1,5 +1,6 @@
 // Independent UXML compare/transfer model. Never invoke CII writers or alter loaded originals.
 import {parsePsi116Structure} from '../../vendor/converters/vendor/UxmlPsi116SchemaMapper.js';
+import {supportLawAdmission} from './engineering.mjs';
 import {fitProperRigidAnchors} from '../../vendor/method-c/cii-workspace-method-c-rigid-fit.js';
 const enc=new TextEncoder(), dec=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
 export const sha=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',typeof text==='string'?enc.encode(text):text)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -98,9 +99,9 @@ export async function discover(bytes,name='model.uxml'){
  if(unit!=='MM')warnings.push('No explicit MM coordinate authority; spatial registration held');
  return {name,text,sha:await sha(bytes),native,pristine,canonicalModel,nativeSource,priorTransfer,duplicateObjectIds,unit,objects,types,warnings};
 }
-export function typeRule(a,b,source,target){
- if(!a.types.has(source)||!b.types.has(target))throw Error('Unknown collection');
- return {source,target,id:JSON.stringify([source,target]),cardinality:'1:1',authority:'EXPLICIT_SCHEMA_REVIEW'};
+export function typeRule(a,b,source,target,cardinality='1:1'){
+ if(!a.types.has(source)||!b.types.has(target))throw Error('Unknown collection');if(!['1:1','1:N REVIEW','N:1 REVIEW'].includes(cardinality))throw Error('Unsupported mapping cardinality');
+ return {source,target,id:JSON.stringify([source,target]),cardinality,authority:'EXPLICIT_SCHEMA_REVIEW'};
 }
 export function objectPair(a,b,rule,source,target,prior=[]){
  const x=a.objects.get(source),y=b.objects.get(target);
@@ -150,8 +151,9 @@ export function preview(a,b,rules,pairs,fields,direction='A→B'){
    if(targets.has(key))throw Error('Duplicate target field; resolve mapping conflict');targets.add(key);
    // No generic engineering writer. Only exact same canonical component descriptive name in source-independent UXML.
    const write=!!(s&&t&&s.type==='string'&&t.type==='string'&&fp==='/name'&&tp==='/name'&&x.collection==='Components'&&y.collection==='Components'&&x.semantic===y.semantic&&x.canonical&&y.canonical&&(reverse?b:a).canonicalModel&&(reverse?a:b).canonicalModel&&!(reverse?a:b).priorTransfer&&!(reverse?b:a).duplicateObjectIds.has(JSON.stringify([x.collection,x.id]))&&!(reverse?a:b).duplicateObjectIds.has(JSON.stringify([y.collection,y.id])));
-   const status=!s||!t?'MISSING_FIELD':s.arrayPath||t.arrayPath?'ORDINAL_ARRAY_REVIEW_ONLY':compareScalar(s,t)?'EQUAL':write?'METADATA_COPY_REVIEW':'REVIEW_ONLY';
-   rows.push({id:key,source:x.key,target:y.key,sourceId:x.id,targetId:y.id,sourcePath:fp,targetPath:tp,before:t?.value,proposed:s?.value,beforeToken:t?.lexeme,proposedToken:s?.lexeme,sourceLayer:s?.layer,targetLayer:t?.layer,sourceType:s?.type,targetType:t?.type,status});
+   const law=fp.startsWith('/restraint/')?supportLawAdmission(reverse?b:a,reverse?a:b,x,y,fp,tp,s,t):null;
+   const status=rule.cardinality!=='1:1'?'CARDINALITY_REVIEW_ONLY':!s||!t?'MISSING_FIELD':s.arrayPath||t.arrayPath?'ORDINAL_ARRAY_REVIEW_ONLY':compareScalar(s,t)?'EQUAL':write?'METADATA_COPY_REVIEW':law?.ok?'SUPPORT_LAW_COPY_REVIEW':'REVIEW_ONLY';
+   rows.push({id:key,source:x.key,target:y.key,sourceId:x.id,targetId:y.id,sourcePath:fp,targetPath:tp,before:t?.value,proposed:s?.value,beforeToken:t?.lexeme,proposedToken:s?.lexeme,sourceLayer:s?.layer,targetLayer:t?.layer,sourceType:s?.type,targetType:t?.type,status,reason:law?.reason??null});
   }
  }
  return {schema:'CIIWorkSpace.UxmlMapping/1',aSha:a.sha,bSha:b.sha,direction,rows,authority:'UXML_REVIEW_ONLY'};
@@ -162,17 +164,17 @@ export async function exportCopy(a,b,rules,pairs,fields,direction,selected){
  if(aa.sha!==a.sha||bb.sha!==b.sha)throw Error('Input revision changed');
  const ledger=preview(aa,bb,rules,pairs,fields,direction),target=direction==='A→B'?bb:aa;
  const selection=new Set(selected),rows=ledger.rows.filter(r=>selection.has(r.id));
- if(new Set(selected).size!==selected.length||rows.length!==selected.length||rows.some(r=>r.status!=='METADATA_COPY_REVIEW'&&r.status!=='EQUAL'))throw Error('Selection contains held or stale field');
- const edits=new Map();for(const r of rows.filter(r=>r.status==='METADATA_COPY_REVIEW')){
+ if(new Set(selected).size!==selected.length||rows.length!==selected.length||rows.some(r=>!['METADATA_COPY_REVIEW','SUPPORT_LAW_COPY_REVIEW','EQUAL'].includes(r.status)))throw Error('Selection contains held or stale field');
+ const edits=new Map();for(const r of rows.filter(r=>['METADATA_COPY_REVIEW','SUPPORT_LAW_COPY_REVIEW'].includes(r.status))){
   const o=target.objects.get(r.target),f=o.fields.get(r.targetPath);
-  if(!edits.has(o.key))edits.set(o.key,{o,edits:[]});edits.get(o.key).edits.push({start:f.start,end:f.end,text:JSON.stringify(r.proposed).replaceAll('&','\\u0026')});
+  if(!edits.has(o.key))edits.set(o.key,{o,edits:[]});edits.get(o.key).edits.push({start:f.start,end:f.end,text:r.status==='SUPPORT_LAW_COPY_REVIEW'?r.proposedToken:JSON.stringify(r.proposed).replaceAll('&','\\u0026')});
  }
  const patches=[];let marker=null;for(const {o,edits:es} of edits.values()){
   let raw=o.json;for(const e of es.sort((a,b)=>b.start-a.start))raw=raw.slice(0,e.start)+e.text+raw.slice(e.end);
   const attr=raw.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');
   patches.push({start:o.start,end:o.end,before:target.text.slice(o.start,o.end),after:'<Item data="'+attr+'"/>'});
  }
- if(patches.length&&target.nativeSource){
+ if(patches.length&&(target.nativeSource||rows.some(r=>r.status==='SUPPORT_LAW_COPY_REVIEW'))){
   const header=[...target.objects.values()].find(o=>o.collection==='Header'&&o.json);
   if(!header||!/^<Header\s+data="[^"]*"\s*\/>$/.test(target.text.slice(header.start,header.end)))throw Error('Source-backed header cannot retain review marker safely');
   // Do not replace existing origin markers: append a dedicated transfer receipt, hold all regeneration.
@@ -183,21 +185,21 @@ export async function exportCopy(a,b,rules,pairs,fields,direction,selected){
   patches.push({start:header.start,end:header.end,before:target.text.slice(header.start,header.end),after:'<Header data="'+attr+'"/>'});
  }
  let text=target.text;for(const p of patches.sort((a,b)=>b.start-a.start))text=text.slice(0,p.start)+p.after+text.slice(p.end);
- const post=await discover(text,target.name),modified=new Set(rows.filter(r=>r.status==='METADATA_COPY_REVIEW').map(r=>r.target)),changes=new Map(rows.filter(r=>r.status==='METADATA_COPY_REVIEW').map(r=>[JSON.stringify([r.target,r.targetPath]),r]));
+ const post=await discover(text,target.name),modified=new Set(rows.filter(r=>['METADATA_COPY_REVIEW','SUPPORT_LAW_COPY_REVIEW'].includes(r.status)).map(r=>r.target)),changes=new Map(rows.filter(r=>['METADATA_COPY_REVIEW','SUPPORT_LAW_COPY_REVIEW'].includes(r.status)).map(r=>[JSON.stringify([r.target,r.targetPath]),r]));
  if(post.objects.size!==target.objects.size)throw Error('Postimage object inventory mismatch');
  for(const [key,old] of target.objects){const n=post.objects.get(key);if(!n||n.typeKey!==old.typeKey||n.fields.size!==old.fields.size+(marker&&old.collection==='Header'?3:0))throw Error('Postimage schema drift');if(marker&&old.collection==='Header'&&!equal(n.value.uxmlTransferReview,marker))throw Error('Review marker lost');
-  for(const [path,f] of old.fields){const q=n.fields.get(path),r=changes.get(JSON.stringify([key,path]));if(!q||(r?q.value!==r.proposed:q.lexeme!==f.lexeme))throw Error('Unexpected postimage field change');}
+  for(const [path,f] of old.fields){const q=n.fields.get(path),r=changes.get(JSON.stringify([key,path]));if(!q||(r?(q.type==='number'?q.lexeme!==r.proposedToken:q.value!==r.proposed):q.lexeme!==f.lexeme))throw Error('Unexpected postimage field change');}
  }
  return {text,original:target.text,receipt:{...ledger,rows,postSha:post.sha,originalSha:target.sha,modifiedObjects:modified.size,reviewMarker:marker,engineeringAuthority:'NOT_EVALUATED'}};
 }
 
 export function schemaTemplate(a,b,rules,fields){
- return {schema:'CIIWorkSpace.UxmlSchemaTemplate/1',sourceTypes:[...a.types.keys()],targetTypes:[...b.types.keys()],rules:rules.map(r=>({source:r.source,target:r.target})),fields:fields.map(f=>({rule:f.rule,source:f.source,target:f.target})),authority:'SUGGESTIONS_ONLY'};
+ return {schema:'CIIWorkSpace.UxmlSchemaTemplate/1',sourceTypes:[...a.types.keys()],targetTypes:[...b.types.keys()],rules:rules.map(r=>({source:r.source,target:r.target,cardinality:r.cardinality})),fields:fields.map(f=>({rule:f.rule,source:f.source,target:f.target})),authority:'SUGGESTIONS_ONLY'};
 }
 export function importSchemaTemplate(a,b,template){
  if(template?.schema!=='CIIWorkSpace.UxmlSchemaTemplate/1'||!Array.isArray(template.rules)||!Array.isArray(template.fields))throw Error('Invalid schema template');
  const rules=[],fields=[],warnings=[];
- for(const t of template.rules){try{const r=typeRule(a,b,t.source,t.target);if(rules.some(x=>x.source===r.source||x.target===r.target))throw Error('Type conflict');rules.push(r)}catch(e){warnings.push(e.message)}}
+ for(const t of template.rules){try{const r=typeRule(a,b,t.source,t.target,t.cardinality??'1:1');if(rules.some(x=>x.id===r.id||(x.source===r.source&&!(x.cardinality==='1:N REVIEW'&&r.cardinality==='1:N REVIEW'))||(x.target===r.target&&!(x.cardinality==='N:1 REVIEW'&&r.cardinality==='N:1 REVIEW'))))throw Error('Type conflict');rules.push(r)}catch(e){warnings.push(e.message)}}
  for(const f of template.fields){try{const r=rules.find(x=>x.id===f.rule);if(!r)throw Error('Missing type rule');const z=fieldRule(a,b,r,f.source,f.target);if(fields.some(x=>x.rule===z.rule&&(x.source===z.source||x.target===z.target)))throw Error('Field conflict');fields.push(z)}catch(e){warnings.push(e.message)}}
  return {rules,fields,warnings,authority:'SUGGESTIONS_ONLY'};
 }

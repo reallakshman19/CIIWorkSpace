@@ -1,0 +1,46 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {discover,typeRule,objectPair,fieldRule,preview,exportCopy} from '../ports/uxml-review/core.mjs';
+import {toUxmlXml} from '../vendor/converters/converters/uxml-cii/uxml-writer.js';
+import {axesBlock} from '../vendor/converters/vendor/uxml-axes/uxml-axes.mjs';
+import {convertRoute,fromUxmlXml} from '../ports/converters/core.mjs';
+function graph(prefix,friction,overrides={}){
+ const id=x=>prefix+x;
+ const doc={header:{axes:axesBlock('AUTHORED_TEST','+Z')},units:{coordinates:'MM',length:'MM',gap:'MM',stiffness:'N/MM'},components:[{id:id('P'),type:'PIPE',anchorIds:[id('A'),id('B')],segmentIds:[id('S')]},{id:id('C'),type:'SUPPORT',anchorIds:[id('R')],supportId:id('REST')}],anchors:[{id:id('A'),componentId:id('P'),point:{x:0,y:0,z:0}},{id:id('B'),componentId:id('P'),point:{x:1000,y:0,z:0}},{id:id('R'),componentId:id('C'),point:{x:500,y:0,z:0}}],segments:[{id:id('S'),componentId:id('P'),type:'PIPE_AXIS',startAnchorId:id('A'),endAnchorId:id('B')}],supports:[{id:id('REST'),componentId:id('C'),supportAnchorId:id('R'),supportKind:'REST',hostCandidates:[{componentId:id('P'),segmentId:id('S'),confidence:'EXPLICIT_ENGINEERING',distanceMm:0,stationMm:500}],restraint:{kind:'REST',frame:'GLOBAL',direction:'Z',unilateral:true,gap:prefix==='A'?4:2,stiffness:prefix==='A'?800:1000,frictionCoefficient:friction}}]};
+ overrides.change?.(doc);return doc;
+}
+async function prepare(a,b){
+ const A=await discover(toUxmlXml(a)),B=await discover(toUxmlXml(b)),x=[...A.types.values()].find(t=>t.collection==='Supports'),y=[...B.types.values()].find(t=>t.collection==='Supports'),r=typeRule(A,B,x.key,y.key),p=objectPair(A,B,r,x.objects[0],y.objects[0]);
+ const fields=['frictionCoefficient','gap','stiffness'].map(k=>fieldRule(A,B,r,'/restraint/'+k,'/restraint/'+k));return {A,B,r,p,fields};
+}
+test('Authored three-field single REST transfer: reviewed UXML only, exact unaffected graph and original',async()=>{
+ const {A,B,r,p,fields}=await prepare(graph('A',.3),graph('B',0));for(const direction of ['A→B','B→A']){
+  const l=preview(A,B,[r],[p],fields,direction);assert.ok(l.rows.every(x=>x.status==='SUPPORT_LAW_COPY_REVIEW'));
+  const out=await exportCopy(A,B,[r],[p],fields,direction,l.rows.map(x=>x.id)),target=direction==='A→B'?B:A,src=direction==='A→B'?A:B;
+  const before=fromUxmlXml(target.text,{now:'2026-01-01T00:00:00Z'}),source=fromUxmlXml(src.text,{now:'2026-01-01T00:00:00Z'}),post=fromUxmlXml(out.text,{now:'2026-01-01T00:00:00Z'});
+  before.supports[0].restraint=source.supports[0].restraint;before.header.uxmlTransferReview=out.receipt.reviewMarker;assert.deepEqual(post,before);assert.equal(out.original,target.text);
+  for(const targetVersion of [11,14])assert.ok((await convertRoute('uxml-to-cii',out.text,'copy.uxml',{targetVersion,historyAction:'projection'})).blocked);
+  assert.ok((await convertRoute('uxml-to-xml',out.text,'copy.uxml',{xmlMode:'projection'})).blocked);
+ }
+});
+test('Support-law admission falsifiers: missing axes, compound/coupled, bad station, unqualified host, duplicate support, native provenance',async()=>{
+ const checks=[
+  d=>delete d.header.axes,d=>d.supports[0].restraint.additionalRestraints=[{kind:'GUIDE'}],d=>d.supports[0].restraint.cnode=1,d=>d.supports[0].hostCandidates[0].stationMm=600,d=>d.supports[0].hostCandidates[0].confidence='TOPOLOGY_INFERRED',d=>d.supports.push({...d.supports[0],id:'duplicate'}),d=>d.sources=[{id:'native'}],d=>d.supports[0].restraint.direction='Y',d=>d.supports[0].restraint.frictionCoefficient=-1
+ ];
+ for(const change of checks)for(const side of ['A','B']){
+  const {A,B,r,p,fields}=await prepare(graph('A',.3,side==='A'?{change}:{}),graph('B',0,side==='B'?{change}:{}));
+  const l=preview(A,B,[r],[p],fields);assert.equal(l.rows[0].status,'REVIEW_ONLY');await assert.rejects(exportCopy(A,B,[r],[p],fields,'A→B',[l.rows[0].id]),/held or stale/);
+ }
+});
+test('Gap and finite stiffness units explicit; zero stiffness transition held, unrelated friction remains eligible',async()=>{
+ const {A,B,r,p,fields}=await prepare(graph('A',.3),graph('B',0,{change:d=>{delete d.units.gap;d.supports[0].restraint.stiffness=0;}}));
+ const l=preview(A,B,[r],[p],fields);assert.deepEqual(l.rows.map(x=>x.status),['SUPPORT_LAW_COPY_REVIEW','REVIEW_ONLY','REVIEW_ONLY']);
+ await assert.rejects(exportCopy(A,B,[r],[p],fields,'A→B',l.rows.map(x=>x.id)),/held or stale/);
+ const out=await exportCopy(A,B,[r],[p],fields,'A→B',[l.rows[0].id]);assert.equal(fromUxmlXml(out.text).supports[0].restraint.frictionCoefficient,.3);
+});
+test('Multi-endpoint type groups are not engineering or metadata copy authority',async()=>{
+ const {A,B,r,p,fields}=await prepare(graph('A',.3),graph('B',0));
+ const multi=typeRule(A,B,r.source,r.target,'1:N REVIEW'),mp=objectPair(A,B,multi,p.source,p.target);
+ const l=preview(A,B,[multi],[mp],fields);assert.ok(l.rows.every(x=>x.status==='CARDINALITY_REVIEW_ONLY'));
+ await assert.rejects(exportCopy(A,B,[multi],[mp],fields,'A→B',[l.rows[0].id]),/held or stale/);
+});
