@@ -3,12 +3,12 @@
 import {inspectNativeProfile,shaText,parseSections,FAMILIES} from './native-profile.mjs';
 import {FIELD_INDEX,NATIVE_FIELD_BASIS} from './engineering-fields.mjs';
 import {hangerInventory} from './hanger-inventory.mjs';
-import {restraintIndex,reviewRestraints} from './restraint-transfer-review.mjs';
-import {frictionCandidates,frictionNativeScope,frictionAxisReview} from './restraint-transfer-postimage.mjs';
+import {restraintIndex,reviewRestraints,restraintNodeCoexistenceAdmission} from './restraint-transfer-review.mjs';
+import {frictionCandidates,frictionNativeScope,frictionAxisReview,restraintLawCandidates,restraintLawAdmission} from './restraint-transfer-postimage.mjs';
 export const TRANSFER_PROPERTIES=Object.freeze([
  {id:'nodeName',scope:'node',label:'Node name'},
- {id:'nodeAttachments',scope:'node',label:'Raw incident restraint / fitting / hanger evidence'},
- {id:'nodeRestraints',scope:'node',label:'Native restraint fields (review only)'},
+ {id:'nodeAttachments',scope:'node',label:'Node attachments · restraint transfer + raw fitting/hanger evidence'},
+ {id:'nodeRestraints',scope:'node',label:'Native restraint fields · existing slot review'},
  ...Object.keys(FIELD_INDEX).map(id=>({id,scope:'member',label:id.replaceAll('_',' ')})),
  {id:'materialId',scope:'member',label:'Material number (catalogue review)'},
  {id:'lineName',scope:'member',label:'Line label'},
@@ -84,6 +84,7 @@ function candidateMeta(row,source,target,scope,oldNames){
   if((oldNames.get(row.proposed.value)??[]).some(id=>id!==row.target.node))return unavailable('Name already exists on another target node; native name swap not qualified');
   return eligible('name');
  }
+ if(row.property==='nodeAttachments')return unavailable('Raw attachment records are not copied. Review decoded restraint slots and choose qualified changes in section 5.');
  if(!nativeScalarFields.has(row.property))return unavailable('No qualified native writer for this property; proposal evidence only');
  if(!scope.scalar)return unavailable('Member copy requires matching admitted ASCII native V14 and identical unit records');
  if(row.status!=='PROPOSED_REVIEW_ONLY')return unavailable('Member comparison or engineering authority warning; review only');
@@ -218,13 +219,14 @@ async function buildPreview(textA,textB,{sourceSha,targetSha,mappingReceipt,conf
  need(pairs.length*nodesSelected.length+members.length*memberSelected.length<=100000,'Proposal row budget exceeded; select fewer properties or mappings');
  await authorize();const mappingHold=transferMappingHold(mappingReceipt);need(!mappingHold,mappingHold);
  const ea=new Map(a.elements.map(x=>[x.index,x])),eb=new Map(b.elements.map(x=>[x.index,x])),oa=ownersBy(a),ob=ownersBy(b),forward=direction==='A_TO_B',rows=[],warnings=[],wa=nativeWitnessIndex(a,textA,memberSelected),wb=nativeWitnessIndex(b,textB,memberSelected);
- const nativeCopyScope=nodesSelected.includes('nodeRestraints')?frictionNativeScope(a,b,textA,textB):null;
- let restraints=null,restraintWarning=null;if(nodesSelected.includes('nodeRestraints'))try{restraints={a:restraintIndex(a),b:restraintIndex(b)}}catch(e){restraintWarning=e.message;}
+ const wantsRestraints=nodesSelected.some(id=>id==='nodeRestraints'||id==='nodeAttachments');
+ const nativeCopyScope=wantsRestraints?frictionNativeScope(a,b,textA,textB):null;
+ let restraints=null,restraintWarning=null;if(wantsRestraints)try{restraints={a:restraintIndex(a),b:restraintIndex(b)}}catch(e){restraintWarning=e.message;}
  // Project the whole selected batch; a genuine swap is not a new collision.
  const projected=new Map((forward?b:a).nodes.map(n=>[n.id,n.nodeName||null]));
  if(nodesSelected.includes('nodeName'))for(const p of pairs){const src=(forward?nodeA:nodeB).get(forward?p.nodeA:p.nodeB),tgt=(forward?nodeB:nodeA).get(forward?p.nodeB:p.nodeA);if(src.nodeName&&!src.nameConflicts?.length&&!tgt.nameConflicts?.length)projected.set(tgt.id,src.nodeName);}
  const projectedNames=new Map();for(const [id,name]of projected)if(name){if(!projectedNames.has(name))projectedNames.set(name,[]);projectedNames.get(name).push(id)};
- if(reviewAuthority.length!==2||reviewAuthority.some(x=>x!=='VALIDATED_GEOMETRY_REVIEW_ONLY'))warnings.push('One or both prepared revisions have diagnostic-only or unverified validation authority. Proposals remain review-only.');
+ if(reviewAuthority.length!==2||reviewAuthority.some(x=>x!=='VALIDATED_GEOMETRY_REVIEW_ONLY'))warnings.push('One or both prepared revisions have diagnostic-only or unverified validation authority. Review and qualified new-copy operations remain available; no engineering release is implied.');
  if(mappingReceipt.method==='A'&&mappingReceipt.registration?.fullRegistration===false)warnings.push('Only the completed registered component scopes are eligible; all unregistered components remain unassessed.');
  if(a.profile!==b.profile)warnings.push('Different CII dialects: semantic values only; raw pointer/record equivalence is unqualified.');
  for(const p of pairs){const x=nodeA.get(p.nodeA),y=nodeB.get(p.nodeB),src=forward?x:y,tgt=forward?y:x,source={side:forward?'A':'B',node:src.id},target={side:forward?'B':'A',node:tgt.id};
@@ -234,11 +236,34 @@ async function buildPreview(textA,textB,{sourceSha,targetSha,mappingReceipt,conf
    const r=reviewRestraints({sourceModel:forward?a:b,targetModel:forward?b:a,sourceIndex:forward?restraints.a:restraints.b,targetIndex:forward?restraints.b:restraints.a,sourceNode:src.id,targetNode:tgt.id,frameStatus:mappingReceipt.transform?.status??'UNQUALIFIED'});
    const axis=frictionAxisReview(mappingReceipt,p,x,y);
    r.proposed.nativeCopy={eligible:nativeCopyScope.eligible&&axis.eligible,scope:nativeCopyScope,axis};
-   if(!nativeCopyScope.eligible)r.warnings.push('Native friction review copy HOLD: '+nativeCopyScope.reason);
-   if(!axis.eligible)r.warnings.push('Native friction review copy HOLD: '+axis.reason);
+   if(!nativeCopyScope.eligible)r.warnings.push('Native restraint review copy HOLD: '+nativeCopyScope.reason);
+   if(!axis.eligible)r.warnings.push('Native restraint review copy HOLD: '+axis.reason);
+   for(const a of r.proposed.actions.filter(a=>a.status==='CONDITIONAL_EXISTING_SLOT_CHANGE')){const reason=restraintLawAdmission(a.source,a.target,a.changedFields);if(reason)r.warnings.push('Native law admission HOLD: '+reason);}
    rows.push({kind:'NODE_RESTRAINT_REVIEW',property:id,source,target,...r});
   }
-  else {const so=forward?oa:ob,to=forward?ob:oa;rows.push({kind:'NODE_RAW_EVIDENCE',property:id,source,target,before:{owners:to.node.get(tgt.id)??[],hangerAuthority:to.hangerAuthority},proposed:{owners:so.node.get(src.id)??[],hangerAuthority:so.hangerAuthority},status:'UNASSESSED',warnings:['Incident owner witnesses only, not guaranteed node attachment identity. Native pointer rebinding, directions, CNODE and hanger laws require independent qualification.'],basis:'Native raw owner records; no cross-file pointer meaning.',writeAuthority:'NONE'});}
+  else {
+   const so=forward?oa:ob,to=forward?ob:oa,sourceOwners=so.node.get(src.id)??[],targetOwners=to.node.get(tgt.id)??[];
+   const row={kind:'NODE_RAW_EVIDENCE',property:id,source,target,before:{owners:targetOwners,hangerAuthority:to.hangerAuthority},proposed:{owners:sourceOwners,hangerAuthority:so.hangerAuthority},status:'UNASSESSED',warnings:[],basis:'Native raw owner records; no cross-file pointer meaning.',writeAuthority:'NONE'};
+   if(restraints){
+    const r=reviewRestraints({sourceModel:forward?a:b,targetModel:forward?b:a,sourceIndex:forward?restraints.a:restraints.b,targetIndex:forward?restraints.b:restraints.a,sourceNode:src.id,targetNode:tgt.id,frameStatus:mappingReceipt.transform?.status??'UNQUALIFIED'});
+    const axis=frictionAxisReview(mappingReceipt,p,x,y);
+    r.proposed.nativeCopy={eligible:nativeCopyScope.eligible&&axis.eligible,scope:nativeCopyScope,axis};
+    const changes=r.proposed.actions.filter(a=>a.status==='CONDITIONAL_EXISTING_SLOT_CHANGE'),qualified=changes.filter(a=>!restraintLawAdmission(a.source,a.target,a.changedFields)&&r.proposed.nativeCopy.eligible&&(a.changedFields.every(f=>f==='friction')||nativeCopyScope.lawUnits)),held=r.proposed.actions.filter(a=>a.status.startsWith('HOLD')).length+changes.length-qualified.length;
+    const other=sourceOwners.filter(o=>!['RESTRANT','NODENAME'].includes(o.family));
+    row.before.restraintReview=r.before;row.proposed.restraintReview=r.proposed;
+    row.before.value=r.before.value;row.proposed.value=r.proposed.value;
+    if(qualified.length)row.status='RESTRAINT_CHANGE_REVIEW';
+    else if(other.some(o=>o.family==='HANGER'))row.status='UNASSESSED';
+    else if(held)row.status='RESTRAINT_HOLD';
+    else if(r.proposed.actions.length)row.status='RESTRAINT_TERMS_EQUAL';
+    else if(!other.length)row.status='NO_SOURCE_RESTRAINT';
+    row.warnings.push(...r.warnings);
+    if(changes.length>qualified.length)row.warnings.push(...changes.filter(a=>!qualified.includes(a)).map(a=>restraintLawAdmission(a.source,a.target,a.changedFields)??(!axis.eligible?axis.reason:!nativeCopyScope.eligible?nativeCopyScope.reason:'Gap/stiffness requires a qualified SI(mm) native units record.')));
+    if(qualified.length)row.warnings.push('Existing slot change available below; select exact law fields and verify global +Y before generating a CII review copy.');
+   }else row.warnings.push('Native restraint decode unavailable: '+restraintWarning);
+   row.warnings.push('Other incident fitting, hanger, name, and pointer evidence remains separately review-only; no generic pointer rebinding or inferred deletion.');
+   rows.push(row);
+  }
  }
  for(const m of members){const x=ea.get(m.elementA),y=eb.get(m.elementB),src=forward?x:y,tgt=forward?y:x,source={side:forward?'A':'B',element:src.index,nodes:[src.from,src.to]},target={side:forward?'B':'A',element:tgt.index,nodes:[tgt.from,tgt.to]},so=forward?oa:ob,to=forward?ob:oa,sw=so.element.get(src.index)??[],tw=to.element.get(tgt.index)??[],geomWarnings=[];
   if(Math.abs(m.lengthA-m.lengthB)>1)geomWarnings.push('Mapped member centerline lengths differ by '+Math.abs(m.lengthA-m.lengthB).toFixed(3)+' mm.');
@@ -274,10 +299,10 @@ async function buildCombinedPostimage(a,b,preview,{previewSha,selectedRows=[],se
  const selected=selectedRows.map(i=>{need(candidates.has(i),'Selected property has no qualified native writer');return preview.rows[i]});
  const names=selected.filter(r=>r.property==='nodeName'),members=selected.filter(r=>r.kind==='MEMBER_PROPERTY');
  need(names.length<=5000,'Maximum 5,000 names per reviewed copy');
- let output=original,frictionChanges=[],memberChanges=[],nameChanges=[],nameFields=0,nameUndo=null;
+ let output=original,frictionChanges=[],restraintLawChanges=[],memberChanges=[],nameChanges=[],nameFields=0,nameUndo=null;
  if(selectedPairs.length){
   const friction=await buildFrictionPostimage(a,b,preview,{previewSha,selectedPairs,commonGlobalAxesReviewed,acknowledged});
-  output=friction.output_text;frictionChanges=friction.changes;
+  output=friction.output_text;frictionChanges=friction.changes.filter(x=>!x.property||x.property==='friction');restraintLawChanges=friction.changes.filter(x=>x.property&&x.property!=='friction');
  }
  if(members.length){
   const S=inspectNativeProfile(source),T=inspectNativeProfile(output),p=parseSections(output),q=parseSections(source),edits=[];
@@ -358,9 +383,9 @@ async function buildCombinedPostimage(a,b,preview,{previewSha,selectedRows=[],se
  let restored=output;
  if(nameUndo){const p=parseSections(restored);if(nameUndo.insertedLines.length){const removed=p.lines.splice(nameUndo.insertionLine-1,nameUndo.insertedLines.length);need(same(removed,nameUndo.insertedLines),'Name undo insertion witness mismatch');}for(const e of nameUndo.changedLines){need(p.lines[e.line-1]===e.newLine,'Name undo line mismatch');p.lines[e.line-1]=e.oldLine;}restored=p.lines.join(p.eol);}
  if(memberChanges.length){const p=parseSections(restored);for(const e of memberChanges){const row=p.lines[e.row-1];need(row.slice(e.start,e.end)===e.newToken,'Member undo token mismatch');p.lines[e.row-1]=row.slice(0,e.start)+e.oldToken+row.slice(e.end);}restored=p.lines.join(p.eol);}
- for(const e of frictionChanges){need(restored.slice(e.byteOffset,e.byteOffset+13)===e.newToken,'Friction undo token mismatch');restored=restored.slice(0,e.byteOffset)+e.oldToken+restored.slice(e.byteOffset+13);}
+ for(const e of [...frictionChanges,...restraintLawChanges]){need(restored.slice(e.byteOffset,e.byteOffset+13)===e.newToken,'Friction undo token mismatch');restored=restored.slice(0,e.byteOffset)+e.oldToken+restored.slice(e.byteOffset+13);}
  need(restored===original,'Combined review copy inverse not byte-exact');
- const receipt={schema:'cii-reviewed-transfer-copy-v1',status:'REVIEW_COPY_ONLY',write_authority:'NEW_COPY_ONLY_NOT_ENGINEERING_RELEASE',sourceSha:preview.fromSha,targetSha:preview.toSha,previewSha,mappingReceiptSha:preview.mappingReceiptSha,previewIssueId:preview.previewIssueId,direction:preview.direction,nameChanges,nameFields,memberChanges,frictionChanges,nameUndo,selectedLedgerRows:selectedRows,remainingLedgerRows:preview.rows.length-selected.length-selectedPairs.length,postSha256:await shaText(output),undoSha256:await shaText(restored),originalSha256:await shaText(original),originalUnchanged:true,output_text:output};
+ const receipt={schema:'cii-reviewed-transfer-copy-v1',status:'REVIEW_COPY_ONLY',write_authority:'NEW_COPY_ONLY_NOT_ENGINEERING_RELEASE',sourceSha:preview.fromSha,targetSha:preview.toSha,previewSha,mappingReceiptSha:preview.mappingReceiptSha,previewIssueId:preview.previewIssueId,direction:preview.direction,nameChanges,nameFields,memberChanges,frictionChanges,restraintLawChanges,nameUndo,selectedLedgerRows:selectedRows,remainingLedgerRows:preview.rows.length-selected.length-selectedPairs.length,postSha256:await shaText(output),undoSha256:await shaText(restored),originalSha256:await shaText(original),originalUnchanged:true,output_text:output};
  return {...receipt,receiptSha256:await shaText(JSON.stringify(receipt))};
 }
 
@@ -369,41 +394,46 @@ async function buildCombinedPostimage(a,b,preview,{previewSha,selectedRows=[],se
 async function buildFrictionPostimage(a,b,preview,{previewSha,selectedPairs,commonGlobalAxesReviewed,acknowledged}={}){
  need(preview?.receiptSha256===previewSha&&preview?.write_authority==='NONE','Exact current reviewed preview required');
  need(commonGlobalAxesReviewed===true&&acknowledged===true,'Explicit physical mapping and common global +Y direction review required');
- need(Array.isArray(selectedPairs)&&selectedPairs.length>0&&selectedPairs.length<=60000,'Select at least one explicitly reviewed friction pair');
+ need(Array.isArray(selectedPairs)&&selectedPairs.length>0&&selectedPairs.length<=60000,'Select at least one explicitly reviewed restraint pair');
  const forward=preview.direction==='A_TO_B',source=forward?a:b,target=forward?b:a;
  need(await shaText(source)===preview.fromSha&&await shaText(target)===preview.toSha,'Stale source/target revision');
  const S=inspectNativeProfile(source),T=inspectNativeProfile(target);
  const scope=frictionNativeScope(S,T,source,target);need(scope.eligible,scope.reason);
  const section=parseSections(target);
- const si=restraintIndex(S),ti=restraintIndex(T),candidates=new Map(frictionCandidates(preview).map(x=>[key(x.sourceNode,x.targetNode),x]));
+ const si=restraintIndex(S),ti=restraintIndex(T),candidates=new Map(restraintLawCandidates(preview).map(x=>[key(x.sourceNode,x.targetNode),x]));
  const usedSource=new Set(),usedTarget=new Set(),changes=[],offsets=new Map();let cursor=0;
  const header=section.headers.get('RESTRANT');need(Number.isInteger(header),'Missing restraint section');
  for(let line=0;line<section.lines.length;line++){offsets.set(line,cursor);cursor+=section.lines[line].length+section.eol.length;}
  for(const p of selectedPairs){
   need(typeof p?.sourceNode==='string'&&typeof p?.targetNode==='string'&&p.confirmed===true&&!usedSource.has(p.sourceNode)&&!usedTarget.has(p.targetNode),'Duplicate or unreviewed selection');
-  const c=candidates.get(key(p.sourceNode,p.targetNode));need(c,'Selection outside qualified friction-only scope (native profile, signed-axis or mapping HOLD)');
-  const s=(si.get(c.sourceNode)??[]).filter(x=>x.type===14),t=(ti.get(c.targetNode)??[]).filter(x=>x.type===14);
+  const c=candidates.get(key(p.sourceNode,p.targetNode));need(c,'Selection outside qualified existing restraint scope (native profile, signed-axis or mapping HOLD)');
+  const fields=p.fields??['friction'];need(Array.isArray(fields)&&same(fields,c.fields.map(f=>f.property)),'Explicit reviewed restraint law fields must exactly match the current candidate');
+  const sourceSlots=si.get(c.sourceNode)??[],targetSlots=ti.get(c.targetNode)??[],coexistence=restraintNodeCoexistenceAdmission(si,ti,c.sourceNode,c.targetNode);need(!coexistence,coexistence);
+  const s=sourceSlots.filter(x=>x.type===14),t=targetSlots.filter(x=>x.type===14);
   need(s.length===1&&t.length===1,'Ambiguous restraint slot');const x=s[0],y=t[0];
-  need(x.cnode===null&&y.cnode===null&&same(x.cos,[0,1,0])&&same(y.cos,[0,1,0])&&x.incidentOwner&&y.incidentOwner&&x.ownerElements.length===1&&y.ownerElements.length===1&&x.physical&&y.physical&&x.stiffness===y.stiffness&&x.gap===y.gap&&x.friction===c.to&&y.friction===c.from&&x.friction>=0&&y.friction>=0&&x.friction!==y.friction&&y.pointer===c.pointer&&y.slot===c.slot,'Native slot no longer matches exact reviewed friction evidence');
-  const line=header+1+(y.pointer-1)*24+(y.slot-1)*4,start=2+13*4,before=section.lines[line];
-  need(before===y.rawRows[0]&&before.slice(start,start+13)===y.rawFields[4]&&x.rawFields[4].length===13,'Native fixed-field witness mismatch');
-  const offset=offsets.get(line)+start;
-  changes.push({sourceNode:c.sourceNode,targetNode:c.targetNode,pointer:y.pointer,slot:y.slot,line:line+1,byteOffset:offset,oldToken:y.rawFields[4],newToken:x.rawFields[4],from:y.friction,to:x.friction});
+  const admission=restraintLawAdmission(x,y,fields);need(!admission,admission);need(fields.every(f=>f==='friction')||scope.lawUnits,'Gap/stiffness requires a qualified SI(mm) native units record');
+  need(y.pointer===c.pointer&&y.slot===c.slot&&['stiffness','gap','friction'].every(f=>fields.includes(f)===(x[f]!==y[f])),'Native slot no longer matches exact reviewed law evidence');
+  const line=header+1+(y.pointer-1)*24+(y.slot-1)*4,before=section.lines[line];need(before===y.rawRows[0],'Native fixed-field witness mismatch');
+  for(const f of c.fields){
+   const start=2+13*f.index;
+   need(x[f.property]===f.to&&y[f.property]===f.from&&before.slice(start,start+13)===y.rawFields[f.index]&&x.rawFields[f.index].length===13,'Native fixed-field witness mismatch');
+   changes.push({sourceNode:c.sourceNode,targetNode:c.targetNode,pointer:y.pointer,slot:y.slot,line:line+1,byteOffset:offsets.get(line)+start,oldToken:y.rawFields[f.index],newToken:x.rawFields[f.index],from:f.from,to:f.to,...(f.property==='friction'?{}:{property:f.property}),});
+  }
   usedSource.add(c.sourceNode);usedTarget.add(c.targetNode);
  }
  changes.sort((x,y)=>x.byteOffset-y.byteOffset);
  let output='',pos=0;for(const x of changes){need(x.byteOffset>=pos&&target.slice(x.byteOffset,x.byteOffset+13)===x.oldToken,'Overlapping/stale edit');output+=target.slice(pos,x.byteOffset)+x.newToken;pos=x.byteOffset+13;}output+=target.slice(pos);
  const Q=inspectNativeProfile(output);need(Q.ok&&Q.geometryOk&&same(Q.counts,T.counts)&&same(Q.elements,T.elements)&&same(Q.nodes,T.nodes)&&same(Q.frames,T.frames)&&same(Q.seeds,T.seeds)&&same(Q.units,T.units),'Postimage structural invariant failed');
- const qi=restraintIndex(Q),bySlot=new Map(changes.map(x=>[key(x.pointer,x.slot),x]));let matched=0;
+ const qi=restraintIndex(Q),bySlot=new Map();for(const x of changes){const k=key(x.pointer,x.slot);if(!bySlot.has(k))bySlot.set(k,[]);bySlot.get(k).push(x);}let matched=0;
  need(qi.size===ti.size,'Restraint inventory changed');
  for(const [node,records] of ti){const after=qi.get(node);need(after?.length===records.length,'Restraint count/identity changed');
   for(let i=0;i<records.length;i++){const r=records[i],q=after[i],c=bySlot.get(key(r.pointer,r.slot));if(!c){need(same(r,q),'Unrelated restraint changed');continue;}
-   const intended=structuredClone(r);intended.friction=c.to;intended.rawFields[4]=c.newToken;const j=2+13*4;intended.rawRows[0]=r.rawRows[0].slice(0,j)+c.newToken+r.rawRows[0].slice(j+13);
-   need(same(intended,q),'Restored restraint slot differs from exact intended postimage');matched++;
+   const intended=structuredClone(r);for(const edit of c){const f=edit.property??'friction',index={stiffness:2,gap:3,friction:4}[f],j=2+13*index;intended[f]=edit.to;intended.rawFields[index]=edit.newToken;intended.rawRows[0]=intended.rawRows[0].slice(0,j)+edit.newToken+intended.rawRows[0].slice(j+13);matched++;}
+   need(same(intended,q),'Restored restraint slot differs from exact intended postimage');
   }
  }
  need(matched===changes.length,'Missing native postimage witness');
  let restored='',prev=0;for(const x of changes){restored+=output.slice(prev,x.byteOffset)+x.oldToken;prev=x.byteOffset+13;}restored+=output.slice(prev);need(restored===target,'Undo not byte-exact');
- const receipt={schema:'cii-friction-transfer-review-copy-v1',status:'REVIEW_COPY_ONLY',write_authority:'NEW_COPY_ONLY_NOT_ENGINEERING_RELEASE',sourceSha:preview.fromSha,targetSha:preview.toSha,previewSha,mappingReceiptSha:preview.mappingReceiptSha,previewIssueId:preview.previewIssueId,direction:preview.direction,changes,suppressed:frictionCandidates(preview).length-changes.length,postSha256:await shaText(output),undoSha256:await shaText(restored),originalUnchanged:true,output_text:output};
+ const receipt={schema:'cii-friction-transfer-review-copy-v1',status:'REVIEW_COPY_ONLY',write_authority:'NEW_COPY_ONLY_NOT_ENGINEERING_RELEASE',sourceSha:preview.fromSha,targetSha:preview.toSha,previewSha,mappingReceiptSha:preview.mappingReceiptSha,previewIssueId:preview.previewIssueId,direction:preview.direction,changes,suppressed:restraintLawCandidates(preview).length-selectedPairs.length,postSha256:await shaText(output),undoSha256:await shaText(restored),originalUnchanged:true,output_text:output};
  return {...receipt,receiptSha256:await shaText(JSON.stringify(receipt))};
 }

@@ -4,13 +4,14 @@ import {once} from 'node:events';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
-import {parseSections} from '../core/native-profile.mjs';
+import {parseSections,inspectNativeProfile,shaText} from '../core/native-profile.mjs';
+import {restraintIndex} from '../core/restraint-transfer-review.mjs';
 const require=createRequire(import.meta.url),{chromium}=require('playwright'),root=fileURLToPath(new URL('..',import.meta.url));
 const server=spawn('python3',['launch_preview.py','--no-open','--port','8142'],{cwd:root,stdio:['ignore','pipe','ignore']});
 let browser;
 try{
  const [chunk]=await once(server.stdout,'data'),url=String(chunk).match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0];assert.ok(url);
- browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+ browser=await chromium.launch({headless:true,args:['--no-sandbox'],...(process.env.CII_CHROMIUM_PATH?{executablePath:process.env.CII_CHROMIUM_PATH}:{})});
  const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(url);
  const wait=async text=>{await page.waitForFunction(t=>document.querySelector('#status')?.textContent.includes(t)||document.querySelector('#status')?.classList.contains('error'),text,{timeout:60000});assert.match(await page.locator('#status').innerText(),new RegExp(text));};
  for(const [side,file] of [['A','S1.CII'],['B','T.CII']]){
@@ -59,6 +60,18 @@ try{
  await page.locator('#trGenerate').click();await wait('Read-only transfer preview');const regenerated=await download('#trJSON');
  assert.notEqual(regenerated.previewIssueId,r.previewIssueId);assert.notEqual(regenerated.receiptSha256,r.receiptSha256);
  assert.ok(await page.locator('#trCopyDownload').isDisabled());assert.ok(await page.locator('#trCopyBuild').isDisabled());assert.equal(await page.locator('#trCopyP0').isChecked(),false);
+ // The screenshot path: selecting only raw node attachments must expose
+ // decoded native fields and a direct review-copy download, not a ledger of
+ // undifferentiated UNASSESSED raw record counts.
+ await page.locator('#trF-nodeName').uncheck();await page.locator('#trF-nodeRestraints').uncheck();
+ await page.locator('#trF-nodeAttachments').check();await page.locator('#trAck').check();await page.locator('#trGenerate').click();await wait('Read-only transfer preview');
+ const attachment=await download('#trJSON');assert.equal(attachment.rows.length,41);assert.equal(attachment.counts.byStatus.RESTRAINT_TERMS_EQUAL,31);assert.equal(attachment.counts.byStatus.RESTRAINT_CHANGE_REVIEW,1);
+ assert.match(await page.locator('#main').innerText(),/RESTRAINT_TERMS_EQUAL/);assert.match(await page.locator('#main').innerText(),/Decoded physical node restraint slots/);
+ await page.locator('#trCopyAll').click();await page.locator('#trCopyAxes').check();await page.locator('#trCopyAck').check();
+ await page.locator('#trCopyBuild').click();await wait('Native CII friction review copy ready');const rawCopy=await download('#trCopyReceipt');
+ assert.equal(rawCopy.output_text,copy.output_text);assert.equal(rawCopy.undoSha256,r.targetSha);
+ await page.locator('#trF-nodeName').check();await page.locator('#trF-nodeRestraints').check();
+ console.log(JSON.stringify({rawAttachmentOnlyRows:41,equal:31,actualNativeEdit:1,post:rawCopy.postSha256,undo:rawCopy.undoSha256}));
  // Whole-member operating fields and nodal names now go through one
  // independently controlled new-copy writer with optional reviewed friction.
  for(const id of ['temperature2','insulation_thickness','fluidDensity','diameter','nodeAttachments'])await page.locator('#trF-'+id).check();
@@ -98,6 +111,61 @@ try{
  assert.equal(denialLedger.rows.length,2);assert.ok(denialLedger.rows.every(row=>!row.nativeTransfer.eligible));assert.match(await badPage.locator('#main').innerText(),/Absolute temperature below/);assert.match(await badPage.locator('#main').innerText(),/Fitting\/rigid\/offset/);
  assert.ok(await badPage.locator('#trNativeAll').isDisabled());assert.ok(await badPage.locator('#trNativeBuild').isDisabled());assert.ok(await badPage.locator('#trNativeDownload').isDisabled());
  await badPage.close();console.log('TR-IR-01/02 actual browser: impossible temperature and tee-owned member both visible in proposal ledger, no native selection/build/download.');
+ // Actual existing-slot law UI: synthetic finite k, gap and friction,
+ // based on unchanged target geometry with exact raw fixed-field edits.
+ const lawSlot=restraintIndex(inspectNativeProfile(beforeText)).get('1000').find(x=>x.type===14);
+ function lawVariant(k,g,mu){const q=parseSections(beforeText),line=q.headers.get('RESTRANT')+1+(lawSlot.pointer-1)*24+(lawSlot.slot-1)*4;for(const [i,v] of [[2,k],[3,g],[4,mu]]){const start=2+13*i;q.lines[line]=q.lines[line].slice(0,start)+String(v).padStart(13,' ')+q.lines[line].slice(start+13);}return q.lines.join(q.eol);}
+ const lawSource=lawVariant(20000,2,'3.000000E-01'),lawTarget=lawVariant(10000,1,'0.000000E+00'),lawPage=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true});lawPage.on('pageerror',e=>errors.push(e.message));await lawPage.goto(url);
+ const lawWait=async text=>{await lawPage.waitForFunction(t=>document.querySelector('#status')?.textContent.includes(t)||document.querySelector('#status')?.classList.contains('error'),text,{timeout:60000});assert.match(await lawPage.locator('#status').innerText(),new RegExp(text))};
+ for(const [side,buffer] of [['A',lawSource],['B',lawTarget]]){await lawPage.locator('#file'+side).setInputFiles({name:side+'.CII',mimeType:'application/octet-stream',buffer:Buffer.from(buffer)});await lawPage.locator('[data-review-scope="prepare:'+side+'"]').waitFor({timeout:60000});await lawWait('Validation complete');await lawPage.locator('#promote').click();await lawPage.locator('#ack').check();await lawPage.locator('#confirmPromote').click();await lawPage.locator('#dialog').waitFor({state:'hidden'});}
+ await lawPage.locator('[data-tab="compare"]').click();await lawPage.locator('#methodC').click();
+ await lawPage.locator('#nodeA').fill('1000');await lawPage.locator('#selectA').click();await lawPage.locator('#nodeB').fill('1000');await lawPage.locator('#selectB').click();await lawPage.locator('#pairConfirm').click();await lawPage.locator('#runC').click();await lawWait('Method C review complete');
+ await lawPage.locator('[data-tab="transfer"]').click();await lawPage.locator('#trMethod').selectOption('C');await lawPage.locator('#trSelectAll').click();await lawPage.locator('#trF-nodeAttachments').check();await lawPage.locator('#trAck').check();await lawPage.locator('#trGenerate').click();await lawWait('Read-only transfer preview');
+ assert.match(await lawPage.locator('#main').innerText(),/stiffness: 10000 → 20000/);
+ await lawPage.locator('#trCopyAll').click();await lawPage.locator('#trCopyAxes').check();await lawPage.locator('#trCopyAck').check();await lawPage.locator('#trNativeAck').check();await lawPage.locator('#trNativeBuild').click();await lawWait('Reviewed transfer CII copy ready');
+ const ld=lawPage.waitForEvent('download');await lawPage.locator('#trNativeReceipt').click();const lr=JSON.parse(await fs.readFile(await(await ld).path(),'utf8'));
+ assert.equal(lr.restraintLawChanges.length,2);assert.equal(lr.frictionChanges.length,1);assert.equal(lr.output_text,lawSource);assert.equal(lr.undoSha256,await shaText(lawTarget));
+ const actualDownload=lawPage.waitForEvent('download');await lawPage.locator('#trNativeDownload').click();assert.equal(await fs.readFile(await(await actualDownload).path(),'utf8'),lawSource);
+ console.log(JSON.stringify({existingLawBrowser:'PASS',changedFields:3,post:lr.postSha256,exactUndo:lr.undoSha256}));
+ // Compound target bug witness, using the same real target geometry: an
+ // additional type-14 slot with CNODE 995 must not enter bulk selection.
+ const compoundParts=parseSections(lawTarget),compoundSlot=restraintIndex(inspectNativeProfile(lawTarget)).get('1000').find(x=>x.type===14),compoundAt=compoundParts.headers.get('RESTRANT')+1+(compoundSlot.pointer-1)*24+8;
+ assert.equal(Number(compoundParts.lines[compoundAt].slice(2,15)),0);const compoundRows=compoundSlot.rawRows.slice();compoundRows[0]=compoundRows[0].slice(0,67)+'995'.padStart(13,' ')+compoundRows[0].slice(80);compoundParts.lines.splice(compoundAt,4,...compoundRows);
+ const compoundTarget=compoundParts.lines.join(compoundParts.eol),cleanParts=parseSections(lawSource),cleanSlot=restraintIndex(inspectNativeProfile(lawSource)).get('1115').find(x=>x.type===14),cleanLine=cleanParts.headers.get('RESTRANT')+1+(cleanSlot.pointer-1)*24+(cleanSlot.slot-1)*4;
+ cleanParts.lines[cleanLine]=cleanParts.lines[cleanLine].slice(0,54)+'3.000000E-01'.padStart(13,' ')+cleanParts.lines[cleanLine].slice(67);const compoundSource=cleanParts.lines.join(cleanParts.eol);
+ const variantFor=(type,cos)=>{
+  const p=parseSections(lawTarget),rows=(type===1?restraintIndex(inspectNativeProfile(sourceTextForAnchor)).get('5229').find(x=>x.type===1):compoundSlot).rawRows.slice();
+  const replace=(row,i,v)=>row.slice(0,2+13*i)+String(v).padStart(13,' ')+row.slice(15+13*i);
+  rows[0]=replace(replace(rows[0],0,1000),1,type);for(let i=0;i<3;i++)rows[1]=replace(rows[1],i,cos[i]);p.lines.splice(compoundAt,4,...rows);return p.lines.join(p.eol);
+ };
+ const sourceTextForAnchor=await fs.readFile(root+'/benchmarks/method-c/S1.CII','utf8');
+ const incomingVariant=text=>{const p=parseSections(text),r=restraintIndex(inspectNativeProfile(text)).get('685').find(x=>x.type===14),at=p.headers.get('RESTRANT')+1+(r.pointer-1)*24+(r.slot-1)*4;p.lines[at]=p.lines[at].slice(0,67)+'1000'.padStart(13,' ')+p.lines[at].slice(80);return p.lines.join(p.eol);};
+ for(const [variant,variantTarget,reason,variantSource=compoundSource] of [['same-type-CNODE',compoundTarget,/Multiple native type-14 slots/],['bilateral-Y',variantFor(3,[0,1,0]),/compound restraint pair/],['anchor',variantFor(1,[0,0,0]),/compound restraint pair/],['opposite-stop',variantFor(17,[0,1,0]),/compound restraint pair/],['target-incoming',incomingVariant(lawTarget),/Incoming CNODE/],['source-incoming',lawTarget,/Incoming CNODE/,incomingVariant(compoundSource)]]){
+ await lawPage.goto(url);for(const [side,buffer] of [['A',variantSource],['B',variantTarget]]){await lawPage.locator('#file'+side).setInputFiles({name:side+'.CII',mimeType:'application/octet-stream',buffer:Buffer.from(buffer)});await lawPage.locator('[data-review-scope="prepare:'+side+'"]').waitFor({timeout:60000});await lawWait('Validation complete');await lawPage.locator('#promote').click();await lawPage.locator('#ack').check();await lawPage.locator('#confirmPromote').click();await lawPage.locator('#dialog').waitFor({state:'hidden'});}
+ await lawPage.locator('[data-tab="compare"]').click();await lawPage.locator('#methodC').click();
+ for(const n of ['1000','1115']){await lawPage.locator('#nodeA').fill(n);await lawPage.locator('#selectA').click();await lawPage.locator('#nodeB').fill(n);await lawPage.locator('#selectB').click();await lawPage.locator('#pairConfirm').click();}
+ await lawPage.locator('#runC').click();await lawWait('Method C review complete');await lawPage.locator('[data-tab="transfer"]').click();await lawPage.locator('#trMethod').selectOption('C');await lawPage.locator('#trSelectAll').click();await lawPage.locator('#trF-nodeAttachments').check();await lawPage.locator('#trAck').check();await lawPage.locator('#trGenerate').click();await lawWait('Read-only transfer preview');
+ assert.match(await lawPage.locator('#main').innerText(),reason);assert.equal(await lawPage.locator('input[id^="trCopyP"]').count(),1);
+ await lawPage.locator('#trCopyAll').click();assert.equal(await lawPage.locator('input[id^="trCopyP"]:checked').count(),1);await lawPage.locator('#trCopyAxes').check();await lawPage.locator('#trCopyAck').check();await lawPage.locator('#trCopyBuild').click();await lawWait('Native CII friction review copy ready');
+ const crd=lawPage.waitForEvent('download');await lawPage.locator('#trCopyReceipt').click();const cr=JSON.parse(await fs.readFile(await(await crd).path(),'utf8'));assert.equal(cr.changes.length,1);assert.equal(cr.changes[0].targetNode,'1115');assert.equal(cr.undoSha256,await shaText(variantTarget));
+ const heldBefore=restraintIndex(inspectNativeProfile(variantTarget)).get('1000'),heldAfter=restraintIndex(inspectNativeProfile(cr.output_text)).get('1000');assert.deepEqual(heldBefore,heldAfter);const cd=lawPage.waitForEvent('download');await lawPage.locator('#trCopyDownload').click();assert.equal(await fs.readFile(await(await cd).path(),'utf8'),cr.output_text);
+ if(variant.includes('incoming')){
+  // Actual browser worker protocol, not a DOM-only assertion: forge a
+  // selected held law and a mixed held+clean request from a valid preview.
+  const result=await lawPage.evaluate(async({a,b,sourceSha,targetSha})=>{
+   const worker=new Worker(new URL('workers/workbench-worker.js',location.href),{type:'module'});let seq=0;
+   const run=(kind,args)=>new Promise((resolve,reject)=>{const request=++seq,timeout=setTimeout(()=>reject(Error('Worker timeout')),60000);worker.onmessage=e=>{if(e.data.request===request){clearTimeout(timeout);resolve(e.data);}};worker.onerror=e=>{clearTimeout(timeout);reject(Error(e.message));};worker.postMessage({request,kind,...args});});
+   try{const h={sourceSha,targetSha},pairs=['1000','1115'].map(n=>({nodeA:n,nodeB:n,...h,confirmed:true})),mapping=await run('compareC',{a,b,options:{pairs,anchors:[],tolerance:{x:100,y:100,z:100}}}),options={...h,confirmedPairs:pairs,properties:['nodeAttachments','nodeRestraints'],direction:'A_TO_B',acknowledged:true,mappingReceipt:mapping.receipt};
+    const p=await run('transfer_preview',{a,b,options});if(!p.receipt)throw Error(p.error);
+    const common={previewSha:p.receipt.receiptSha256,selectedRows:[],acknowledged:true,commonGlobalAxesReviewed:true},held={sourceNode:'1000',targetNode:'1000',confirmed:true,fields:['stiffness','gap','friction']},clean={sourceNode:'1115',targetNode:'1115',confirmed:true,fields:['friction']};
+    const isolated=await run('reviewed_transfer_copy',{a,b,options,reviewCopy:{...common,selectedPairs:[held]}}),mixed=await run('reviewed_transfer_copy',{a,b,options,reviewCopy:{...common,selectedPairs:[clean,held]}});return {isolatedDenied:!isolated.receipt&&!!isolated.error,mixedDenied:!mixed.receipt&&!!mixed.error};
+   }finally{worker.terminate();}
+  },{a:variantSource,b:variantTarget,sourceSha:await shaText(variantSource),targetSha:await shaText(variantTarget)});
+  assert.deepEqual(result,{isolatedDenied:true,mixedDenied:true});console.log(JSON.stringify({incomingCnodeBrowserForcedRequest:'PASS',variant,...result}));
+ }
+ console.log(JSON.stringify({compoundBulkBrowser:'PASS',variant,heldNode:'1000',cleanNode:'1115',changedFields:1,post:cr.postSha256,exactUndo:cr.undoSha256}));
+ }
+ await lawPage.close();
  assert.deepEqual(errors,[]);
  console.log('Pinned actual S1/T browser: 57 source nodes, two anchors, 41 unique mapped, 82 transfer rows, 4560→1000 conditional friction 0→0.3; guide retained, separately acknowledged one-field native review copy downloaded byte-exact.');
 }finally{if(browser)await browser.close();server.kill()}
