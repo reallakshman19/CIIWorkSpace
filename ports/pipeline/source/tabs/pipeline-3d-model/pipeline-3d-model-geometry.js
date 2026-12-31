@@ -1,10 +1,11 @@
+import {finiteDecimal} from '../../../numeric-admission.mjs';
 // Pure JS geometry helpers for the "Pipeline 3D Model" utility.
 // No DOM dependency — parses the 3 pasted tables and produces a combined
 // Coordinate-tab-shaped point list (horizontal chainage + X/Y/Z + node name).
 
 const NUMBER_RE = /[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/g;
 export function isFiniteDecimal(token) {
-  return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(String(token).trim()) && Number.isFinite(Number(token));
+  return finiteDecimal(token);
 }
 // Explicit tables are positional, never a bag of numbers. A numeric ID is a label.
 function explicitRows(text, table) {

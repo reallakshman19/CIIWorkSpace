@@ -16,7 +16,8 @@ export function adaptReview(scope,result={},options={}){
   descs=[artifact('coordinate.tsv','TSV',!!result.output?.coordinateText),artifact('pipeline.input.xml','InputXML',!!result.exportAllowed),artifact('pipeline.uxml','UXML',!!result.exportAllowed),artifact('review.json','JSON',!!result.output,'evidence')];
  }else if(scope==='xml-builder'){
   groups={builder:result.warnings,inputXml:result.hold,uxml:result.uxmlHold,profile:result.bendProposals?.map(p=>({...p,code:'BUILDER_BEND_PROPOSAL',message:p.warning}))};
-  descs=[artifact('builder.xml','XML',!!result.xmlText),artifact('builder.psi.xml','PSI XML',!!result.psiXmlText&&!arr(result.uxmlHold).length),artifact('builder.input.xml','InputXML',!!result.inputXmlText),artifact('builder-review.json','JSON',!!result.xmlText,'evidence')];
+  const pending=arr(result.shortPlan).some(x=>x.eligible)&&!result.dropDecision;
+  descs=[artifact('builder.xml','XML',!!result.xmlText),artifact('builder.psi.xml','PSI XML',!!result.psiXmlText&&!arr(result.uxmlHold).length&&!pending),artifact('builder.input.xml','InputXML',!!result.inputXmlText&&!pending),artifact('builder-review.json','JSON',!!result.xmlText,'evidence')];
  }else if(scope==='compare'){
   groups={geometry:[...arr(result.geometry?.unresolved),...arr(result.manualGeometry?.unresolved)],semantic:result.semantic?.unassessed,registration:result.error?[result.error]:[],reconciliation:arr(result.rows).filter(r=>!r.selected)};
   descs=[artifact('compare-review.json','JSON',!!result.method,'evidence')];

@@ -8,17 +8,21 @@
     "tabs/pipeline-3d-model/pipeline-3d-model-dom-write.js": "21d28b361b471be4e9c7ae1baa7c075c4bd08126479a1d9a1869c74e34fe0bca",
     "tabs/pipeline-3d-model/pipeline-3d-model-geometry.js": {
       "sourceSha256": "144cfe7f48c8c3d8824ad0be28c3d1d006f6a56ed4840cbcdad79399da10c5f8",
-      "adoptedSha256": "69728135ec612ac8bf5f6738b4496bf7f2011e9037c1c121c4fe5d60894110d6",
-      "adaptation": "Field-aware finite decimal/exponent TSV parsing for all three tables; preserve numeric labels and exact source row indices. Preserve pinned loose/list geometry paths and existing marker correction. Strict alternate point coordinates with signed/exponent support; mixed source formats rejected."
+      "adoptedSha256": "ea52d2022f0fa838b6053449b36544b2069e89a0909e732f5b23af1d6ae7d1c0",
+      "adaptation": "Field-aware finite decimal/exponent TSV parsing for all three tables; preserve numeric labels and exact source row indices. Preserve pinned loose/list geometry paths and existing marker correction. Strict alternate point coordinates with signed/exponent support; mixed source formats rejected. Exact source decimal rejects nonzero underflow."
     },
     "tabs/pipeline-3d-model/pipeline-3d-model-inputxml-readiness.js": "146bcc198e20bd89cb8bfb2bd7984763248ee2bb6a8c0b13f492541ef7c3025e",
-    "tabs/pipeline-3d-model/pipeline-3d-model-engineering-configuration-fields.js": "e911c90d43e45d9b79d80083f6cda2ba2a7a61365fe85f6bac6c7c27ba87739f",
+    "tabs/pipeline-3d-model/pipeline-3d-model-engineering-configuration-fields.js": {
+      "sourceSha256": "e911c90d43e45d9b79d80083f6cda2ba2a7a61365fe85f6bac6c7c27ba87739f",
+      "adoptedSha256": "78ccdef8c6862b4cdb5d9c28cb5af8a7e787109a18e11fa7edc2f8cb6e69d348",
+      "adaptation": "Strict lexical numeric admission, exact discrete codes, and native field representability before Number."
+    },
     "tabs/pipeline-3d-model/pipeline-3d-model-engineering-configuration-contracts.js": "0f24b1433b380b2487081ccb35ddecad9d53bd06cf9f81ff6fb1474b5214ad98",
     "tabs/pipeline-3d-model/pipeline-3d-model-table-paste-samples.js": "b2be2e3d994cce8b640bbd82e66ab9e2a62e4546950e8e4a032486b4f43ac96a",
     "tabs/pipeline-3d-model/pipeline-3d-model-table-paste-parser.js": {
       "sourceSha256": "57c458b18c4e25b0f4796c8d3702101b213cde31536eee789c16908b42661aa0",
-      "adoptedSha256": "0d6298ea5c247c849d35f7c70fddbb7dd324570640a4a374d9203d88a5165e7d",
-      "adaptation": "Expose explicit local/global sheet frame options; default auto source algorithm unchanged. Strict signed/exponent coordinate fields; malformed source points rejected, not truncated."
+      "adoptedSha256": "072730ca3be3676596e77de742a8ceb051ab86fcf1f51b61c7a8584380dffc95",
+      "adaptation": "Expose explicit local/global sheet frame options; default auto source algorithm unchanged. Strict signed/exponent coordinate fields; malformed source points rejected, not truncated. Reject nonzero decimal underflow at LIST coordinate admission."
     },
     "tabs/pipeline-3d-model/pipeline-3d-model-ocr-tablex-parser.js": "3bf9df8b06a16797c6ce14fddc6436751a7c3e891c407ddff5ead03293005c36",
     "tabs/pipeline-3d-model/pipeline-3d-model-ocr-table-parser.js": "21de56baa315449f88bec684f8e959955139b214c58a43ae5c0fbab0e39e2af3",
@@ -63,7 +67,11 @@
     "tabs/pipeline-3d-model/pipeline-3d-model-allowable-value-authority.js": "acd05b1575ecedb82a79887313f2e2a4d45bd3c1ca4af619864ef579d038d312",
     "tabs/pipeline-3d-model/pipeline-3d-model-piping-code-authority.js": "61a5b267e24dc3216dfb88a632fb618f66e2b64e8f1fc6f861309b114b22f65c",
     "tabs/pipeline-3d-model/pipeline-3d-model-inputxml-profile-authority.js": "95ec779a64523463f7032eaa7155885723a715a5ad40aa436d258d8f14c0c539",
-    "tabs/pipeline-3d-model/pipeline-3d-model-property-sections.js": "d858d4f2d2f8379702cd17d7d576ddbded5d7fe0efc96f33188bf6fd88f62fa3",
+    "tabs/pipeline-3d-model/pipeline-3d-model-property-sections.js": {
+      "sourceSha256": "d858d4f2d2f8379702cd17d7d576ddbded5d7fe0efc96f33188bf6fd88f62fa3",
+      "adoptedSha256": "626910b050824ed46212b86eacdc13ac0207b0bccb12a4f37e3883872b2dab9d",
+      "adaptation": "Strict native numeric and discrete property-section/element-index admission."
+    },
     "tabs/pipeline-3d-model/pipeline-3d-model-inputxml-document.js": "c8a9fa7c9918cb9abd3aef3b59ee804869846899b0b5a5ac13b6a55acaa4e8d4",
     "tabs/pipeline-3d-model/pipeline-3d-model-allowable-stress-plan.js": "d43e9ee18020b1809433f5512cb11a9b7378c75dfe0d546df596c55b386f890a",
     "tabs/pipeline-3d-model/pipeline-3d-model-rigid-plan.js": "c494260ab05de85d9ef7f8530abb37a11230aa75ecf21ea2c58ad1fb81b12c65",

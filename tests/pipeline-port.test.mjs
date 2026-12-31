@@ -215,3 +215,14 @@ test('PA01 CAD point format retains exponent coordinates and exact original phys
   assert.equal(r.output.table1Points[0].rawLine,raw.split('\n')[2]);
   assert.throws(()=>buildPipelineReview({...positiveInput,table1Text:raw.replace('Z= 0','Z= 0x10')}),/Malformed AutoCAD/);
 });
+
+test('independent pipeline numeric boundary replay: raw underflow, fractional code, reserved unset and exact positive exponent controls',()=>{
+ for(const [key,values] of Object.entries({materialNumber:['106.00000000000000000001','105.99999999999999999999','0x6A','9007199254740993'],wallThickness:['1e-1000','1e-10'],fluidDensity:['1e-1000','1e-10'],temperature1:['-1.010100','-1.0101001'],pressure1:['1e-1000']}))for(const v of values){
+   const r=buildPipelineReview({...positiveInput,engineeringValues:{...positiveValues,[key]:v}});
+   assert.equal(r.exportAllowed,false,`${key}=${v}`);assert.throws(()=>getReviewedXml(r),/HOLD/);
+ }
+ assert.throws(()=>buildPipelineReview({...positiveInput,table2Text:'0\t1e-1000\n10\t2'}),/malformed explicit/);
+ assert.throws(()=>buildPipelineReview({...positiveInput,table1Text:'START\t1e-1000\t200\t0\nEND\t110\t200\t0'}),/malformed explicit/);
+ const positive=buildPipelineReview({...positiveInput,engineeringValues:{...positiveValues,materialNumber:'1.06e2',fluidDensity:'1e2',pressure1:'0',temperature1:'0'}});
+ assert.equal(positive.exportAllowed,true);assert.match(getReviewedXml(positive),/MATERIAL_NUM="106.000000"/);assert.match(getReviewedXml(positive),/PRESSURE1="0.000000"/);assert.match(getReviewedXml(positive),/TEMP_EXP_C1="0.000000"/);
+});

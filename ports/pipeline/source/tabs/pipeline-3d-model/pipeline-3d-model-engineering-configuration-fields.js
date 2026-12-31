@@ -1,3 +1,4 @@
+import {finiteDecimal,integerDecimal,nativeDecimal} from '../../../numeric-admission.mjs';
 import { PIPELINE_ENGINEERING_CONFIGURATION_DRAFT_SCHEMA, createPipelineConfigurationDiagnostic,
   createPipelineEngineeringConfigurationDraft, createPipelineEngineeringConfigurationField,
 } from './pipeline-3d-model-engineering-configuration-contracts.js';
@@ -31,11 +32,13 @@ for (let index = 1; index <= 9; index += 1) { values[`pressure${index}`] = field
 export const PIPELINE_ENGINEERING_FIELD_DEFINITIONS = Object.freeze(values);
 const text = (value) => typeof value === 'string' ? value.trim() : '';
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-function parseValue(raw, definition) { if (raw === '' || raw === undefined || raw === null) return null;
+const discrete=new Set(['materialNumber','bendTypeCode']);
+const nativeFields=new Set(['outsideDiameterMm','wallThickness','corrosionAllowance','insulationThickness','insulationDensity','fluidDensity','hydroPressure']);
+function parseValue(raw, definition, fieldId) { if (raw === '' || raw === undefined || raw === null) return null;
   if (definition.valueType === 'string') return String(raw).trim();
   if (definition.valueType === 'boolean') { if (typeof raw === 'boolean') return raw;
     if (/^(true|1|yes|on)$/i.test(String(raw))) return true; if (/^(false|0|no|off)$/i.test(String(raw))) return false; return undefined; }
-  if (definition.valueType === 'number') { const number = Number(raw); return Number.isFinite(number) ? number : undefined; }
+  if (definition.valueType === 'number') { const valid = finiteDecimal(raw) && (!discrete.has(fieldId) || integerDecimal(raw, fieldId==='materialNumber'?1:0)) && (!(nativeFields.has(fieldId) || /^(?:pressure|temperature)\d+$/.test(fieldId)) || nativeDecimal(raw)); return valid ? Number(raw) : undefined; }
   return raw; }
 export function emptyPipelineEngineeringConfigurationField(fieldId) { const definition = PIPELINE_ENGINEERING_FIELD_DEFINITIONS[fieldId];
   return createPipelineEngineeringConfigurationField({ fieldId, value: null, valueType: definition.valueType,
@@ -49,7 +52,7 @@ export function setPipelineEngineeringConfigurationField(draftInput, fieldId, ra
   const definition = PIPELINE_ENGINEERING_FIELD_DEFINITIONS[fieldId];
   const draft = draftInput?.schema === PIPELINE_ENGINEERING_CONFIGURATION_DRAFT_SCHEMA ? draftInput : createEmptyPipelineEngineeringConfigurationDraft();
   if (!definition) return updatedDraft(draft, { diagnostics: [createPipelineConfigurationDiagnostic('PIPELINE_CONFIGURATION_FIELD_INVALID', 'Unknown configuration field.', { fieldId })] });
-  const value = parseValue(rawValue, definition), invalid = value === undefined;
+  const value = parseValue(rawValue, definition, fieldId), invalid = value === undefined;
   const state = invalid ? 'INVALID' : value === null ? 'UNSET' : (text(options.state) || 'USER_ENTERED');
   const sourceKind = value === null ? 'NONE' : (text(options.sourceKind) || 'USER_SETTINGS_UI');
   const next = createPipelineEngineeringConfigurationField({ fieldId, value: invalid ? rawValue : value,

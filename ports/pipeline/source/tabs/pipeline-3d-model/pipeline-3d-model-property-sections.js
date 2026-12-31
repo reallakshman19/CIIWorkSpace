@@ -1,3 +1,4 @@
+import {nativeDecimal,integerDecimal} from '../../../numeric-admission.mjs';
 export const PIPELINE_PROPERTY_SECTION_PLAN_SCHEMA = 'PipelinePropertySectionPlan.v1';
 export const PIPELINE_PROPERTY_SECTION_SCHEMA = 'PipelinePropertySection.v1';
 export const PIPELINE_ELEMENT_PROPERTY_RESOLUTION_SCHEMA = 'PipelineElementPropertyResolution.v1';
@@ -28,10 +29,10 @@ function candidateValue(source, definition) {
   return undefined;
 }
 function validNumber(value, domain) {
-  const number = Number(value); if (!Number.isFinite(number)) return null;
+  const number = Number(value); if (!nativeDecimal(value)) return null;
   if (domain === 'positive' && number <= 0) return null;
   if (domain === 'nonNegative' && number < 0) return null;
-  if (domain === 'integerNonNegative' && (!Number.isInteger(number) || number < 0)) return null;
+  if (domain === 'integerNonNegative' && !integerDecimal(value,1)) return null;
   return number;
 }
 function normalizedSource(input = {}) {
@@ -67,7 +68,7 @@ function changedValues(previous, explicit) {
 }
 function sectionStart(input, elementCount, diagnostics) {
   const start = Number(input?.startElementIndex);
-  if (!Number.isInteger(start) || start <= 0 || start >= elementCount) {
+  if (!integerDecimal(input?.startElementIndex,1) || start <= 0 || start >= elementCount) {
     diagnostics.push(diagnostic('PIPELINE_PROPERTY_SECTION_START_INVALID',
       'A property-section override must start on an existing element after E1.',
       { startElementIndex: input?.startElementIndex, elementCount })); return null;

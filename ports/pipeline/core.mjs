@@ -1,3 +1,4 @@
+import {nativeDecimal} from './numeric-admission.mjs';
 import {pipelineRadiusSettings,profileKey} from '../../core/scoped-review-profile.mjs';
 import {adaptReview} from '../../core/review-adapters.mjs';
 import {requireLoopbackRuntime} from '../../core/runtime-mode.mjs';
@@ -118,13 +119,23 @@ export function buildPipelineReview(input={}) {
   const listBound=input.mode==='profile'&&list?.table1Text===table1Text&&['table2a','table3a','table3b','table3c'].every(k=>list?.profileRaw?.[k]===profileRaw?.[k]);
   const ocr=input.ocrSourceEvidence;
   const ocrBound=input.mode!=='profile'&&ocr?.table2Text===table2Text;
-  const allWarnings=[...(output.warnings||[]),...extraWarnings,...configured.issues,...(listBound?(list.warnings||[]):[]).map(message=>({code:'PORT_LIST_PARSE_REVIEW',message}))];
+  const numericalWarnings=[];
+  for(const [key,field] of Object.entries(config.fields||{}))if(field?.state==='INVALID')numericalWarnings.push({code:'PORT_NUMERIC_AUTHORITY_HOLD',message:`Invalid source configuration field ${key}; correct the explicit declaration before export.`});
+  // Value vs unset is distinct at the final writer plan. Check actual generated
+  // deltas and effective/emitted properties after all geometry/section transforms.
+  for(const e of output.inputXmlDocumentPlan?.elements||[]){
+    for(const key of ['deltaX','deltaY','deltaZ'])if(!nativeDecimal(e[key]))numericalWarnings.push({code:'PORT_NUMERIC_AUTHORITY_HOLD',message:`Element ${e.id} ${key} is not representable in the native writer.`});
+    for(const props of [e.properties,e.emittedProperties,e.mechanicalProperties,e.emittedMechanicalProperties])for(const [key,raw] of Object.entries(props||{})){
+      for(const v of Array.isArray(raw)?raw:[raw])if(typeof v==='number'&&!nativeDecimal(v))numericalWarnings.push({code:'PORT_NUMERIC_AUTHORITY_HOLD',message:`Element ${e.id} ${key} collides with native unset or loses numeric authority.`});
+    }
+  }
+  const allWarnings=[...(output.warnings||[]),...extraWarnings,...numericalWarnings,...configured.issues,...(listBound?(list.warnings||[]):[]).map(message=>({code:'PORT_LIST_PARSE_REVIEW',message}))];
   if(!output.coordinateRows.length || output.coordinateRows.some(r=>[r.x,r.y,r.z].some(v=>!Number.isFinite(v)))) throw new Error('Generated coordinate rows are missing or nonfinite');
   const sourceApproved=output.exportQualification?.inputXmlAllowed===true &&
     output.orchestration?.ready===true && output.inputXmlDocumentPlan?.ready===true &&
     typeof output.xmlText==='string' && /<PIPINGELEMENT\b/.test(output.xmlText);
   if(!input.sourceReference && !input.configurationDraft) allWarnings.push({code:'PORT_ENGINEERING_AUTHORITY_HOLD',message:'Engineering source reference required before export.'});
-  const localBlockers=allWarnings.filter(w=>/OUTSIDE_ROUTE_HOLD|GRADE_COVERAGE_HOLD|ENGINEERING_AUTHORITY_HOLD|MARKER_STATION_CONFLICT_HOLD|SHEET_TRANSFORM_REVIEW_HOLD|SHEET_ORIGIN_REVIEW_HOLD|grade_profile_extrapolated|table3_h_clamped/.test(w.code||''));
+  const localBlockers=allWarnings.filter(w=>/OUTSIDE_ROUTE_HOLD|GRADE_COVERAGE_HOLD|ENGINEERING_AUTHORITY_HOLD|MARKER_STATION_CONFLICT_HOLD|SHEET_TRANSFORM_REVIEW_HOLD|SHEET_ORIGIN_REVIEW_HOLD|NUMERIC_AUTHORITY_HOLD|grade_profile_extrapolated|table3_h_clamped/.test(w.code||''));
   const exportAllowed=sourceApproved && blockers.length===0 && localBlockers.length===0;
   const result={output, warnings:allWarnings, blockers, localBlockers, exportAllowed, profileIssues:configured.issues, scopedProfile:configured.profile, sourceInput:{...sourceInput, listSourceEvidence:listBound?list:null,ocrSourceEvidence:ocrBound?ocr:null,catalogueWitness:input.catalogueWitness||null,scopedProfile:configured.profile,scopedProfileKey:profileKey(configured.profile)}};
   return result;

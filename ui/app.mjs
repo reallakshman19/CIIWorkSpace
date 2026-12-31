@@ -163,23 +163,23 @@ async function showPort(key){
 async function usePortArtifact(kind,data,filename,options={},sourceScope='converters'){
  if(busy)throw Error('Finish or cancel the active Prepare/Compare operation first');
  const payload=artifactPayload(data),name=artifactName({filename},'review.'+kind);
- const {reviewMetadata,...conversionOptions}=options;const receipt=await handoffReceipt(sourceScope,kind,name,payload,reviewMetadata??{});
+ const {reviewMetadata,isCurrent,...conversionOptions}=options;const assertCurrent=()=>{if(typeof isCurrent==='function'&&!isCurrent())throw Error('Source handoff was superseded; no artifact delivered.');};assertCurrent();const receipt=await handoffReceipt(sourceScope,kind,name,payload,reviewMetadata??{});assertCurrent();
  // Explicit direct UXML export; other requests stage the input only, never overwrite A/B.
  if(options?.exportUxml===true){
   if(kind==='uxml'){download(name,payload,'application/octet-stream');return {filename:name};}
   const converter=await PORTS.converters.load();
   const helper=kind==='xml'?converter.convertXmlToUxml:converter.convertCiiToUxml;
   if(typeof helper!=='function')throw Error('Native UXML export route unavailable');
-  const output=await helper(payload,name,conversionOptions);
+  const output=await helper(payload,name,conversionOptions);assertCurrent();
   const a=convertedArtifact(output,name.replace(/\.[^.]+$/,'')+'.uxml');
   download(a.name,a.data,a.mime);
   status(a.reviewOnly?'UXML review artifact downloaded; engineering authority HOLD':'UXML downloaded',a.reviewOnly?'hold':'good');
   return {...output,handoffReceipt:receipt};
  }
  tab='converters';render();
- const slot=await showPort('converters');
+ const slot=await showPort('converters');assertCurrent();
  if(typeof slot.module.setInput!=='function')throw Error('Converter staging entry point unavailable');
- await slot.module.setInput(payload,name,{...conversionOptions,kind,handoffReceipt:receipt});
+ await slot.module.setInput(payload,name,{...conversionOptions,kind,handoffReceipt:receipt,isCurrent});
  status('Staged '+name+' in Converters; Prepare A/B unchanged');
  return {filename:name,staged:true,handoffReceipt:receipt};
 }
