@@ -1,6 +1,6 @@
 // Read-only reviewed property proposals and a private, bounded new-copy
 // transaction. No general writer, IEL allocation, or engineering authority.
-import {inspectNativeProfile,shaText,parseSections} from './native-profile.mjs';
+import {inspectNativeProfile,shaText,parseSections,FAMILIES} from './native-profile.mjs';
 import {FIELD_INDEX,NATIVE_FIELD_BASIS} from './engineering-fields.mjs';
 import {hangerInventory} from './hanger-inventory.mjs';
 import {restraintIndex,reviewRestraints} from './restraint-transfer-review.mjs';
@@ -17,12 +17,88 @@ export const TRANSFER_PROPERTIES=Object.freeze([
 const keyed=new Map(TRANSFER_PROPERTIES.map(x=>[x.id,x])),key=(a,b)=>JSON.stringify([String(a),String(b)]),edgeKey=(a,b)=>key(...[String(a),String(b)].sort()),same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const need=(ok,msg)=>{if(!ok)throw Error(msg)};
 const physicalFields=new Set(['diameter','wall_thickness','corrosion_allowance']);
-const protectedIndices=[0,1,2,8,12,13,14];
+const protectedFamilies=new Set(['BEND','RIGID','EXPJT','OFFSETS','SIF&TEES','REDUCERS','FLANGES','EQUIPMNT']);
+const protectedIndices=FAMILIES.flatMap((name,i)=>protectedFamilies.has(name)?[i]:[]);
+const protectedOwner=e=>protectedIndices.some(i=>e?.pointers?.[i]);
 const rawEqual=(a,b)=>typeof a==='number'&&typeof b==='number'?Math.abs(a-b)<=1e-4:a===b;
 // Authority lives in a per-worker closure. Creating a second instance cannot
 // register or invalidate anything in the real worker's store. No public registrar
 // or caller-supplied digest grants the direct preview API production authority.
 const stale='Untrusted or stale mapping receipt; regenerate current comparison';
+// Only the source-confirmed simple scalar inputs are in the initial native
+// member review-copy scope; physical section, catalogues and pointer data
+// are not a generic token-copy operation.
+const nativeScalarFields=new Set(['insulation_thickness','temperature1','temperature2','temperature3','pressure1','insulationDensity','fluidDensity']);
+const scalarCarry=new Set(['insulation_thickness','temperature1','temperature2','temperature3','pressure1']);
+const asciiUniform=t=>/^[\x09\x0A\x0D\x20-\x7E]*$/.test(t)&&!(/\r(?!\n)/.test(t))&&parseSections(t).lines.join(parseSections(t).eol)===t;
+const nativeScalarStatus=s=>s==='VALUE'||s==='VALUE_ZERO_C_EXPLICIT';
+const sentinel=v=>Math.abs(v+1.0101)<1e-4;
+// Fixed-width lexical decimal admission: Number alone can erase a
+// nonzero exponent underflow. Compare normalized decimal coefficient/power
+// before and after Number, reject subnormals and nonfinite conversion.
+const decimalKey=token=>{
+ const m=String(token).trim().match(/^([+-]?)(\d+(?:\.\d*)?|\.\d+)(?:[EeDd]([+-]?\d+))?$/);if(!m)return null;
+ const [whole,fraction='']=m[2].split('.'),digits=(whole+fraction).replace(/^0+/,'');if(!digits)return '0';
+ const tail=digits.match(/0*$/)[0].length,exp=Number(m[3]??0)-fraction.length+tail;
+ if(!Number.isSafeInteger(exp))return null;
+ return (m[1]==='-'?'-':'')+(tail?digits.slice(0,-tail):digits)+'e'+exp;
+};
+const rawNumeric=t=>{
+ const key=decimalKey(t),n=Number(t.trim().replace(/[dD]/g,'E'));
+ return key!==null&&Number.isFinite(n)&&(!n||Math.abs(n)>=2.2250738585072014e-308)&&decimalKey(String(n))===key?n:NaN;
+};
+// Compare original negative decimal magnitude using coefficient and exponent,
+// not rounded canonical Celsius. Equality with absolute zero is admitted as
+// a physical lower bound only; no catalogue/material range is qualified.
+function temperatureDomain(raw,model){
+ const u=model.engineeringUnits?.temperature,unit=u?.label?.trim().toUpperCase().replaceAll('.','');
+ const limit=unit==='C'?'-273.15':unit==='F'?'-459.67':null;
+ if(!u?.verified||!limit)return 'Unverified absolute temperature source unit';
+ const key=decimalKey(raw);
+ if(key==null||!Number.isFinite(rawNumeric(raw)))return 'Unrepresentable native temperature';
+ if(!key.startsWith('-'))return null;
+ const magnitude=k=>{const [d,e]=k.slice(1).split('e');return {d,order:d.length+Number(e)}};
+ const a=magnitude(key),b=magnitude(decimalKey(limit)),n=Math.max(a.d.length,b.d.length);
+ if(a.order>b.order||(a.order===b.order&&a.d.padEnd(n,'0')>b.d.padEnd(n,'0')))return 'Absolute temperature below '+limit+' °'+unit;
+ return null;
+}
+const temperatureProperty=p=>/^temperature[123]$/.test(p);
+function scalarAdmission(property,x,y,source,target,sourceRaw,targetRaw){
+ if(protectedOwner(x)||protectedOwner(y))return 'Fitting/rigid/offset/equipment owner (including SIF&TEES); native member copy HOLD';
+ if(temperatureProperty(property)){
+  const a=temperatureDomain(sourceRaw,source),b=temperatureDomain(targetRaw,target);
+  if(a||b)return [a?'Source: '+a:null,b?'Target: '+b:null].filter(Boolean).join('; ');
+ }
+ if(property==='insulation_thickness'||property.endsWith('Density'))if(rawNumeric(sourceRaw)<0||rawNumeric(targetRaw)<0)return 'Negative thickness or density unqualified';
+ return null;
+}
+const unavailable=reason=>({eligible:false,reason});
+const eligible=kind=>({eligible:true,kind});
+function candidateMeta(row,source,target,scope,oldNames){
+ if(row.status==='UNCHANGED')return unavailable('Already equal; no write');
+ if(row.property==='nodeName'){
+  if(!scope.ascii)return unavailable('Non-ASCII or mixed line endings not qualified');
+  if(row.status!=='PROPOSED_REVIEW_ONLY')return unavailable('Name absent or conflicting; review only');
+  if(typeof row.proposed.value!=='string'||!row.proposed.value.trim()||row.proposed.value.length>25||/[^\x20-\x7e]/.test(row.proposed.value))return unavailable('Native name length or character range not qualified');
+  if([...row.before.aliases,...row.proposed.aliases].some(a=>a.sharedOwners.length!==1))return unavailable('Shared name pointer requires separate resolution');
+  if((oldNames.get(row.proposed.value)??[]).some(id=>id!==row.target.node))return unavailable('Name already exists on another target node; native name swap not qualified');
+  return eligible('name');
+ }
+ if(!nativeScalarFields.has(row.property))return unavailable('No qualified native writer for this property; proposal evidence only');
+ if(!scope.scalar)return unavailable('Member copy requires matching admitted ASCII native V14 and identical unit records');
+ if(row.status!=='PROPOSED_REVIEW_ONLY')return unavailable('Member comparison or engineering authority warning; review only');
+ if(!nativeScalarStatus(row.before.status)||!nativeScalarStatus(row.proposed.status)||!Number.isFinite(row.before.value)||!Number.isFinite(row.proposed.value))return unavailable('Carry-forward, unset or unresolved source/target field');
+ const si=row.source.element,ti=row.target.element,idx=FIELD_INDEX[row.property],x=source.elements[si],y=target.elements[ti],w=row.proposed.fieldWitness,z=row.before.fieldWitness;
+ if(!x||!y||w?.index!==idx||z?.index!==idx||w?.raw?.length!==13||z?.raw?.length!==13||rawNumeric(w.raw)!==x.rawFields[idx]||rawNumeric(z.raw)!==y.rawFields[idx]||sentinel(x.rawFields[idx])||sentinel(y.rawFields[idx]))return unavailable('Exact explicit native fixed-field witness missing');
+ const hold=scalarAdmission(row.property,x,y,source,target,w.raw,z.raw);if(hold)return unavailable(hold);
+ // A scalar can also change subsequent native inherited values; refuse that
+ // entire row rather than silently rewriting unrelated elements.
+ if(target.elements[ti+1]&&sentinel(target.elements[ti+1].rawFields[idx]))return unavailable('Following native row inherits or leaves this field unset; dependency not writable');
+ return eligible('member');
+}
+export function reviewedNativeCandidates(preview){
+ return (preview?.rows??[]).flatMap((r,i)=>r.nativeTransfer?.eligible?[{row:i,kind:r.nativeTransfer.kind,property:r.property,source:r.source,target:r.target,before:r.before.value,proposed:r.proposed.value}]:[]);
+}
 export function createWorkerTransferAuthority(){
  const trusted=new Map(),epochs=new Map([['A',0],['C',0],['RECONCILE',0]]),issued=new Map(),pending=new Map();
  const epoch=method=>epochs.get(method);
@@ -53,7 +129,7 @@ export function createWorkerTransferAuthority(){
   issued.set(token.method,approval);pending.delete(token.method);
   return {receipt,token,approval};
  }
- async function copy(textA,textB,options,request){
+ async function copy(textA,textB,options,request,combined=false){
   const snapshot=structuredClone(options),selection=structuredClone(request),token=capture(snapshot.mappingReceipt);
   const approval=assertPreviewCurrent(issued.get(token.method));
   need(approval.token===token&&selection?.previewSha===approval.digest,'Exact current issued transfer preview required');
@@ -62,11 +138,11 @@ export function createWorkerTransferAuthority(){
   need(receipt.receiptSha256===approval.digest,'Exact current issued transfer preview required');
   // The only native postimage entry point is this closure after a current
   // issuance and exact rebuilt digest have been checked, never a client receipt.
-  const output=await buildFrictionPostimage(textA,textB,receipt,selection);
+  const output=combined?await buildCombinedPostimage(textA,textB,receipt,selection):await buildFrictionPostimage(textA,textB,receipt,selection);
   assertPreviewCurrent(approval);
   return {receipt:output,token,approval};
  }
- return Object.freeze({invalidate,epoch,remember,require,assertCurrent,assertPreviewCurrent,build,copy});
+ return Object.freeze({invalidate,epoch,remember,require,assertCurrent,assertPreviewCurrent,build,copy,combinedCopy:(a,b,o,r)=>copy(a,b,o,r,true)});
 }
 // An incomplete Method A carrier scan is not transfer evidence even when it
 // contains early node matches. Manual C remains a distinct explicit pair scope.
@@ -166,13 +242,126 @@ async function buildPreview(textA,textB,{sourceSha,targetSha,mappingReceipt,conf
  }
  for(const m of members){const x=ea.get(m.elementA),y=eb.get(m.elementB),src=forward?x:y,tgt=forward?y:x,source={side:forward?'A':'B',element:src.index,nodes:[src.from,src.to]},target={side:forward?'B':'A',element:tgt.index,nodes:[tgt.from,tgt.to]},so=forward?oa:ob,to=forward?ob:oa,sw=so.element.get(src.index)??[],tw=to.element.get(tgt.index)??[],geomWarnings=[];
   if(Math.abs(m.lengthA-m.lengthB)>1)geomWarnings.push('Mapped member centerline lengths differ by '+Math.abs(m.lengthA-m.lengthB).toFixed(3)+' mm.');
-  if(protectedIndices.some(i=>src.pointers[i]||tgt.pointers[i]))geomWarnings.push('Fitting/rigid/offset or equipment owner present; whole-component engineering equivalence not qualified.');
+  if(protectedOwner(src)||protectedOwner(tgt))geomWarnings.push('Fitting/rigid/offset or equipment owner present; whole-component engineering equivalence not qualified.');
   for(const id of memberSelected)if(id==='memberAttachments')rows.push({kind:'MEMBER_RAW_EVIDENCE',property:id,source,target,before:{owners:tw},proposed:{owners:sw},status:'UNASSESSED',warnings:['Raw element pointer blocks only. No cross-model pointer allocation, rebinding, orientation or property write.'],basis:'Native raw owner records preserved independently.',writeAuthority:'NONE'});else {const r=scalarRow(id,source,target,src,tgt,sw.map(({family,pointer})=>({family,pointer})),tw.map(({family,pointer})=>({family,pointer})),geomWarnings);r.before.fieldWitness=(forward?wb:wa).field(tgt,id);r.proposed.fieldWitness=(forward?wa:wb).field(src,id);rows.push(r);}
  }
  if(memberSelected.length&&!members.length)warnings.push('Member properties selected but no confirmed whole-member rows; no member proposals generated.');
+ // Row-level eligibility is separate from read-only engineering proposals.
+ // Exact source/target records still get rebuilt and independently checked
+ // by the private worker before a native review copy is issued.
+ const source=forward?a:b,target=forward?b:a,ascii=asciiUniform(textA)&&asciiUniform(textB);
+ const transferScope={ascii,scalar:ascii&&a.profile==='V14'&&b.profile==='V14'&&same(a.units,b.units)};
+ const oldNames=new Map();for(const n of target.nodes)if(n.nodeName){if(!oldNames.has(n.nodeName))oldNames.set(n.nodeName,[]);oldNames.get(n.nodeName).push(n.id);}
+ for(const r of rows)if(r.property!=='nodeRestraints'){
+  r.nativeTransfer=candidateMeta(r,source,target,transferScope,oldNames);
+  if(temperatureProperty(r.property)&&r.nativeTransfer.eligible)r.warnings.push('Absolute lower bound checked in native units; material/catalogue and upper operating range UNASSESSED. Review copy only.');
+ }
  const recordHashes=new Map();for(const row of rows)for(const side of ['before','proposed']){const q=row[side],records=[...(q?.aliases??[]),...(q?.fieldWitness?[q.fieldWitness]:[]),...(q?.fieldWitness?.carryForward?.origin?[q.fieldWitness.carryForward.origin]:[])];for(const w of records){if(typeof w.record!=='string')continue;if(!recordHashes.has(w.record))recordHashes.set(w.record,await shaText(w.record));w.recordSha256=recordHashes.get(w.record);}}
  const receipt={schema:'cii-reviewed-transfer-preview-v1',status:'READ_ONLY_PROPOSAL_LEDGER',previewIssueId,sourceSha:aHash,targetSha:bHash,direction,fromSha:forward?aHash:bHash,toSha:forward?bHash:aHash,sourceProfile:forward?a.profile:b.profile,targetProfile:forward?b.profile:a.profile,mappingMethod:mappingReceipt.method,nativeCopyScope,mappingReceiptSha:await shaText(JSON.stringify(mappingReceipt)),confirmedPairs:pairs,confirmedMembers:members,memberCandidates:possible,properties,reviewAuthority,warnings,rows,counts:{pairs:pairs.length,members:members.length,rows:rows.length,byStatus:Object.fromEntries([...new Set(rows.map(q=>q.status))].map(s=>[s,rows.filter(q=>q.status===s).length]))},write_authority:'NONE',sourceUnchanged:true,targetUnchanged:true};
  const receiptSha256=await shaText(JSON.stringify(receipt));await authorize();return {...receipt,receiptSha256};
+}
+
+// Bounded new-copy transaction. No caller-supplied postimage, raw writes,
+// or arbitrary pointer/field selection is accepted. Names use the existing
+// reviewed Names writer; member values use exact native source tokens.
+async function buildCombinedPostimage(a,b,preview,{previewSha,selectedRows=[],selectedPairs=[],commonGlobalAxesReviewed=false,acknowledged=false}={}){
+ need(preview.receiptSha256===previewSha&&acknowledged===true,'Exact current preview and explicit new-copy acknowledgement required');
+ need(Array.isArray(selectedRows)&&selectedRows.length<=100000&&new Set(selectedRows).size===selectedRows.length&&selectedRows.every(Number.isSafeInteger),'Unique reviewed ledger rows required');
+ need(Array.isArray(selectedPairs)&&(selectedRows.length||selectedPairs.length),'Select at least one qualified native change');
+ const source=preview.direction==='A_TO_B'?a:b,original=preview.direction==='A_TO_B'?b:a;
+ need(await shaText(source)===preview.fromSha&&await shaText(original)===preview.toSha,'Stale native source/target');
+ const candidates=new Map(reviewedNativeCandidates(preview).map(x=>[x.row,x]));
+ const selected=selectedRows.map(i=>{need(candidates.has(i),'Selected property has no qualified native writer');return preview.rows[i]});
+ const names=selected.filter(r=>r.property==='nodeName'),members=selected.filter(r=>r.kind==='MEMBER_PROPERTY');
+ need(names.length<=5000,'Maximum 5,000 names per reviewed copy');
+ let output=original,frictionChanges=[],memberChanges=[],nameChanges=[],nameFields=0,nameUndo=null;
+ if(selectedPairs.length){
+  const friction=await buildFrictionPostimage(a,b,preview,{previewSha,selectedPairs,commonGlobalAxesReviewed,acknowledged});
+  output=friction.output_text;frictionChanges=friction.changes;
+ }
+ if(members.length){
+  const S=inspectNativeProfile(source),T=inspectNativeProfile(output),p=parseSections(output),q=parseSections(source),edits=[];
+  need(S.ok&&T.ok&&S.geometryOk&&T.geometryOk&&S.profile==='V14'&&T.profile==='V14'&&same(S.units,T.units)&&asciiUniform(source)&&asciiUniform(output),'Native member dialect/units/encoding not qualified');
+  for(const r of members){
+   const i=FIELD_INDEX[r.property],x=S.elements[r.source.element],y=T.elements[r.target.element],w=r.proposed.fieldWitness,z=r.before.fieldWitness;
+   need(nativeScalarFields.has(r.property)&&nativeScalarStatus(x?.engineeringProperties[r.property]?.status)&&nativeScalarStatus(y?.engineeringProperties[r.property]?.status),'Explicit native operating property required');
+   need(!T.elements[y.index+1]||!sentinel(T.elements[y.index+1].rawFields[i]),'Downstream native carry-forward dependency HOLD');
+   need(q.lines[w.row-1]===w.record&&p.lines[z.row-1]===z.record&&w.raw===w.record.slice(w.start,w.end)&&z.raw===z.record.slice(z.start,z.end)&&w.raw.length===13&&z.raw.length===13,'Stale member source/raw record witness');
+   need(rawNumeric(w.raw)===x.rawFields[i]&&rawNumeric(z.raw)===y.rawFields[i]&&!sentinel(x.rawFields[i])&&!sentinel(y.rawFields[i]),'Native token mismatch');
+   const hold=scalarAdmission(r.property,x,y,S,T,w.raw,z.raw);need(!hold,hold);
+   edits.push({row:z.row-1,start:z.start,end:z.end,oldToken:z.raw,newToken:w.raw,sourceElement:x.index,targetElement:y.index,property:r.property,before:r.before.value,after:r.proposed.value});
+  }
+  const byLine=new Map();for(const e of edits){const k=key(e.row,e.start);need(!byLine.has(k),'Duplicate member native token');byLine.set(k,e);const row=p.lines[e.row];need(row.slice(e.start,e.end)===e.oldToken,'Overlapping or stale member edit');p.lines[e.row]=row.slice(0,e.start)+e.newToken+row.slice(e.end);}
+  const next=p.lines.join(p.eol),N=inspectNativeProfile(next);
+  need(N.ok&&N.geometryOk&&same(T.counts,N.counts)&&same(T.nodes,N.nodes)&&same(T.frames,N.frames)&&same(T.seeds,N.seeds)&&same(T.units,N.units)&&same(T.owners,N.owners),'Member postimage topology/owner invariant failed');
+  const expected=structuredClone(T.elements);for(const e of edits){const v=S.elements[e.sourceElement].engineeringProperties[e.property],n=expected[e.targetElement];n.rawFields[FIELD_INDEX[e.property]]=v.raw;n.engineeringProperties[e.property]=v;if(scalarCarry.has(e.property))n.resolvedProperties[e.property]=v.raw;}
+  need(same(expected,N.elements),'Unselected or inherited member engineering field changed; transaction HOLD');
+  for(const e of edits){const row=p.lines[e.row];p.lines[e.row]=row.slice(0,e.start)+e.oldToken+row.slice(e.end);}
+  need(p.lines.join(p.eol)===output,'Member inverse not byte-exact');output=next;memberChanges=edits.map(e=>({...e,row:e.row+1}));
+ }
+ if(names.length){
+  // The original qualified Names transaction validates native record insertion,
+  // pointer ownership, duplicate names and complete nodal assignment.
+  const {loadNameSource,generateNodal,validateNodal}=await import('../ports/names/core.mjs');
+  need(asciiUniform(source)&&asciiUniform(output),'Name transfer native encoding/line ending HOLD');
+  const before=inspectNativeProfile(output),target=await loadNameSource(new TextEncoder().encode(output));
+  const rows=names.map((r,i)=>({id:'transfer-name-'+i,findInfo:r.before.value??'',findNode:r.target.node,replaceName:r.proposed.value}));
+  const plan=await generateNodal(target,rows);
+  const held=plan.records.filter(r=>r.status!=='READY'||r.infoMismatch);need(!held.length,'Native name writer HOLD: '+held.slice(0,8).map(r=>r.node+' '+(r.infoMismatch?'old name mismatch':r.reason)).join('; '));
+  const out=await validateNodal(target,rows,plan,rows.map(r=>r.id)),next=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(out.bytes),after=inspectNativeProfile(next);
+  const chosen=new Map(rows.map(r=>[r.findNode,r.replaceName]));
+  need(after.ok&&after.geometryOk&&same(before.frames,after.frames)&&same(before.seeds,after.seeds)&&same(before.units,after.units)&&same(before.owners.filter(r=>r.family!=='NODENAME'),after.owners.filter(r=>r.family!=='NODENAME')),'Name postimage changed non-name geometry or owner');
+  const strip=e=>{const {fromName,toName,pointers,...rest}=e;return {...rest,pointers:pointers.map((v,i)=>i===11?0:v)}};
+  need(same(before.elements.map(strip),after.elements.map(strip))&&before.counts.every((v,i)=>i===3||after.counts[i]===v),'Name postimage changed non-name member or native CONTROL');
+  for(let i=0;i<before.elements.length;i++){const x=before.elements[i],y=after.elements[i];need(y.fromName===(chosen.get(x.from)??x.fromName)&&y.toName===(chosen.get(x.to)??x.toName),'Name postimage changed unselected node or lost selected name');}
+  // The source writer is byte-preserving outside its declared native name
+  // records, name pointer fields and NODENAME count, independently sanity
+  // check each unaffected section and exact selected name occurrences.
+  const p=parseSections(output),q=parseSections(next);for(const [k,v] of p.sections)if(!['ELEMENTS','CONTROL','NODENAME'].includes(k))need(same(v,q.sections.get(k)),'Unrelated native section changed: '+k);
+  // Reconcile the actual byte stream as well as parsed invariants. Name
+  // insertion happens only at the NODENAME end (or before BEND if absent).
+  // Exact reverse witness removes those inserted lines and restores only
+  // proven CONTROL/name-pointer/name-field lines.
+  const aligned=q.lines.slice(),added=aligned.length-p.lines.length;
+  need(added>=0,'Unexpected native name line removal');
+  let insertion=0,inserted=[];
+  if(added){
+   const at=p.headers.get('NODENAME');
+   insertion=at==null?p.headers.get('BEND'):[...p.headers.values()].find(n=>n>at)??(p.lines.at(-1)===''?p.lines.length-1:p.lines.length);
+   need(Number.isInteger(insertion)&&insertion>=0,'Native name insertion anchor missing');
+   inserted=aligned.splice(insertion,added);
+   need(inserted.join(q.eol).length+q.eol.length===out.insertedBytes,'Native name insertion length mismatch');
+  }
+  const changedLines=[],cAt=p.headers.get('CONTROL')+1,eAt=p.headers.get('ELEMENTS')+1,nAt=p.headers.get('NODENAME');
+  const owners=new Map(before.owners.filter(x=>x.family==='NODENAME').map(o=>[o.pointer,o]));
+  for(let i=0;i<p.lines.length;i++){
+   const old=p.lines[i],fresh=aligned[i];if(old===fresh)continue;
+   let expected=old;
+   if(i===cAt)expected=old.slice(0,41)+String(after.counts[3]).padStart(13,' ')+old.slice(54);
+   else if(i>=eAt&&i<eAt+before.elements.length*15&&(i-eAt)%15===13){
+    const e=after.elements[Math.floor((i-eAt)/15)];expected=old.slice(0,67)+String(e.pointers[11]).padStart(13,' ')+old.slice(80);
+   }else if(nAt!=null&&i>nAt&&i<=nAt+before.counts[3]){
+    const o=owners.get(i-nAt);need(o,'Name record missing exact owner');
+    if(chosen.has(o.from))expected=expected.slice(0,2)+chosen.get(o.from).padEnd(26,' ')+expected.slice(28);
+    if(chosen.has(o.to))expected=expected.slice(0,28)+chosen.get(o.to).padEnd(25,' ')+expected.slice(53);
+   }else throw Error('Unrelated native line changed during name export');
+   need(expected===fresh,'Name fixed-field byte authority mismatch');
+   changedLines.push({line:i+1,oldLine:old,newLine:fresh});
+   aligned[i]=old;
+  }
+  need(aligned.join(p.eol)===output,'Name inverse not byte-exact');
+  nameUndo={insertionLine:added?insertion+1:null,insertedLines:inserted,changedLines};
+  output=next;nameChanges=out.audit;nameFields=out.patchedFields;
+ }
+ // Actually execute the reverse of all three stages; the target original
+ // is not merely claimed to be preserved by its preimage hash.
+ let restored=output;
+ if(nameUndo){const p=parseSections(restored);if(nameUndo.insertedLines.length){const removed=p.lines.splice(nameUndo.insertionLine-1,nameUndo.insertedLines.length);need(same(removed,nameUndo.insertedLines),'Name undo insertion witness mismatch');}for(const e of nameUndo.changedLines){need(p.lines[e.line-1]===e.newLine,'Name undo line mismatch');p.lines[e.line-1]=e.oldLine;}restored=p.lines.join(p.eol);}
+ if(memberChanges.length){const p=parseSections(restored);for(const e of memberChanges){const row=p.lines[e.row-1];need(row.slice(e.start,e.end)===e.newToken,'Member undo token mismatch');p.lines[e.row-1]=row.slice(0,e.start)+e.oldToken+row.slice(e.end);}restored=p.lines.join(p.eol);}
+ for(const e of frictionChanges){need(restored.slice(e.byteOffset,e.byteOffset+13)===e.newToken,'Friction undo token mismatch');restored=restored.slice(0,e.byteOffset)+e.oldToken+restored.slice(e.byteOffset+13);}
+ need(restored===original,'Combined review copy inverse not byte-exact');
+ const receipt={schema:'cii-reviewed-transfer-copy-v1',status:'REVIEW_COPY_ONLY',write_authority:'NEW_COPY_ONLY_NOT_ENGINEERING_RELEASE',sourceSha:preview.fromSha,targetSha:preview.toSha,previewSha,mappingReceiptSha:preview.mappingReceiptSha,previewIssueId:preview.previewIssueId,direction:preview.direction,nameChanges,nameFields,memberChanges,frictionChanges,nameUndo,selectedLedgerRows:selectedRows,remainingLedgerRows:preview.rows.length-selected.length-selectedPairs.length,postSha256:await shaText(output),undoSha256:await shaText(restored),originalSha256:await shaText(original),originalUnchanged:true,output_text:output};
+ return {...receipt,receiptSha256:await shaText(JSON.stringify(receipt))};
 }
 
 // Private byte postimage construction; reachable only via a live authority

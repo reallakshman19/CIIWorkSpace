@@ -23,6 +23,14 @@ try{
  await page.locator('#allAnchors').click();assert.equal(await page.locator('[id^="removeH"]').count(),3);
  await page.locator('#cTol').fill('1,1,1');await page.locator('#runC').click();await wait('Method C review complete');
  const download=async id=>{const d=page.waitForEvent('download');await page.locator(id).click();return JSON.parse(await fs.readFile(await(await d).path(),'utf8'))};
+ // Compare canvas wheel gesture: dotted/confirmed links persist with an
+ // edge continuation, then fit restores all actual endpoint locations.
+ await page.waitForFunction(()=>Number(document.querySelector('#mappingLinks').dataset.visibleConfirmed)===3);const originalCount=await page.locator('#mappingLinks [data-review-link]').count();
+ await page.locator('#canA').scrollIntoViewIfNeeded();const zz=await page.locator('#canA').boundingBox();await page.mouse.move(zz.x+zz.width*.1,zz.y+zz.height*.15);await page.mouse.wheel(0,-3000);
+ await page.waitForFunction(()=>Number(document.querySelector('#mappingLinks').dataset.offscreenConfirmed)>0);
+ assert.ok(await page.locator('#mappingLinks [data-edge-continuation]').count()>0);
+ assert.ok(await page.locator('#mappingLinks [data-review-link]').count()>=originalCount);
+ await page.locator('#fit').click();await page.waitForFunction(()=>Number(document.querySelector('#mappingLinks').dataset.offscreenConfirmed)===0);
  const before=await download('#exportC');assert.equal(before.candidates.rows.length,40);assert.equal(before.anchors.length,3);
  await page.waitForFunction(()=>document.querySelector('#mappingLinks [data-review-link="candidate"][data-node-a="35"]'));
  const line=page.locator('#mappingLinks [data-review-link="candidate"][data-node-a="35"]');

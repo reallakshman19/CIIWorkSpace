@@ -9,12 +9,28 @@ export function nodeAt(canvas, clientX, clientY, preferred) {
   const chosen = candidates.find(p => p.node === preferred);
   return {point: chosen ?? (candidates.length === 1 ? candidates[0] : null), ambiguous: !chosen && candidates.length > 1};
 }
+// Keep every real mapped endpoint represented when zoom/pan pushes it out of
+// the canvas. The edge marker is a visual continuation, never a physical hit.
+export function projectedEndpoint(xy,rect,splitRect,inset=7){
+  const [x,y]=xy??[];
+  if(!Number.isFinite(x)||!Number.isFinite(y)||rect.width<=0||rect.height<=0)return null;
+  const visible=x>=0&&x<=rect.width&&y>=0&&y<=rect.height;
+  let px=x,py=y;
+  if(!visible){
+    const cx=rect.width/2,cy=rect.height/2,dx=x-cx,dy=y-cy;
+    const hx=Math.max(0,cx-inset),hy=Math.max(0,cy-inset);
+    const t=Math.min(dx?hx/Math.abs(dx):Infinity,dy?hy/Math.abs(dy):Infinity,1);
+    px=cx+dx*t;py=cy+dy*t;
+  }
+  return {xy:[rect.left-splitRect.left+px,rect.top-splitRect.top+py],visible};
+}
 export class MappingConnector {
   constructor({split,svg,canvases,pending,pairs,enabled,canStart,onDrop,onMessage,reviewLinks=[],onSelect=null}) {
     Object.assign(this,{split,svg,canvases,pending,pairs,enabled,canStart,onDrop,onMessage,reviewLinks,onSelect});
     this.abort = new AbortController();
     this.drag = null;
     this.frame = 0;
+    this.linkElements=new Map();
     const opts = {capture:true,signal:this.abort.signal};
     for (const [side,c] of Object.entries(canvases)) {
       const el=c.canvas;
@@ -26,6 +42,17 @@ export class MappingConnector {
       c.onDraw=()=>this.schedule();
     }
     window.addEventListener('keydown',e=>{if(e.key==='Escape' && this.drag){e.preventDefault();this.cancel('Connector cancelled; mapping unchanged.')}},opts);
+    // SVG path hit targets can receive a wheel event instead of the canvas.
+    // Forward it to the underlying pane without changing node selection.
+    svg.addEventListener('wheel',e=>{
+      for(const c of Object.values(canvases)){
+        const r=c.canvas.getBoundingClientRect();
+        if(e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom){
+          e.preventDefault();c.zoomBy(Math.exp(-e.deltaY*.0012),[e.clientX-r.left,e.clientY-r.top]);break;
+        }
+      }
+    },{passive:false,signal:this.abort.signal});
+    if(globalThis.ResizeObserver){this.observer=new ResizeObserver(()=>this.schedule());this.observer.observe(split);}
     this.schedule();
   }
   schedule(){if(!this.frame)this.frame=requestAnimationFrame(()=>{this.frame=0;this.paint()});}
@@ -61,42 +88,59 @@ export class MappingConnector {
     const screen={};
     for(const [side,c] of Object.entries(this.canvases)){
       const r=c.canvas.getBoundingClientRect(), pts=new Map();
-      for(const p of c.points)if(p.xy[0]>=0&&p.xy[0]<=r.width&&p.xy[1]>=0&&p.xy[1]<=r.height) pts.set(p.node,[r.left-rect.left+p.xy[0],r.top-rect.top+p.xy[1]]);
+      for(const p of c.points){const end=projectedEndpoint(p.xy,r,rect);if(end)pts.set(p.node,end);}
       screen[side]=pts;
     }
-    const path=(a,b)=>a&&b?`M${a[0]} ${a[1]} L${b[0]} ${b[1]} `:'';
-    let confirmed='',n=0;
-    for(const p of this.pairs){const d=path(screen.A.get(p.nodeA),screen.B.get(p.nodeB));if(d){confirmed+=d;n++;}}
+    const path=(a,b)=>a&&b?`M${a.xy[0]} ${a.xy[1]} L${b.xy[0]} ${b.xy[1]} `:'';
+    let confirmed='',n=0,offscreen=0;
+    for(const p of this.pairs){const a=screen.A.get(p.nodeA),b=screen.B.get(p.nodeB),d=path(a,b);if(d){if(!this.onSelect)confirmed+=d;n++;if(!a.visible||!b.visible)offscreen++;}}
     const proposed=this.pairs.some(p=>p.nodeA===this.pending.A&&p.nodeB===this.pending.B)?'':path(screen.A.get(this.pending.A),screen.B.get(this.pending.B));
     let dragging='',drop=null,dropId='';
     if(this.drag){
       const d=this.drag,other=d.side==='A'?'B':'A';
       const hit=nodeAt(this.canvases[other],d.x,d.y,this.pending[other]);
       if(hit.point){drop=screen[other].get(hit.point.node);dropId=hit.point.node;}
-      dragging=path(screen[d.side].get(d.node),drop??[d.x-rect.left,d.y-rect.top]);
+      dragging=path(screen[d.side].get(d.node),drop??{xy:[d.x-rect.left,d.y-rect.top]});
     }
     const ring=this.svg.querySelector('[data-drop-ring]'),label=this.svg.querySelector('[data-drop-label]');
     ring.setAttribute('visibility',drop?'visible':'hidden');label.setAttribute('visibility',drop?'visible':'hidden');
-    if(drop){ring.setAttribute('cx',drop[0]);ring.setAttribute('cy',drop[1]);label.setAttribute('x',drop[0]+12);label.setAttribute('y',drop[1]-12);label.textContent=dropId;}
+    if(drop){ring.setAttribute('cx',drop.xy[0]);ring.setAttribute('cy',drop.xy[1]);label.setAttribute('x',drop.xy[0]+12);label.setAttribute('y',drop.xy[1]-12);label.textContent=dropId;}
 
     this.svg.setAttribute('viewBox',`0 0 ${rect.width} ${rect.height}`);
     this.svg.querySelector('[data-link="confirmed"]').setAttribute('d',confirmed);
     this.svg.querySelector('[data-link="pending"]').setAttribute('d',proposed);
     this.svg.querySelector('[data-link="dragging"]').setAttribute('d',dragging);
-    this.svg.dataset.visibleConfirmed=String(n);
+    this.svg.dataset.visibleConfirmed=String(n);this.svg.dataset.offscreenConfirmed=String(offscreen);
     const group=this.svg.querySelector('[data-review-links]');
     if(group){
       const rows=[...this.reviewLinks,...(this.onSelect?this.pairs.map(p=>({...p,kind:'confirmed'})):[])];
-      const elements=[];let count=0;
+      const keep=new Set(),markerKeys=new Set();let count=0;
+      const markers=document.createDocumentFragment(),markerGroup=this.svg.querySelector('[data-edge-continuations]');
       for(const p of rows){
-        const d=path(screen.A.get(p.nodeA),screen.B.get(p.nodeB));if(!d)continue;
-        const e=document.createElementNS('http://www.w3.org/2000/svg','path');
-        e.setAttribute('d',d);e.dataset.reviewLink=p.kind;e.dataset.nodeA=p.nodeA;e.dataset.nodeB=p.nodeB;
-        if(this.onSelect){e.setAttribute('tabindex','0');e.setAttribute('role','button');const label=p.kind+' '+p.nodeA+' → '+p.nodeB+' · '+(p.status??'reviewed');e.setAttribute('aria-label',label);const title=document.createElementNS(e.namespaceURI,'title');title.textContent=label;e.append(title);e.onclick=()=>this.onSelect(p);e.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();this.onSelect(p);}};}
-        elements.push(e);count++;
+        const a=screen.A.get(p.nodeA),b=screen.B.get(p.nodeB),d=path(a,b);if(!d)continue;
+        const id=JSON.stringify([p.kind,p.nodeA,p.nodeB]);if(keep.has(id))continue;keep.add(id);
+        let e=this.linkElements.get(id);
+        if(!e){
+          e=document.createElementNS('http://www.w3.org/2000/svg','path');
+          e.dataset.reviewLink=p.kind;e.dataset.nodeA=p.nodeA;e.dataset.nodeB=p.nodeB;
+          if(this.onSelect){e.setAttribute('tabindex','0');e.setAttribute('role','button');e.append(document.createElementNS(e.namespaceURI,'title'));}
+          group.append(e);this.linkElements.set(id,e);
+        }
+        e.setAttribute('d',d);e.dataset.offscreen=(!a.visible||!b.visible)?'true':'false';
+        if(this.onSelect){const label=p.kind+' '+p.nodeA+' → '+p.nodeB+' · '+(p.status??'reviewed')+(!a.visible?' · A off-screen':'')+(!b.visible?' · B off-screen':'');e.setAttribute('aria-label',label);e.firstChild.textContent=label;e.onclick=()=>this.onSelect(p);e.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();this.onSelect(p);}};}
+        count++;
+        for(const q of [a,b])if(!q.visible){
+          // Coalesce nearby boundary markers for large mapping ledgers.
+          const key=JSON.stringify([p.kind,Math.round(q.xy[0]/4),Math.round(q.xy[1]/4)]);
+          if(markerKeys.has(key))continue;markerKeys.add(key);
+          const marker=document.createElementNS(e.namespaceURI,'circle');
+          marker.dataset.edgeContinuation=p.kind;marker.setAttribute('cx',q.xy[0]);marker.setAttribute('cy',q.xy[1]);marker.setAttribute('r','3');
+          markers.append(marker);
+        }
       }
-      group.replaceChildren(...elements);this.svg.dataset.visibleReview=String(count);
+      for(const [id,e]of this.linkElements)if(!keep.has(id)){e.remove();this.linkElements.delete(id);}
+      markerGroup?.replaceChildren(markers);this.svg.dataset.visibleReview=String(count);
     }
   }
-  destroy(){this.abort.abort();const d=this.drag;this.drag=null;if(d?.el.hasPointerCapture(d.pointer))d.el.releasePointerCapture(d.pointer);if(this.frame)cancelAnimationFrame(this.frame);for(const c of Object.values(this.canvases))c.onDraw=null;}
+  destroy(){this.abort.abort();this.observer?.disconnect();const d=this.drag;this.drag=null;if(d?.el.hasPointerCapture(d.pointer))d.el.releasePointerCapture(d.pointer);if(this.frame)cancelAnimationFrame(this.frame);for(const c of Object.values(this.canvases))c.onDraw=null;}
 }
