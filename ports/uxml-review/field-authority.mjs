@@ -3,12 +3,9 @@
 // unit writes remain read-only; only sole authored derived process fields may
 // generate an explicitly marked UXML review copy.
 import {authoredObject,uniqueCanonicalObject} from './identity.mjs';
-import {jsonFields} from './json-fields.mjs';
+import {catalogueAuthority,geometryKeys as geometry,engineeringAttributeKeys as attr} from './catalogue-authority.mjs';
 import {sectionAuthority} from './section-authority.mjs';
-const geometry=new Set(['odMm','wallThicknessMm','reducerSmallOdMm','reducerSmallWallThicknessMm','branchOdMm','branchWallThicknessMm']);
-const attr=new Set([...Array.from({length:9},(_,i)=>'TEMPERATURE-'+(i+1)),...Array.from({length:9},(_,i)=>'PRESSURE-'+(i+1)),'CORROSION-ALLOWANCE','INSULATION-THICKNESS','FLUID-DENSITY-KG-M3','INSULATION-DENSITY-KG-M3','WEIGHT','CII-MATERIAL-NUMBER']);
-const index=new WeakMap();
-function metadata(d){if(!index.has(d)){const entries=[...d.objects.values()];index.set(d,{header:entries.find(o=>o.collection==='Header')?.value,units:entries.find(o=>o.collection==='Units')?.value??{}})}return index.get(d);}
+function metadata(d){return d.authorityValid?{header:d.authorityMetadata?.header,units:d.authorityMetadata?.units??{}}:{header:null,units:{}};}
 function parse(path){const m=path.match(/^\/(rawAttributes|normalized|derived\/engineeringAttributes|derived\/engineeringGeometry)\/([^/]+)$/);if(!m)return null;const key=m[2].replaceAll('~1','/').replaceAll('~0','~');if(!geometry.has(key)&&!attr.has(key))return null;return {key,lane:m[1],family:geometry.has(key)?'geometry':key.startsWith('TEMPERATURE-')?'temperature':key.startsWith('PRESSURE-')?'pressure':key.endsWith('KG-M3')?'density':key==='CII-MATERIAL-NUMBER'?'material':key==='WEIGHT'?'weight':'length'};}
 const abs=n=>n<0n?-n:n;
 const gcd=(a,b)=>{a=abs(a);while(b){[a,b]=[b,a%b]}return a||1n};
@@ -37,25 +34,6 @@ function canonical(q,family,rawUnit){
 }
 function lanes(o,key){const path=key.replaceAll('~','~0').replaceAll('/','~1'),names=['/rawAttributes/','/normalized/','/derived/engineeringAttributes/','/derived/engineeringGeometry/'];
  return names.map(p=>({path:p+path,f:o.fields.get(p+path)})).filter(x=>x.f&&x.f.value!==null&&x.f.value!=='');}
-const canonicalCatalogueKey=s=>String(s).trim().replace(/[-_\s]/g,'').toUpperCase();
-const catalogueKeys=new Set([...geometry,...attr,'weight'].map(canonicalCatalogueKey));
-function catalogueAuthority(o,key){
- const raw=o.value.rawAttributes??{},markers=Object.keys(raw).filter(k=>canonicalCatalogueKey(k)==='CATALOGUEFIELDSOURCES');
- if(!markers.length)return {held:false,reason:null};
- if(markers.length!==1)return {held:true,reason:'Ambiguous catalogue marker aliases'};
- const cat=raw[markers[0]];let c;
- try{c=typeof cat==='string'?jsonFields(cat).value:cat}catch{return {held:true,reason:'Invalid embedded catalogue JSON or duplicate key'};}
- if(!c||typeof c!=='object'||Array.isArray(c))return {held:true,reason:'Malformed catalogue ownership declaration'};
- const seen=new Set(),wanted=canonicalCatalogueKey(key);
- for(const [k,v] of Object.entries(c)){
-  const normalized=canonicalCatalogueKey(k);
-  if(seen.has(normalized)||!catalogueKeys.has(normalized)||!v||typeof v!=='object'||Array.isArray(v)||!Object.hasOwn(v,'sourceValue'))return {held:true,reason:'Unresolved or malformed catalogue field authority: '+k};
-  seen.add(normalized);
-  const value=v.sourceValue;
-  if(!['number','string'].includes(typeof value)||!decimal({type:typeof value,value,lexeme:String(value)}))return {held:true,reason:'Invalid catalogue source value: '+k};
- }
- return {held:seen.has(wanted),reason:seen.has(wanted)?'Catalogue owns the selected field':null};
-}
 function authority(o,desc){const entries=lanes(o,desc.key),values=entries.map(x=>({...x,q:decimal(x.f)}));
  // A normalized classification number is not an independent approved engineering lane.
  const invalid=values.some(x=>!x.q||x.path.startsWith('/normalized/'));
@@ -71,6 +49,7 @@ export function engineeringFieldReview(a,b,x,y,fp,tp,s,t){
  const evidence={family:A.family,key:A.key,sourceUnit:ua,targetUnit:ub,...(A.family==='pressure'?{sourcePressureBasis:metadata(a).units.pressureBasis??null,targetPressureBasis:metadata(b).units.pressureBasis??null}:{}),canonicalBasis:{temperature:'K',pressure:'kPa',geometry:'mm',length:'mm',density:'kg/m³',weight:'kg',material:'catalogue code'}[A.family],sourceCanonical:show(sa),targetCanonical:show(tb),sourceLanes:la.entries,targetLanes:lb.entries,sourceCatalogue:la.catalogue,targetCatalogue:lb.catalogue,sourceCatalogueReason:la.catalogueReason,targetCatalogueReason:lb.catalogueReason};
  const out=(status,reason)=>({status,reason,evidence});
  if(!s||!t)return out('MISSING_FIELD','No value inferred for absent lane');
+ if(!a.authorityValid||!b.authorityValid)return out('ENGINEERING_AUTHORITY_REVIEW','Noncanonical namespace or section metadata; no engineering authority');
  if(la.conflict||lb.conflict||la.catalogue||lb.catalogue||A.lane==='normalized'||B.lane==='normalized')return out('ENGINEERING_AUTHORITY_REVIEW','Conflicting, classification or catalogue authority requires explicit reconciliation');
  if(A.family==='geometry'&&['odMm','wallThicknessMm'].includes(A.key)&&(!sectionAuthority(a,x).ok||!sectionAuthority(b,y).ok))return out('ENGINEERING_AUTHORITY_REVIEW','Shared section authority requires coherent millimetre OD/wall and no conflicting lanes');
  if(!sa||!tb)return out('UNIT_OR_VALUE_UNASSESSED','Explicit supported units and finite exact decimal required');

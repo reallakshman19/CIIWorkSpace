@@ -51,3 +51,17 @@ test('Unresolved sourceRef on one owner does not deny unrelated authored copy; m
  await assert.rejects(exportCopy(A,B,[r],[p,p2],fields,'A→B',l.rows.map(x=>x.id)),/held or stale/);
  const c=await exportCopy(A,B,[r],[p,p2],fields,'A→B',[l.rows[0].id]);assert.equal(fromUxmlXml(c.text).components[0].derived.engineeringAttributes[k],100);assert.equal(fromUxmlXml(c.text).components[1].derived.engineeringAttributes[k],50);
 });
+test('UX-IR-R01/R02 foreign metadata and incoming graph provenance hold both directions, unrelated authored component still selectable',async()=>{
+ const {sampleUxml}=await import('../ports/uxml-review/sample.mjs'),key='TEMPERATURE-1',path=der(key);
+ for(const side of ['A','B']){
+  const source=fromUxmlXml(sampleUxml(side));source.segments.push({...structuredClone(source.segments[0]),id:side+'-incoming-native',sourceRefs:[{sourceId:'cii-native-index',recordId:'E1',revision:'R0'}]});
+  const A=await discover(side==='A'?toUxmlXml(source):sampleUxml('A')),B=await discover(side==='B'?toUxmlXml(source):sampleUxml('B'));
+  const x=[...A.objects.values()].find(o=>o.id==='A-C1'),y=[...B.objects.values()].find(o=>o.id==='B-C1'),r=typeRule(A,B,x.typeKey,y.typeKey),p1=objectPair(A,B,r,x.key,y.key),p2=objectPair(A,B,r,[...A.objects.values()].find(o=>o.id==='A-C3').key,[...B.objects.values()].find(o=>o.id==='B-C3').key,[p1]),f=fieldRule(A,B,r,path,path);
+  for(const dir of ['A→B','B→A']){const l=preview(A,B,[r],[p1,p2],[f],dir);assert.equal(l.rows[0].status,'ENGINEERING_AUTHORITY_REVIEW');assert.equal(l.rows[1].status,'AUTHORED_PROCESS_COPY_REVIEW');
+   await assert.rejects(exportCopy(A,B,[r],[p1,p2],[f],dir,l.rows.map(o=>o.id)),/held or stale/);const out=await exportCopy(A,B,[r],[p1,p2],[f],dir,[l.rows[1].id]);assert.equal(out.original,dir==='A→B'?B.text:A.text);}
+ }
+ for(const tag of ['Header','Units','Adapter'])for(const side of ['A','B']){
+  const altered=sampleUxml(side).replace('<'+tag+' data=','<'+tag+' xmlns="urn:foreign" data='),A=await discover(side==='A'?altered:sampleUxml('A')),B=await discover(side==='B'?altered:sampleUxml('B')),x=[...A.objects.values()].find(o=>o.id==='A-C1'),y=[...B.objects.values()].find(o=>o.id==='B-C1'),r=typeRule(A,B,x.typeKey,y.typeKey),p=objectPair(A,B,r,x.key,y.key),f=fieldRule(A,B,r,path,path);
+  for(const dir of ['A→B','B→A']){const row=preview(A,B,[r],[p],[f],dir).rows[0];assert.equal(row.status,'ENGINEERING_AUTHORITY_REVIEW');await assert.rejects(exportCopy(A,B,[r],[p],[f],dir,[row.id]),/held or stale/);}
+ }
+});

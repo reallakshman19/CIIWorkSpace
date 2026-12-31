@@ -15,8 +15,8 @@ const indexCache=new WeakMap();
 function index(doc){
  if(indexCache.has(doc))return indexCache.get(doc);
  const byId=new Map(),dupes=new Set(),supports=[],cells=new Map(),unresolved=[];
- let head=null,units=null,coupled=false;
- for(const o of doc.objects.values()){const k=JSON.stringify([o.collection,o.id]);if(byId.has(k))dupes.add(k);else byId.set(k,o);if(o.collection==='Header')head=o.value;if(o.collection==='Units')units=o.value;if(o.collection==='Supports')supports.push(o);if(['Components','Supports','Ports','Anchors'].includes(o.collection)&&hasCoupling(o.value))coupled=true;}
+ const {header:head,units}=doc.authorityMetadata??{};let coupled=false;
+ for(const o of doc.objects.values()){const k=JSON.stringify([o.collection,o.id]);if(byId.has(k))dupes.add(k);else byId.set(k,o);if(o.collection==='Supports')supports.push(o);if(['Components','Supports','Ports','Anchors'].includes(o.collection)&&hasCoupling(o.value))coupled=true;}
  const by=(collection,id)=>{if(typeof id!=='string'||!id.trim())return null;const k=JSON.stringify([collection,id]),o=byId.get(k);return !dupes.has(k)&&uniqueCanonicalObject(doc,o)?o:null};
  const bucket=p=>p.map(x=>Math.floor(x/1e-6));
  for(const o of supports){if(hasCoupling(o.value))coupled=true;const p=by('Anchors',o.value.supportAnchorId);if(!pos(p)){unresolved.push(o.key);continue;}const k=bucket(pos(p)).join(',');if(!cells.has(k))cells.set(k,[]);cells.get(k).push({o,p:pos(p)});}

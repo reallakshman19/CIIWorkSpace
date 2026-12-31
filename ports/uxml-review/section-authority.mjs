@@ -1,3 +1,4 @@
+import {catalogueAuthority} from './catalogue-authority.mjs';
 // Reviewed section comparison: explicit millimetre-suffixed dimensions only.
 // Compare exact decimal tokens, never rounded binary values across authority lanes.
 export function decimalWitness(field){
@@ -12,14 +13,13 @@ export function decimalWitness(field){
  while(n%10n===0n){n/=10n;power++}
  return {key:n.toString()+'e'+power,positive:n>0n,value:Number(text)};
 }
-const unitsCache=new WeakMap();
 export function sectionAuthority(doc,o){
- if(!unitsCache.has(doc))unitsCache.set(doc,[...doc.objects.values()].find(x=>x.collection==='Units')?.value??{});
- const units=unitsCache.get(doc),reasons=[],fields={};
+ const units=doc.authorityMetadata?.units??{},reasons=[],fields={};
+ if(!doc.authorityValid)reasons.push('Noncanonical namespace or section authority');
  // Explicit odMm/wallThicknessMm carry millimetre units. A contradictory
  // document declaration is not silently converted or ignored.
  if((units.bore!==undefined&&units.bore!=='MM')||(units.length!==undefined&&units.length!=='MM'))reasons.push('Section unit declaration contradicts MM field suffix');
- if(Object.hasOwn(o.value.rawAttributes??{},'CATALOGUE-FIELD-SOURCES'))reasons.push('Catalogue authority needs explicit reconciliation');
+ for(const field of ['odMm','wallThicknessMm']){const c=catalogueAuthority(o,field);if(c.held&&!reasons.includes(c.reason))reasons.push(c.reason);}
  for(const key of ['odMm','wallThicknessMm']){
   const base='/derived/engineeringGeometry/'+key,entry=o.fields.get(base),q=decimalWitness(entry),lanes=[];
   for(const prefix of ['/rawAttributes/','/normalized/','/derived/engineeringAttributes/','/derived/engineeringGeometry/']){

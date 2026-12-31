@@ -20,6 +20,7 @@ jobs:
       - run: node tests/native-v14-scale.mjs
       - run: node tests/component-compare-scale.mjs
       - run: node tests/transfer-preview-scale.mjs
+      - run: node tests/uxml-owner-index-scale.mjs
       - run: npm install --no-save --package-lock=false playwright
       - run: npx playwright install --with-deps chromium
       - run: node tests/uxml-review-browser.mjs

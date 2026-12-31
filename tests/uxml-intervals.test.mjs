@@ -61,3 +61,12 @@ test('UX-IR-04–06 duplicated segments/ports, explicit off-axis branches and in
  ];
  for(const change of changes){const a=graph('A',false),b=graph('B',true);change(a,b);const A=await discover(toUxmlXml(a)),B=await discover(toUxmlXml(b)),pairs=['start','end','third'].map(n=>({source:[...A.objects.values()].find(o=>o.id==='A'+n).key,target:[...B.objects.values()].find(o=>o.id==='B'+n).key}));const r=intervalReview(A,B,pairs,pairs,.001);assert.ok(!r.rows.some(x=>x.status==='SPLIT_COVERAGE_REVIEW'));assert.equal(r.authority,'READ_ONLY_NO_TRANSFER');}
 });
+test('UX-IR-R03 shared catalogue aliases/malformed ownership keep measured overlap unassessed in either model',async()=>{
+ const bad=[{catalogue_field_sources:JSON.stringify({odMm:0})},{'CATALOGUE FIELD SOURCES':false},{'CATALOGUE-FIELD-SOURCES':null},{'catalogue-field-sources':'{"odMm":{"sourceValue":114.3},"OD_MM":{"sourceValue":114.3}}'},{'catalogue field sources':JSON.stringify({wallThicknessMm:{sourceValue:6.02}})},{'catalogue_field_sources':'{"odMm":{"sourceValue":114.3},"odMm":{"sourceValue":114.3}}'}];
+ for(const raw of bad)for(const side of ['A','B']){
+  const a=graph('A',false),b=graph('B',true);(side==='A'?a:b).components[0].rawAttributes=raw;const A=await discover(toUxmlXml(a)),B=await discover(toUxmlXml(b)),pairs=['start','end','third'].map(n=>({source:[...A.objects.values()].find(o=>o.id==='A'+n).key,target:[...B.objects.values()].find(o=>o.id==='B'+n).key}));const row=intervalReview(A,B,pairs,pairs,.001).rows[0];assert.equal(row.status,'SECTION_UNASSESSED');assert.ok(Math.abs(row.coveredMm-1000)<1e-6);
+ }
+});
+test('UX-IR-R01 foreign Units cannot register or qualify interval even though XML parses and original geometry is inspectable',async()=>{
+ const a=graph('A',false),b=graph('B',true);const A=await discover(toUxmlXml(a)),B=await discover(toUxmlXml(b).replace('<Units data=','<Units xmlns="urn:foreign" data=')),pairs=['start','end','third'].map(n=>({source:[...A.objects.values()].find(o=>o.id==='A'+n).key,target:[...B.objects.values()].find(o=>o.id==='B'+n).key}));const result=intervalReview(A,B,pairs,pairs,.001);assert.equal(result.rows[0].status,'SCHEMA_AUTHORITY_UNASSESSED');assert.equal(result.fit.accepted,false);assert.equal(result.authority,'READ_ONLY_NO_TRANSFER');
+});
