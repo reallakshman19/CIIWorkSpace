@@ -149,32 +149,42 @@ export function reciprocalPortReview(p,get,unit,member=(owner,collection,id)=>ha
 const pipelineKey=k=>k.replace(/[-_\s]/g,'').toLowerCase();
 const validRelationship=v=>typeof v==='string'&&v.length>0&&v.trim()===v&&!/[\u0000-\u001f\u007f]/.test(v);
 function pipelineClaims(o){
- const ids=new Set(),refs=new Set(),members=new Set();let invalid=false,reverseInvalid=false,reverse=false;
+ const ids=new Set(),refs=new Set(),members=new Set(),inventories=[];let invalid=false,reverseInvalid=false;
+ // Keep diagnostic names from malformed declarations for affected-owner attribution,
+ // but never derive authority from them. A reverse list is a complete assertion,
+ // not a fragment which may be combined with another declaration.
  const collectMembers=x=>{const todo=[x];while(todo.length){const v=todo.pop();if(validRelationship(v))members.add(v);else if(v&&typeof v==='object')for(const child of Object.values(v))todo.push(child);}};
- const todo=[o.value];
- while(todo.length){const v=todo.pop();if(!v||typeof v!=='object')continue;
+ const lanes=new Set(['rawAttributes','normalized','derived']);
+ const todo=[{v:o.value,depth:0,validLane:isMap(o.value)}];
+ while(todo.length){const {v,depth,validLane}=todo.pop();if(!v||typeof v!=='object')continue;
   for(const [k,x] of Object.entries(v)){
    const n=pipelineKey(k);
    if(n==='pipelineid'||n==='pipelineref'||n==='pipelinereference'){
+    // Empty string is a documented schema default only at a typed location.
+    if(!validLane)invalid=true;
     if(x==='')continue;
     if(!validRelationship(x))invalid=true;
     else (n==='pipelineid'?ids:refs).add(x);
    }else if(o.collection==='Pipelines'&&(n==='componentids'||n==='componentid'||n==='components')){
-    reverse=true;
-    if(!Array.isArray(x)||n==='componentid'){
+    const inventory=new Set();inventories.push(inventory);
+    if(!validLane||!Array.isArray(x)||n==='componentid'){
      reverseInvalid=true;
      collectMembers(x);
     }else for(const item of x){
-     if(!validRelationship(item)||members.has(item)){
+     if(!validRelationship(item)||inventory.has(item)){
       reverseInvalid=true;
       collectMembers(item);
-     }else members.add(item);
+     }else {inventory.add(item);members.add(item);}
     }
    }
-   if(x&&typeof x==='object')todo.push(x);
+   if(x&&typeof x==='object')todo.push({v:x,depth:depth+1,validLane:depth===0&&validLane&&lanes.has(k)&&isMap(x)});
   }
  }
- return {ids,refs,members,invalid:invalid||ids.size>1||refs.size>1,reverseInvalid,reverse};
+ // Identical complete repeated assertions are legitimate; duplicate members
+ // *within* an assertion are not. Keep the union only for diagnostic marking.
+ const first=inventories[0];
+ if(first&&inventories.some(set=>set.size!==first.size||[...set].some(id=>!first.has(id))))reverseInvalid=true;
+ return {ids,refs,members,invalid:invalid||ids.size>1||refs.size>1,reverseInvalid,reverse:inventories.length>0};
 }
 function pipelineAuthority(doc,get,mark){
  const byRef=new Map(),claims=new Map(),records=[],resolved=new Map(),pipelineBad=new Set();
@@ -210,9 +220,16 @@ function pipelineAuthority(doc,get,mark){
    if(!o||!resolved.get(o.key)?.ok||resolved.get(o.key)?.p!==p){pipelineBad.add(p.key);mark(o);}
   }
  }
+ // A missing forward-resolved member invalidates the complete reverse
+ // assertion for every affected member of that pipeline, not merely the
+ // omitted component. A separate pipeline remains independently eligible.
  for(const o of doc.objects.values())if(o.collection==='Components'){
-  const r=resolved.get(o.key),p=r.p;
-  if(p&&(pipelineBad.has(p.key)||pclaims(p).reverse&&!pclaims(p).members.has(o.canonicalId)))mark(o);
+  const p=resolved.get(o.key)?.p;
+  if(p&&pclaims(p).reverse&&!pclaims(p).members.has(o.canonicalId))pipelineBad.add(p.key);
+ }
+ for(const o of doc.objects.values())if(o.collection==='Components'){
+  const p=resolved.get(o.key)?.p;
+  if(p&&pipelineBad.has(p.key))mark(o);
  }
  // Any explicit pipeline claim in an owned anchor/port/segment/support must
  // resolve to precisely the declared component's pipeline. It is not an
