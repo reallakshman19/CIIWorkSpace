@@ -10,6 +10,7 @@ import {fromUxmlXml} from '../../vendor/converters/vendor/from-uxml-xml.js';
 import {toUxmlXml} from '../../vendor/converters/converters/uxml-cii/uxml-writer.js';
 import {hash} from '../../vendor/converters/tabs/model-converters/history/archive.js';
 import {parsePsi116Structure} from '../../vendor/converters/vendor/UxmlPsi116SchemaMapper.js';
+import {provenancePolicy,asciiLower,normalizeProvenance,markerName,knownMarker} from './provenance-policy.mjs';
 
 import {SOURCE_COMMIT,ROUTES,bytesOf,outputBytes,outputText} from './shared.mjs';
 export {SOURCE_COMMIT,ROUTES,bytesOf,outputBytes,outputText};
@@ -61,7 +62,7 @@ async function workerRunner(context,options={}){
     throw Error('Only the un-enriched, source-mapped PSI116 writer is available.');
   const primary=context.inputFiles.find(f=>f.role==='primary'),bytes=await bytesOf(primary.bytes),text=decode(bytes);
   checkXml(text);
-  if(isBuilderSource(text))throw Error('XML Builder source review cannot generate native CII.');
+  if(isBuilderSource(text,{requireXml:true}))throw Error('XML Builder source review cannot generate native CII.');
   const out=await post('/api/converters/psi',{operation:'psi-to-cii-v11',text,sourceSha:await hash(bytes)},options);
   if(readCiiVersion(out.output_text)!==11)throw Error('PSI writer returned unexpected dialect.');
   return {ok:true,reviewOnly:true,outputs:[{name:stem(primary.name)+'.cii',text:out.output_text,mime:'application/octet-stream'},audit(stem(primary.name)+'.writer.audit.json',info(out.audit))],
@@ -82,15 +83,18 @@ async function xmlProjection(text,name,sourceSha,missingLengthUnit){
 // references and CDATA. Match expanded local names conservatively even if a
 // marker uses a different namespace, rather than treating it as new authority.
 const psiSource=s=>s?.id==='PSI116'||s?.id==='PSI116-SOURCE'||s?.format==='PSI116';
-const localName=node=>String(node?.name??'').split(':').at(-1).toLowerCase();
-const markerValue=value=>String(value??'').trim().replace(/\s+/g,' ').toLowerCase();
-export function isBuilderSource(text){
- if(typeof text!=='string'||!text.trimStart().startsWith('<'))return false;
+const localName=node=>asciiLower(String(node?.name??'').split(':').at(-1));
+const looksLikeXml=text=>typeof text==='string'&&/^(?:\uFEFF)?[\x20\t\r\n]*</.test(text);
+export function isBuilderSource(text,{requireXml=false}={}){
+ if(!looksLikeXml(text)){
+   if(requireXml)throw Error('Malformed XML source envelope; no regeneration.');
+   return false;
+ }
  checkXml(text);
  const root=parsePsi116Structure(text),stack=[{node:root,parent:null,namespaces:Object.create(null)}];
  const psi=localName(root)==='pipestressexport';
  while(stack.length){
-   const {node,parent,namespaces:inherited}=stack.pop(),name=localName(node),value=markerValue(node.text);
+   const {node,namespaces:inherited}=stack.pop(),name=localName(node);
    // Resolve in-scope namespace declarations (including rebinding). The
    // identity gate is intentionally conservative: a known marker in a
    // foreign namespace is still not permission to regenerate native data.
@@ -98,15 +102,14 @@ export function isBuilderSource(text){
    const namespaces=declarations.length?Object.assign(Object.create(inherited),Object.fromEntries(declarations.map(([k,v])=>[k==='xmlns'?'':k.slice(6),v]))):inherited;
    const prefix=node.name.includes(':')?node.name.split(':')[0]:'';
    const namespace=namespaces[prefix];
-   if(psi&&(name==='source'||name==='fullname')&&prefix&&namespace===undefined)throw Error('Unbound PSI provenance namespace; no regeneration.');
+   if(psi&&markerName(name)&&prefix&&namespace===undefined)throw Error('Unbound PSI provenance namespace; no regeneration.');
 
-   if(name==='source'&&value==='xml builder'||name==='fullname'&&value==='/custom/xml_builder')return true;
-   // The native InputXML review export is also known Builder origin.
-   if(name==='pipingmodel'&&Object.entries(node.attributes||{}).some(([k,v])=>k.split(':').at(-1).toLowerCase()==='jobname'&&markerValue(v)==='xml_builder'))return true;
-   // Source and Pipe/FullName are simple-valued provenance fields. Mixed
-   // nested markup here is not a valid alternative origin declaration.
-   if(psi&&node.children.length&&((name==='source'&&parent===root)||(name==='fullname'&&localName(parent)==='pipe')))
-     throw Error('Ambiguous PSI source-origin marker; no regeneration.');
+   // Use the same simple-content policy as the native endpoint, anywhere
+   // in a PSI tree; nested provenance is ambiguous, not new write authority.
+   if(psi&&markerName(name)&&node.children.length)throw Error('Ambiguous PSI source-origin marker; no regeneration.');
+   if(knownMarker(name,node.text))return true;
+   // Native InputXML JobName is also known Builder origin.
+   if(name==='pipingmodel'&&Object.entries(node.attributes||{}).some(([k,v])=>asciiLower(k.split(':').at(-1))==='jobname'&&normalizeProvenance(v)===provenancePolicy.nativeJobName))return true;
    for(const child of node.children||[])stack.push({node:child,parent:node,namespaces});
  }
  return false;
@@ -118,8 +121,8 @@ function builderOrigin(doc){
  let known=doc.header?.reviewKind==='XML_BUILDER_SOURCE_REVIEW';
  for(const source of sources){
    const raw=source.sourceText;
-   if(psiSource(source)&&(typeof raw!=='string'||!raw.trimStart().startsWith('<')))throw Error('Embedded PSI116 source text missing or malformed; no regeneration.');
-   if(isBuilderSource(raw))known=true;
+   if(psiSource(source)&&!looksLikeXml(raw))throw Error('Embedded PSI116 source text missing or malformed; no regeneration.');
+   if(isBuilderSource(raw,{requireXml:psiSource(source)}))known=true;
  }
  return known;
 }
@@ -134,7 +137,7 @@ async function xmlToUxml(bytes,name,options){
     const mapped=await mapCaesarInputXmlReview(text,name,sourceSha,options);
     return {ok:true,reviewOnly:true,reviewMessage:mapped.doc.header.notes,outputs:[{name:stem(name)+'.inputxml.geometry-review.uxml',text:toUxmlXml(mapped.doc),mime:'application/xml;charset=utf-8'},audit(stem(name)+'.inputxml-uxml.audit.json',info(mapped.report))],logs:{stdout:[mapped.doc.header.notes],stderr:[]}};
   }
-  const builderReview=isBuilderSource(text)||(options.xmlBuilderReview===true&&options.analysisRelease==='BLOCKED');
+  const builderReview=isBuilderSource(text,{requireXml:true})||(options.xmlBuilderReview===true&&options.analysisRelease==='BLOCKED');
   const {result,review}=await xmlProjection(text,name,sourceSha,options.missingLengthUnit);
   const {doc,...rest}=result,report=info({...rest,sourceSha256:sourceSha,sourceFormat:'PSI116',geometryReviewAvailable:!!review,analysisReleaseBlocked:result.releaseBlocked});
   // The audit uses upstream diagnostic and repair scanner; never commit a

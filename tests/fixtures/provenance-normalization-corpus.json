@@ -1,0 +1,252 @@
+[
+  {
+    "label": "U+0009",
+    "codePoint": 9,
+    "validXml10": true,
+    "value": "\tXmL\t\tBuIlDeR\t",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+000A",
+    "codePoint": 10,
+    "validXml10": true,
+    "value": "\nXmL\n\nBuIlDeR\n",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+000B",
+    "codePoint": 11,
+    "validXml10": false,
+    "value": "\u000bXmL\u000b\u000bBuIlDeR\u000b",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+000C",
+    "codePoint": 12,
+    "validXml10": false,
+    "value": "\fXmL\f\fBuIlDeR\f",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+000D",
+    "codePoint": 13,
+    "validXml10": true,
+    "value": "\rXmL\r\rBuIlDeR\r",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+001C",
+    "codePoint": 28,
+    "validXml10": false,
+    "value": "\u001cXmL\u001c\u001cBuIlDeR\u001c",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+001D",
+    "codePoint": 29,
+    "validXml10": false,
+    "value": "\u001dXmL\u001d\u001dBuIlDeR\u001d",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+001E",
+    "codePoint": 30,
+    "validXml10": false,
+    "value": "\u001eXmL\u001e\u001eBuIlDeR\u001e",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+001F",
+    "codePoint": 31,
+    "validXml10": false,
+    "value": "\u001fXmL\u001f\u001fBuIlDeR\u001f",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+0020",
+    "codePoint": 32,
+    "validXml10": true,
+    "value": " XmL  BuIlDeR ",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+0085",
+    "codePoint": 133,
+    "validXml10": true,
+    "value": "\u0085XmL\u0085\u0085BuIlDeR\u0085",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+00A0",
+    "codePoint": 160,
+    "validXml10": true,
+    "value": "\u00a0XmL\u00a0\u00a0BuIlDeR\u00a0",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+1680",
+    "codePoint": 5760,
+    "validXml10": true,
+    "value": "\u1680XmL\u1680\u1680BuIlDeR\u1680",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+2000",
+    "codePoint": 8192,
+    "validXml10": true,
+    "value": "\u2000XmL\u2000\u2000BuIlDeR\u2000",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+2001",
+    "codePoint": 8193,
+    "validXml10": true,
+    "value": "\u2001XmL\u2001\u2001BuIlDeR\u2001",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+2002",
+    "codePoint": 8194,
+    "validXml10": true,
+    "value": "\u2002XmL\u2002\u2002BuIlDeR\u2002",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+2003",
+    "codePoint": 8195,
+    "validXml10": true,
+    "value": "\u2003XmL\u2003\u2003BuIlDeR\u2003",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+2004",
+    "codePoint": 8196,
+    "validXml10": true,
+    "value": "\u2004XmL\u2004\u2004BuIlDeR\u2004",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+2005",
+    "codePoint": 8197,
+    "validXml10": true,
+    "value": "\u2005XmL\u2005\u2005BuIlDeR\u2005",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+2006",
+    "codePoint": 8198,
+    "validXml10": true,
+    "value": "\u2006XmL\u2006\u2006BuIlDeR\u2006",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+2007",
+    "codePoint": 8199,
+    "validXml10": true,
+    "value": "\u2007XmL\u2007\u2007BuIlDeR\u2007",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+2008",
+    "codePoint": 8200,
+    "validXml10": true,
+    "value": "\u2008XmL\u2008\u2008BuIlDeR\u2008",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+2009",
+    "codePoint": 8201,
+    "validXml10": true,
+    "value": "\u2009XmL\u2009\u2009BuIlDeR\u2009",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+200A",
+    "codePoint": 8202,
+    "validXml10": true,
+    "value": "\u200aXmL\u200a\u200aBuIlDeR\u200a",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+2028",
+    "codePoint": 8232,
+    "validXml10": true,
+    "value": "\u2028XmL\u2028\u2028BuIlDeR\u2028",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+2029",
+    "codePoint": 8233,
+    "validXml10": true,
+    "value": "\u2029XmL\u2029\u2029BuIlDeR\u2029",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+202F",
+    "codePoint": 8239,
+    "validXml10": true,
+    "value": "\u202fXmL\u202f\u202fBuIlDeR\u202f",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+205F",
+    "codePoint": 8287,
+    "validXml10": true,
+    "value": "\u205fXmL\u205f\u205fBuIlDeR\u205f",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+3000",
+    "codePoint": 12288,
+    "validXml10": true,
+    "value": "\u3000XmL\u3000\u3000BuIlDeR\u3000",
+    "expected": "xml builder"
+  },
+  {
+    "label": "U+FEFF",
+    "codePoint": 65279,
+    "validXml10": true,
+    "value": "\ufeffXmL\ufeff\ufeffBuIlDeR\ufeff",
+    "expected": "xml builder"
+  },
+  {
+    "label": "non-whitespace U+180E",
+    "value": "XML\u180eBuilder",
+    "expected": "xml\u180ebuilder"
+  },
+  {
+    "label": "non-whitespace U+200B",
+    "value": "XML\u200bBuilder",
+    "expected": "xml\u200bbuilder"
+  },
+  {
+    "label": "non-whitespace U+2060",
+    "value": "XML\u2060Builder",
+    "expected": "xml\u2060builder"
+  },
+  {
+    "label": "non-whitespace U+200D",
+    "value": "XML\u200dBuilder",
+    "expected": "xml\u200dbuilder"
+  },
+  {
+    "label": "mixed canonical whitespace",
+    "value": "\u0085\ufeffXML\u00a0\t\u2007Builder\u2000\n",
+    "expected": "xml builder"
+  },
+  {
+    "label": "ASCII case only",
+    "value": "XM\u2112 Bu\u0130lder",
+    "expected": "xm\u2112 bu\u0130lder"
+  },
+  {
+    "label": "ordinary author",
+    "value": " Ordinary   Author ",
+    "expected": "ordinary author"
+  },
+  {
+    "label": "FullName",
+    "value": "\u0085/CUSTOM/XML_BUILDER\u202f",
+    "expected": "/custom/xml_builder"
+  }
+]

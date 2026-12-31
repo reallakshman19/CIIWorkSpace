@@ -25,7 +25,9 @@ export const SAMPLE=Object.freeze({
 const t=v=>String(v??'').trim();
 const unique=(a)=>[...new Set(a)];
 const key=(b,n)=>JSON.stringify([b,n]);
-const finite=v=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(t(v))&&Number.isFinite(Number(v))&&(Number(v)!==0||!/[1-9]/.test(t(v).split(/[eE]/)[0]));
+const decimalToken=/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+const finite=v=>decimalToken.test(t(v))&&Number.isFinite(Number(v))&&(Number(v)!==0||!/[1-9]/.test(t(v).split(/[eE]/)[0]));
+const discreteFields=new Set(['materialCode','rigid','endpoint']);
 const numericFields=new Set(['x','y','z','boreMm','outsideDiameter','wallThickness','p1','t1','t2','t3','hydroPressure','fluidDensity','insulationThickness','corrosionAllowance','rigid','endpoint','weight','elementLengthMm','bendRadius','sif','gap','stiffness','friction','materialCode']);
 const nonnegative=new Set(['boreMm','outsideDiameter','wallThickness','fluidDensity','insulationThickness','corrosionAllowance','weight','elementLengthMm','bendRadius','sif','gap','stiffness','friction']);
 const context=['p1','hydroPressure','t1','t2','t3','fluidDensity','lineKey'];
@@ -53,6 +55,19 @@ function exactDecimal(raw){
  return {n:BigInt((m[1]==='-'?'-':'')+significant),e};
 }
 const ten=e=>10n**BigInt(e);
+// Admission of categorical codes never uses the continuous-field tolerance.
+// An exact mathematical integer (decimal/exponent spelling permitted) must
+// be within the declared bounds before conversion to Number.
+function exactInteger(raw,min,max){
+ if(!decimalToken.test(t(raw)))return null;
+ const parsed=exactDecimal(raw);
+ if(!parsed)return null;
+ let n=parsed.n;
+ if(parsed.e>=0)n*=ten(parsed.e);
+ else {const divisor=ten(-parsed.e);if(n%divisor!==0n)return null;n/=divisor;}
+ return n<BigInt(min)||n>BigInt(max)?null:Number(n);
+}
+
 const subtractExact=(a,b)=>{if(!a||!b)return null;const e=Math.min(a.e,b.e);return {n:a.n*ten(a.e-e)-b.n*ten(b.e-e),e};};
 const multiplyExact=(a,b)=>a&&b?{n:a.n*b.n,e:a.e+b.e}:null;
 function matchesNativeQuantum(exact,target){
@@ -119,15 +134,16 @@ function readTables(tables) {
       if(++count>50000)throw Error('Table budget exceeded (50,000 input rows)');
       for(const [field,value] of Object.entries(row)){
         if(!allowed.has(field)&&t(value))throw Error(label+': unsupported field '+field+'; no data was discarded');
-        if(numericFields.has(field)&&t(value)&&!finite(value))throw Error(label+': invalid number in '+field);
+        if(numericFields.has(field)&&t(value)&&!(discreteFields.has(field)?decimalToken.test(t(value)):finite(value)))throw Error(label+': invalid number in '+field);
         if(nonnegative.has(field)&&t(value)&&Number(value)<0)throw Error(label+': negative '+field);
         if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(String(value??'')))throw Error(label+': illegal XML control character');
       }
       row.branchName=t(row.branchName);if(!row.branchName)throw Error(label+': BranchName required');
       const station=t(row.nodeNumber);
       if(!station&&id==='branchRows'){branchNames.add(row.branchName);continue}
-      if(!/^\d+$/.test(station)||Number(station)<=0||!Number.isSafeInteger(Number(station)))throw Error(label+': positive integer NodeNumber required; helper rows must be entered in source XML instead');
-      row.nodeNumber=String(Number(station));
+      const nodeId=/^\d+$/.test(station)?exactInteger(station,1,Number.MAX_SAFE_INTEGER):null;
+      if(nodeId===null)throw Error(label+': positive exact integer NodeNumber required; helper rows must be entered in source XML instead');
+      row.nodeNumber=String(nodeId);
       const k=key(row.branchName,row.nodeNumber),dup=id+'|'+k;
       if(id!=='restraintRows'&&seen.has(dup))throw Error(label+': duplicate branch/node row; merge it explicitly');
       seen.set(dup,true);
@@ -160,6 +176,7 @@ export function createBuilderModel(tables){
  for(const b of model.branches) {
    const br=rows.branchRows.filter(r=>r.branchName===b.branchName);
    for(const f of context) { const v=unique(br.map(r=>t(r[f])).filter(Boolean));if(v.length>1)throw Error('Conflicting branch-level '+f+' in '+b.branchName+'; split branch/context explicitly');b[f]=v[0]||'';}
+   b.sourceDefaultMaterialCodes=br.filter(r=>!r.nodeNumber&&t(r.materialCode)).map(r=>t(r.materialCode));
    const defaults={};for(const r of br.filter(r=>!r.nodeNumber))for(const f of section)if(t(r[f])){if(defaults[f]!==undefined&&defaults[f]!==t(r[f]))throw Error('Conflicting default '+f+' in '+b.branchName);defaults[f]=t(r[f]);}
    // The coordinate table's row order is authoritative; IDs are labels, not chainage.
    const coordinateRows=rows.coordinateRows.filter(r=>r.branchName===b.branchName);
@@ -285,12 +302,17 @@ function sourceAdmission(model){
    for(const f of ['outsideDiameter','wallThickness','corrosionAllowance','insulationThickness','bendRadius','sif'])if(t(n[f])&&!convertedRepresentable(n[f]))add(b,n,f+' not representable');
    for(const f of ['p1','hydroPressure','t1','t2','t3'])if(t(b[f])&&(!convertedRepresentable(b[f])||sentinelTemperaturePressure(Number(b[f]))))add(b,n,f+' collides with unset or is not representable');
    if(t(b.fluidDensity)&&!convertedRepresentable(b.fluidDensity,x=>x/1e6,'0.000001'))add(b,n,'converted fluid density not representable (nonzero loss or reserved native field)');
-   if(t(n.materialCode)&&(!Number.isSafeInteger(Number(n.materialCode))||Number(n.materialCode)<=0))add(b,n,'material code must be a positive explicit integer; zero/unset ambiguous');
+   if(t(n.materialCode)&&exactInteger(n.materialCode,1,Number.MAX_SAFE_INTEGER)===null)add(b,n,'material code must be an exact positive safe integer; fractional, zero, or out-of-range codes are unresolved');
+   if(i===0&&b.sourceDefaultMaterialCodes?.some(v=>exactInteger(v,1,Number.MAX_SAFE_INTEGER)===null))add(b,n,'branch default material code is not an exact positive safe integer; correct the original default row');
    if(n.sectionConflict){const a=n.sourceDeclaration.branch.outsideDiameter,c=n.sourceDeclaration.component.outsideDiameter;add(b,n,'contradictory section declarations: branch OD '+a+' vs component OD '+c+' mm; edit source rows explicitly');}
-   if(![0,1,2].includes(Number(n.rigid)))add(b,n,'ambiguous rigid flag');
-   if(!rigidType(n)&&Number(n.rigid)>0)add(b,n,'rigid flag conflicts with component classification');
+   const rigid=exactInteger(n.rigid,0,2);
+   if(rigid===null)add(b,n,'ambiguous rigid flag; exact integer 0, 1 or 2 required');
+   // Sequential Builder supplies member pairs; other native fitting endpoint
+   // roles require explicit reviewed port groups, not silent 1/2 substitution.
+   if(exactInteger(n.endpoint,1,2)===null)add(b,n,'endpoint must be exact integer 1 or 2 for sequential projection; other roles require explicit fitting authority');
+   if(!rigidType(n)&&rigid!==null&&rigid>0)add(b,n,'rigid flag conflicts with component classification');
    if(!rigidType(n)&&Number(n.weight)>0)add(b,n,'non-rigid component weight would be omitted');
-   if(rigidType(n)&&(!(Number(n.rigid)>0)||!convertedRepresentable(n.weight,x=>x*9.80665,'9.80665')))add(b,n,'explicit representable rigid flag and weight required');
+   if(rigidType(n)&&(!(rigid!==null&&rigid>0)||!convertedRepresentable(n.weight,x=>x*9.80665,'9.80665')))add(b,n,'explicit representable rigid flag and weight required');
    for(const r of n.restraints||[]){
      for(const f of ['gap','stiffness','friction'])if(t(r[f])&&!convertedRepresentable(r[f]))add(b,n,'restraint '+f+' is not representable');
      if(r.cosines?.some(v=>!representable(v)))add(b,n,'restraint cosine is not representable');

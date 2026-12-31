@@ -237,3 +237,21 @@ test('XB-IR-07 re-review: contradictory source OD is immutable through preview/a
  assert.match(buildXmlBuilder(explicit,{dropShort:true,applyDrop:true}).shortPlan[0].reason,/explicitly declared source row/);
  const plain=buildXmlBuilder(base,{dropShort:true,applyDrop:true});assert.equal(plain.applied.length,1);assert.ok(plain.inputXmlText);
 });
+
+test('XB-IR-02 third review: exact discrete code integrality and bounds before Number admission',()=>{
+ const base=table([[0,0,0],[100,0,0],[200,0,0]]);
+ const mat=v=>({...base,branchRows:base.branchRows.replace('OutsideDiameter','OutsideDiameter\tMaterialCode')+'\t'+v});
+ const rigid=v=>({...base,weightRows:'BranchName\tNodeNumber\tComponentType\tRigid\tWeight\n/B1\t20\tVALV\t'+v+'\t12'});
+ const endpoint=v=>({...base,weightRows:'BranchName\tNodeNumber\tComponentType\tEndpoint\n/B1\t20\tPIPE\t'+v});
+ const held=(t,field,raw)=>{const r=buildXmlBuilder(t);assert.ok(r.hold.some(x=>x.includes(field)),JSON.stringify(r.hold));assert.ok(r.uxmlHold.length);assert.equal(r.inputXmlText,'');assert.equal(r.psiXmlText,'');assert.ok(r.xmlText.includes(raw));};
+ for(const v of ['177.00000000000000000001','176.99999999999999999999','1.7700000000000000000001e2','0','-1','9007199254740992','9007199254740991.000000001'])held(mat(v),'material code',v);
+ for(const v of ['177','177.0000','1.77e2','+0177','9007199254740991']){const r=buildXmlBuilder(mat(v));assert.deepEqual(r.hold,[]);assert.ok(r.inputXmlText.includes('MATERIAL_NUM="'+Number(v).toFixed(6)+'"'));}
+ for(const v of ['1.00000000000000000001','0.99999999999999999999','2.00000000000000000001','-1','3','1.01'])held(rigid(v),'rigid flag',v);
+ for(const v of ['1','1.000','1e0','2','20e-1']){const r=buildXmlBuilder(rigid(v));assert.deepEqual(r.hold,[]);assert.match(r.inputXmlText,/<RIGID WEIGHT="117\.679800"/);}
+ for(const v of ['42','1.00000000000000000001','2.1','0','-1'])held(endpoint(v),'endpoint must be exact',v);
+ for(const v of ['1','1.0','2e0'])assert.deepEqual(buildXmlBuilder(endpoint(v)).hold,[]);
+ assert.throws(()=>buildXmlBuilder({...base,coordinateRows:base.coordinateRows.replace('/B1\t20','/B1\t9007199254740992')}),/positive exact integer NodeNumber/);
+ // Invalid default must not disappear when a valid explicit station overrides it.
+ const b=mat('177');b.branchRows=b.branchRows.replace('\n/B1\t10\t','\n/B1\t\t').replace(/177$/,'177.00000000000000000001')+'\n/B1\t10\t100\t6\t114.3\t177';
+ assert.ok(buildXmlBuilder(b).hold.some(x=>x.includes('branch default material code')));
+});
