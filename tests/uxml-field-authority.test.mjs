@@ -1,0 +1,26 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {discover,typeRule,objectPair,fieldRule,preview,exportCopy} from '../ports/uxml-review/core.mjs';import {toUxmlXml} from '../vendor/converters/converters/uxml-cii/uxml-writer.js';import {fromUxmlXml,convertRoute} from '../ports/converters/core.mjs';import {axesBlock} from '../vendor/converters/vendor/uxml-axes/uxml-axes.mjs';
+function graph(id,values,units={},change){const g={header:{axes:axesBlock('AUTHORED_TEST','+Z')},units:{coordinates:'MM',length:'MM',bore:'MM',temperature:'C',pressure:'kPa',pressureBasis:'GAUGE',...units},components:[{id,type:'PIPE',rawAttributes:{},normalized:{type:'PIPE'},derived:{engineeringAttributes:{...values},engineeringGeometry:{odMm:114.3,wallThicknessMm:6.02}}}]};change?.(g);return g}
+async function make(a,b,paths){const A=await discover(toUxmlXml(a)),B=await discover(toUxmlXml(b)),x=[...A.types.values()].find(t=>t.semantic==='PIPE'),y=[...B.types.values()].find(t=>t.semantic==='PIPE'),r=typeRule(A,B,x.key,y.key),p=objectPair(A,B,r,x.objects[0],y.objects[0]),fields=paths.map(z=>fieldRule(A,B,r,...(Array.isArray(z)?z:[z,z])));return {A,B,r,p,fields,rows:preview(A,B,[r],[p],fields).rows}}
+const der=k=>'/derived/engineeringAttributes/'+k;
+test('Exact authored process review copy, all nine explicit cases, density and byte-exact inverse',async()=>{
+ const va=Object.fromEntries([...Array.from({length:9},(_,i)=>['TEMPERATURE-'+(i+1),100+i]),...Array.from({length:9},(_,i)=>['PRESSURE-'+(i+1),500+i]),['FLUID-DENSITY-KG-M3',900],['INSULATION-DENSITY-KG-M3',120]]),vb=Object.fromEntries(Object.keys(va).map(k=>[k,1]));
+ const {A,B,r,p,fields,rows}=await make(graph('A',va),graph('B',vb),Object.keys(va).map(der));assert.equal(rows.length,20);assert.ok(rows.every(r=>r.status==='AUTHORED_PROCESS_COPY_REVIEW'));const copy=await exportCopy(A,B,[r],[p],fields,'A→B',rows.map(r=>r.id));const actual=fromUxmlXml(copy.text);assert.deepEqual(actual.components[0].derived.engineeringAttributes,va);assert.equal(copy.original,B.text);assert.equal(actual.header.uxmlTransferReview.authority,'ORIGINAL_RECOVERY_ONLY');for(const targetVersion of [11,14])assert.ok((await convertRoute('uxml-to-cii',copy.text,'review.uxml',{targetVersion,historyAction:'projection'})).blocked);
+ const inverse=preview(A,B,[r],[p],fields,'B→A'),back=await exportCopy(A,B,[r],[p],fields,'B→A',inverse.rows.map(x=>x.id));assert.deepEqual(fromUxmlXml(back.text).components[0].derived.engineeringAttributes,vb);assert.equal(back.original,A.text);
+});
+test('Exact canonical equivalence across C/F and kPa/MPa, differing units never authorize copies',async()=>{
+ const {rows}=await make(graph('A',{'TEMPERATURE-1':100,'PRESSURE-1':1000,'PRESSURE-2':1000}),graph('B',{'TEMPERATURE-1':212,'PRESSURE-1':1,'PRESSURE-2':2},{temperature:'F',pressure:'MPa'}),['TEMPERATURE-1','PRESSURE-1','PRESSURE-2'].map(der));
+ assert.deepEqual(rows.map(r=>r.status),['ENGINEERING_EQUIVALENT_REVIEW','ENGINEERING_EQUIVALENT_REVIEW','ENGINEERING_DIFFERENCE_REVIEW']);assert.equal(rows[0].engineeringEvidence.sourceCanonical,'7463/20');assert.equal(rows[1].engineeringEvidence.targetCanonical,'1000');
+});
+test('Authority conflicts, normalized classifiers, native-origin, catalogue and unit/field mismatch remain non-writable',async()=>{
+ const key='TEMPERATURE-1',p=der(key);
+ for(const change of [g=>g.components[0].rawAttributes[key]=999,g=>g.components[0].normalized[key]=100,g=>g.sources=[{id:'native'}],g=>g.components[0].rawAttributes['CATALOGUE-FIELD-SOURCES']=JSON.stringify({[key]:{sourceValue:100}}),g=>delete g.units.temperature]){
+  for(const side of ['A','B']){const {A,B,r,p:pair,fields,rows}=await make(graph('A',{[key]:100},{},side==='A'?change:null),graph('B',{[key]:20},{},side==='B'?change:null),[p]);assert.notEqual(rows[0].status,'AUTHORED_PROCESS_COPY_REVIEW');await assert.rejects(exportCopy(A,B,[r],[pair],fields,'A→B',[rows[0].id]),/held or stale/)}
+ }
+ const {rows}=await make(graph('A',{[key]:100}),graph('B',{'PRESSURE-1':300}),[[p,der('PRESSURE-1')]]);assert.equal(rows[0].status,'FIELD_FAMILY_MISMATCH');
+});
+test('Physical range and pressure-basis checks plus coupled section review',async()=>{
+ const {rows}=await make(graph('A',{'TEMPERATURE-1':-273.151,'PRESSURE-1':-1,'FLUID-DENSITY-KG-M3':-1},{pressureBasis:'ABSOLUTE'}),graph('B',{'TEMPERATURE-1':20,'PRESSURE-1':1,'FLUID-DENSITY-KG-M3':1},{pressureBasis:'ABSOLUTE'},g=>g.components[0].derived.engineeringGeometry.wallThicknessMm=4),['TEMPERATURE-1','PRESSURE-1','FLUID-DENSITY-KG-M3'].map(der).concat('/derived/engineeringGeometry/wallThicknessMm'));
+ assert.deepEqual(rows.map(r=>r.status),['ENGINEERING_RANGE_HOLD','ENGINEERING_RANGE_HOLD','ENGINEERING_RANGE_HOLD','ENGINEERING_DIFFERENCE_REVIEW']);
+ const z=await make(graph('A',{'PRESSURE-1':100}),graph('B',{'PRESSURE-1':200},{},g=>delete g.units.pressureBasis),[der('PRESSURE-1')]);assert.equal(z.rows[0].status,'PRESSURE_BASIS_UNASSESSED');
+});

@@ -1,5 +1,6 @@
 // Independent UXML compare/transfer model. Never invoke CII writers or alter loaded originals.
 import {parsePsi116Structure} from '../../vendor/converters/vendor/UxmlPsi116SchemaMapper.js';
+import {engineeringFieldReview} from './field-authority.mjs';
 import {supportLawAdmission} from './engineering.mjs';
 import {fitProperRigidAnchors} from '../../vendor/method-c/cii-workspace-method-c-rigid-fit.js';
 const enc=new TextEncoder(), dec=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
@@ -152,8 +153,9 @@ export function preview(a,b,rules,pairs,fields,direction='A→B'){
    // No generic engineering writer. Only exact same canonical component descriptive name in source-independent UXML.
    const write=!!(s&&t&&s.type==='string'&&t.type==='string'&&fp==='/name'&&tp==='/name'&&x.collection==='Components'&&y.collection==='Components'&&x.semantic===y.semantic&&x.canonical&&y.canonical&&(reverse?b:a).canonicalModel&&(reverse?a:b).canonicalModel&&!(reverse?a:b).priorTransfer&&!(reverse?b:a).duplicateObjectIds.has(JSON.stringify([x.collection,x.id]))&&!(reverse?a:b).duplicateObjectIds.has(JSON.stringify([y.collection,y.id])));
    const law=fp.startsWith('/restraint/')?supportLawAdmission(reverse?b:a,reverse?a:b,x,y,fp,tp,s,t):null;
-   const status=rule.cardinality!=='1:1'?'CARDINALITY_REVIEW_ONLY':!s||!t?'MISSING_FIELD':s.arrayPath||t.arrayPath?'ORDINAL_ARRAY_REVIEW_ONLY':compareScalar(s,t)?'EQUAL':write?'METADATA_COPY_REVIEW':law?.ok?'SUPPORT_LAW_COPY_REVIEW':'REVIEW_ONLY';
-   rows.push({id:key,source:x.key,target:y.key,sourceId:x.id,targetId:y.id,sourcePath:fp,targetPath:tp,before:t?.value,proposed:s?.value,beforeToken:t?.lexeme,proposedToken:s?.lexeme,sourceLayer:s?.layer,targetLayer:t?.layer,sourceType:s?.type,targetType:t?.type,status,reason:law?.reason??null});
+   const engineering=engineeringFieldReview(reverse?b:a,reverse?a:b,x,y,fp,tp,s,t);
+   const status=rule.cardinality!=='1:1'?'CARDINALITY_REVIEW_ONLY':!s||!t?'MISSING_FIELD':s.arrayPath||t.arrayPath?'ORDINAL_ARRAY_REVIEW_ONLY':engineering?engineering.status:compareScalar(s,t)?'EQUAL':write?'METADATA_COPY_REVIEW':law?.ok?'SUPPORT_LAW_COPY_REVIEW':'REVIEW_ONLY';
+   rows.push({id:key,source:x.key,target:y.key,sourceId:x.id,targetId:y.id,sourcePath:fp,targetPath:tp,before:t?.value,proposed:s?.value,beforeToken:t?.lexeme,proposedToken:s?.lexeme,sourceLayer:s?.layer,targetLayer:t?.layer,sourceType:s?.type,targetType:t?.type,status,reason:engineering?.reason??law?.reason??null,engineeringEvidence:engineering?.evidence??null});
   }
  }
  return {schema:'CIIWorkSpace.UxmlMapping/1',aSha:a.sha,bSha:b.sha,direction,rows,authority:'UXML_REVIEW_ONLY'};
@@ -164,17 +166,17 @@ export async function exportCopy(a,b,rules,pairs,fields,direction,selected){
  if(aa.sha!==a.sha||bb.sha!==b.sha)throw Error('Input revision changed');
  const ledger=preview(aa,bb,rules,pairs,fields,direction),target=direction==='A→B'?bb:aa;
  const selection=new Set(selected),rows=ledger.rows.filter(r=>selection.has(r.id));
- if(new Set(selected).size!==selected.length||rows.length!==selected.length||rows.some(r=>!['METADATA_COPY_REVIEW','SUPPORT_LAW_COPY_REVIEW','EQUAL'].includes(r.status)))throw Error('Selection contains held or stale field');
- const edits=new Map();for(const r of rows.filter(r=>['METADATA_COPY_REVIEW','SUPPORT_LAW_COPY_REVIEW'].includes(r.status))){
+ if(new Set(selected).size!==selected.length||rows.length!==selected.length||rows.some(r=>!['METADATA_COPY_REVIEW','SUPPORT_LAW_COPY_REVIEW','AUTHORED_PROCESS_COPY_REVIEW','EQUAL'].includes(r.status)))throw Error('Selection contains held or stale field');
+ const edits=new Map();for(const r of rows.filter(r=>['METADATA_COPY_REVIEW','SUPPORT_LAW_COPY_REVIEW','AUTHORED_PROCESS_COPY_REVIEW'].includes(r.status))){
   const o=target.objects.get(r.target),f=o.fields.get(r.targetPath);
-  if(!edits.has(o.key))edits.set(o.key,{o,edits:[]});edits.get(o.key).edits.push({start:f.start,end:f.end,text:r.status==='SUPPORT_LAW_COPY_REVIEW'?r.proposedToken:JSON.stringify(r.proposed).replaceAll('&','\\u0026')});
+  if(!edits.has(o.key))edits.set(o.key,{o,edits:[]});edits.get(o.key).edits.push({start:f.start,end:f.end,text:r.status!=='METADATA_COPY_REVIEW'?r.proposedToken:JSON.stringify(r.proposed).replaceAll('&','\\u0026')});
  }
  const patches=[];let marker=null;for(const {o,edits:es} of edits.values()){
   let raw=o.json;for(const e of es.sort((a,b)=>b.start-a.start))raw=raw.slice(0,e.start)+e.text+raw.slice(e.end);
   const attr=raw.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');
   patches.push({start:o.start,end:o.end,before:target.text.slice(o.start,o.end),after:'<Item data="'+attr+'"/>'});
  }
- if(patches.length&&(target.nativeSource||rows.some(r=>r.status==='SUPPORT_LAW_COPY_REVIEW'))){
+ if(patches.length&&(target.nativeSource||rows.some(r=>['SUPPORT_LAW_COPY_REVIEW','AUTHORED_PROCESS_COPY_REVIEW'].includes(r.status)))){
   const header=[...target.objects.values()].find(o=>o.collection==='Header'&&o.json);
   if(!header||!/^<Header\s+data="[^"]*"\s*\/>$/.test(target.text.slice(header.start,header.end)))throw Error('Source-backed header cannot retain review marker safely');
   // Do not replace existing origin markers: append a dedicated transfer receipt, hold all regeneration.
@@ -185,7 +187,7 @@ export async function exportCopy(a,b,rules,pairs,fields,direction,selected){
   patches.push({start:header.start,end:header.end,before:target.text.slice(header.start,header.end),after:'<Header data="'+attr+'"/>'});
  }
  let text=target.text;for(const p of patches.sort((a,b)=>b.start-a.start))text=text.slice(0,p.start)+p.after+text.slice(p.end);
- const post=await discover(text,target.name),modified=new Set(rows.filter(r=>['METADATA_COPY_REVIEW','SUPPORT_LAW_COPY_REVIEW'].includes(r.status)).map(r=>r.target)),changes=new Map(rows.filter(r=>['METADATA_COPY_REVIEW','SUPPORT_LAW_COPY_REVIEW'].includes(r.status)).map(r=>[JSON.stringify([r.target,r.targetPath]),r]));
+ const post=await discover(text,target.name),modified=new Set(rows.filter(r=>['METADATA_COPY_REVIEW','SUPPORT_LAW_COPY_REVIEW','AUTHORED_PROCESS_COPY_REVIEW'].includes(r.status)).map(r=>r.target)),changes=new Map(rows.filter(r=>['METADATA_COPY_REVIEW','SUPPORT_LAW_COPY_REVIEW','AUTHORED_PROCESS_COPY_REVIEW'].includes(r.status)).map(r=>[JSON.stringify([r.target,r.targetPath]),r]));
  if(post.objects.size!==target.objects.size)throw Error('Postimage object inventory mismatch');
  for(const [key,old] of target.objects){const n=post.objects.get(key);if(!n||n.typeKey!==old.typeKey||n.fields.size!==old.fields.size+(marker&&old.collection==='Header'?3:0))throw Error('Postimage schema drift');if(marker&&old.collection==='Header'&&!equal(n.value.uxmlTransferReview,marker))throw Error('Review marker lost');
   for(const [path,f] of old.fields){const q=n.fields.get(path),r=changes.get(JSON.stringify([key,path]));if(!q||(r?(q.type==='number'?q.lexeme!==r.proposedToken:q.value!==r.proposed):q.lexeme!==f.lexeme))throw Error('Unexpected postimage field change');}
