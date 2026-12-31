@@ -1,4 +1,5 @@
 import {replayR4} from './uxml-r4-browser-replay.mjs';
+import {replayR5} from './uxml-r5-browser-replay.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
@@ -63,6 +64,10 @@ try{
  const incoming=fromUxmlXml(sampleUxml('A'));incoming.segments.push({...structuredClone(incoming.segments[0]),id:'A-orphan-native',sourceRefs:[{sourceId:'cii-native-index',recordId:'E1'}]});
  const withMutation=change=>{const g=fromUxmlXml(sampleUxml('A'));change(g);return toUxmlXml(g)};
  const fresh=[
+  ['R13-support-coordinate-conflict',withMutation(g=>{const a=g.anchors.at(-1);a.position={...a.point,x:a.point.x+1}})],
+  ['R13-host-coordinate-conflict',withMutation(g=>{const a=g.anchors[1];a.position={...a.point,y:a.point.y+1}})],
+  ['R14-secondary-law-map',withMutation(g=>g.supports[0].restraints={secondary:{kind:'ANCHOR'}})],
+  ['R14-host-array-impostor',withMutation(g=>{const v=g.supports[0];v.hostCandidates={0:v.hostCandidates[0],length:1}})],
   ['inventory-nbsp',sampleUxml('A').replace('<Sources>','<Sources>&#160;')],
   ['structured-provenance',withMutation(g=>g.segments[0].provenance={format:'CAESAR II native CII',record:7})],
   ['header-coupling',withMutation(g=>g.header.additionalRestraints=[{supportAnchorId:'A-NR',cnode:'REMOTE',type:14}])],
@@ -96,6 +101,7 @@ try{
   await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');await id(panel,'generate').click();await panel.getByRole('cell',{name:/^ENGINEERING_AUTHORITY_REVIEW/}).waitFor();await id(panel,'all').click();await id(panel,'ack').check();assert.ok(await id(panel,'copy').isDisabled());assert.equal(await id(panel,'download').count(),0);
  }
  await replayR4(page,18);
+ await replayR5(page,18);
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log(JSON.stringify({status:'PASS',typeConnector:true,geometryConnectorZoom:true,fieldConnector:true,actualDownload:true,actualSupportLawCopy:true,exactUndo:true,staleInvalidation:true,malformedXmlIntakeDenied:true,heldProvenanceCopyDenied:true,residualAuthorityCopyDenied:true,external,errors}));
 
 }finally{await browser?.close();server.kill()}

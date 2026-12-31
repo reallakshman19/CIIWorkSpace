@@ -1,7 +1,7 @@
 // Bounded normalized support-law review policy, not a source/native writer.
 // No generic property copy, no inferred host, no implicit defaults.
 import {readAxes} from '../../vendor/converters/vendor/uxml-axes/uxml-axes.mjs';
-import {uniqueCanonicalObject,authoredObject,exactStationReview,exactPointCell,exactCoincident,decimalNumberWitness} from './identity.mjs';
+import {uniqueCanonicalObject,authoredObject,exactStationReview,pointWitness,coordinateClaims,exactWitnessCell,exactWitnessCoincident,typedSupportInventory,decimalNumberWitness} from './identity.mjs';
 const pos=o=>o?.xyz;
 const d=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
 const key=(s)=>String(s??'');
@@ -18,9 +18,18 @@ function index(doc){
  const {header:head,units}=doc.authorityMetadata??{};let coupled=false;
  for(const o of doc.objects.values()){const k=JSON.stringify([o.collection,o.id]);if(byId.has(k))dupes.add(k);else byId.set(k,o);if(o.collection==='Supports')supports.push(o);if(['Components','Supports','Ports','Anchors','Segments','Pipelines','Header','Adapter'].includes(o.collection)&&hasCoupling(o.value))coupled=true;}
  const by=(collection,id)=>{if(typeof id!=='string'||!id.trim())return null;const k=JSON.stringify([collection,id]),o=byId.get(k);return !dupes.has(k)&&uniqueCanonicalObject(doc,o)?o:null};
- const bucket=exactPointCell;
- for(const o of supports){if(hasCoupling(o.value))coupled=true;const p=by('Anchors',o.value.supportAnchorId);const cell=bucket(p);if(!cell){unresolved.push(o.key);continue;}const k=cell.join(',');if(!cells.has(k))cells.set(k,[]);cells.get(k).push({o,p});}
- const result={by,head,units,coupled,unresolved,hasOther(p,o){const b=bucket(p);if(!b)return true;for(let i=-1n;i<=1n;i++)for(let j=-1n;j<=1n;j++)for(let k=-1n;k<=1n;k++)for(const n of cells.get([b[0]+i,b[1]+j,b[2]+k].join(','))??[])if(n.o.key!==o.key&&exactCoincident(n.p,p))return true;return false}};
+ // Retain every complete coordinate claim as a conservative possible
+ // competing support location. Conflicting complete claims cannot qualify
+ // their own support, but must not blanket-block a separate clear station.
+ // Incomplete claims still have an unknown competing location.
+ for(const o of supports){
+  const p=by('Anchors',o.value.supportAnchorId),claims=coordinateClaims(p);
+  if(!claims.complete){unresolved.push(o.key);continue;}
+  for(const point of claims.consistent?[claims.points[0]]:claims.points){
+   const k=exactWitnessCell(point).join(',');if(!cells.has(k))cells.set(k,[]);cells.get(k).push({o,point});
+  }
+ }
+ const result={by,head,units,coupled,unresolved,hasOther(p,o){const point=pointWitness(p),b=exactWitnessCell(point);if(!b)return true;for(let i=-1n;i<=1n;i++)for(let j=-1n;j<=1n;j++)for(let k=-1n;k<=1n;k++)for(const n of cells.get([b[0]+i,b[1]+j,b[2]+k].join(','))??[])if(n.o.key!==o.key&&exactWitnessCoincident(n.point,point))return true;return false}};
  indexCache.set(doc,result);return result;
 }
 function validateStation(doc,o){
@@ -29,17 +38,17 @@ function validateStation(doc,o){
  try{if(!readAxes({header:head}).stated||!/^(?:authored|synthetic)/i.test(head?.axes?.source?.format??''))return {ok:false,reason:'Explicit axes required'}}catch(e){return {ok:false,reason:e.message}}
  const u=idx.units;
  if(u?.coordinates!=='MM'||u?.length!=='MM')return {ok:false,reason:'Explicit MM coordinate/length authority required'};
- const v=o.value,r=v.restraint;
- if(v.supportKind!=='REST'||!r||r.kind!=='REST'||r.frame!=='GLOBAL'||r.direction!=='Z'||r.unilateral!==true||Object.keys(r).some(k=>!allowedLaw.has(k))||v.restraints?.length||hasCoupling(v))return {ok:false,reason:'Require a single uncoupled global one-way +Z REST'};
+ const v=o.value,inventory=typedSupportInventory(v);if(!inventory.ok)return inventory;const r=inventory.law;
+ if(v.supportKind!=='REST'||!r||r.kind!=='REST'||r.frame!=='GLOBAL'||r.direction!=='Z'||r.unilateral!==true||Object.keys(r).some(k=>!allowedLaw.has(k))||hasCoupling(v))return {ok:false,reason:'Require a single uncoupled global one-way +Z REST'};
  const by=idx.by;
  if(by('Supports',o.canonicalId)!==o)return {ok:false,reason:'Missing or duplicate canonical support identity'};
  const c=by('Components',v.componentId),p=by('Anchors',v.supportAnchorId);
  if(c?.semantic!=='SUPPORT'||c.value.supportId!==o.id||!c.value.anchorIds?.includes(p?.id)||!pos(p)||p.value.componentId!==c.id)return {ok:false,reason:'Missing reciprocal support component and anchor ownership'};
- if(v.hostCandidates?.length!==1)return {ok:false,reason:'Require one explicit host candidate'};
- const h=v.hostCandidates[0],pipe=by('Components',h.componentId),seg=by('Segments',h.segmentId);
+ const h=inventory.host,pipe=by('Components',h.componentId),seg=by('Segments',h.segmentId);
  if(!certain.has(h.confidence)||pipe?.semantic!=='PIPE'||seg?.value.componentId!==pipe.id||!pipe.value.segmentIds?.includes(seg.id)||seg.value.type!=='PIPE_AXIS'||h.distanceMm!==0||typeof h.stationMm!=='number'||!Number.isFinite(h.stationMm))return {ok:false,reason:'Require unique explicit straight pipe host and station'};
  const A=by('Anchors',seg.value.startAnchorId),B=by('Anchors',seg.value.endAnchorId);
  if(!pos(A)||!pos(B)||A.value.componentId!==pipe.id||B.value.componentId!==pipe.id||!pipe.value.anchorIds?.includes(A.id)||!pipe.value.anchorIds?.includes(B.id))return {ok:false,reason:'Host has unresolved endpoint references'};
+ if(![p,A,B].every(pointWitness))return {ok:false,reason:'Conflicting or malformed point/position coordinate declaration'};
  if(![o,c,p,pipe,seg,A,B].every(x=>authoredObject(doc,x)))return {ok:false,reason:'Unresolved or native-source provenance in affected support/host graph'};
  const distance=decimalNumberWitness(o.fields.get('/hostCandidates/0/distanceMm'));if(!distance||distance.coefficient!==0n)return {ok:false,reason:'Require exact zero distance host witness'};
  const station=exactStationReview(A,B,p,o.fields.get('/hostCandidates/0/stationMm'));if(!station.ok)return station;

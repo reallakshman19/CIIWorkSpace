@@ -1,7 +1,7 @@
 // Physical interval corroboration only. No map promotion, geometry edits, or load duplication.
 // Topology is explicit: shared anchor identity or reciprocal port references, never proximity alone.
 import {register} from './core.mjs';
-import {uniqueCanonicalObject,graphOwnerReview,reciprocalPortReview} from './identity.mjs';
+import {uniqueCanonicalObject,graphOwnerReview,reciprocalPortReview,pointWitness} from './identity.mjs';
 import {sectionAuthority} from './section-authority.mjs';
 const sub=(a,b)=>a.map((x,i)=>x-b[i]),dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0),len=v=>Math.hypot(...v),scale=(a,k)=>a.map(x=>x*k),distance=(a,b)=>len(sub(a,b));
 const valid=p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite);
@@ -9,7 +9,7 @@ function index(doc){
  const maps=new Map(),dupes=new Set(),warnings=[],badAnchors=new Set(),badOwners=new Set(),rejected=[];
  for(const o of doc.objects.values()){const k=JSON.stringify([o.collection,o.id]);if(maps.has(k))dupes.add(k);else maps.set(k,o)}
  const by=(c,id)=>{if(typeof id!=='string'||!id.trim())return null;const k=JSON.stringify([c,id]),o=maps.get(k);return !dupes.has(k)&&uniqueCanonicalObject(doc,o)?o:null};
- const anchors=[...doc.objects.values()].filter(x=>x.collection==='Anchors'&&valid(x.xyz)&&by('Anchors',x.id)===x);
+ const anchors=[...doc.objects.values()].filter(x=>x.collection==='Anchors'&&valid(x.xyz)&&pointWitness(x)&&by('Anchors',x.id)===x);
  const parent=new Map(anchors.map(x=>[x.id,x.id]));
  function root(id){if(!parent.has(id))return null;let r=id;while(parent.get(r)!==r)r=parent.get(r);while(id!==r){const p=parent.get(id);parent.set(id,r);id=p}return r}
  function union(a,b){const A=root(a),B=root(b);if(A&&B&&A!==B)parent.set(B,A)}
