@@ -21,25 +21,93 @@ function hasProvenance(value){
   }
  }return false;
 }
-const provenanceIndex=new WeakMap();
+
+// Build bidirectional ownership once per immutable discovery, not once per row.
+// Shared anchors are legitimate endpoint references (the declared anchor owner
+// must list the anchor); segments, ports and supports have exactly one owner.
+const provenanceIndex=new WeakMap(),ownerFields={Anchors:'anchorIds',Ports:'portIds',Segments:'segmentIds',Supports:'supportId'};
+const key=(collection,id)=>JSON.stringify([collection,id]);
 function provenanceContext(doc){
- if(!provenanceIndex.has(doc)){const by=new Map(),global=[];
-  for(const o of doc.objects.values()){if(o.collection==='Header'||o.collection==='Adapter')global.push(o.value);
-   if(uniqueCanonicalObject(doc,o))by.set(JSON.stringify([o.collection,o.canonicalId]),o);}
-  provenanceIndex.set(doc,{by,global:global.some(hasProvenance)});
+ if(provenanceIndex.has(doc))return provenanceIndex.get(doc);
+ const by=new Map(),global=[],bad=new Set(),children=new Map(),declared=new Map(),carriers=new Map();
+ for(const o of doc.objects.values()){
+  if(['Header','Adapter'].includes(o.collection))global.push(o.value);
+  if(uniqueCanonicalObject(doc,o))by.set(key(o.collection,o.canonicalId),o);
  }
- return provenanceIndex.get(doc);
-}
-export function authoredObject(doc,o){
- if(!doc.pristine||!uniqueCanonicalObject(doc,o))return false;
- const {by,global}=provenanceContext(doc);if(global)return false;
- const seen=new Set(),todo=[o];
- while(todo.length){const x=todo.pop();if(seen.has(x.key))continue;seen.add(x.key);if(hasProvenance(x.value))return false;
-  const v=x.value;
-  const refs=x.collection==='Components'?[['Anchors',v.anchorIds],['Ports',v.portIds],['Segments',v.segmentIds],['Supports',v.supportId?[v.supportId]:[]]]:[];
-  for(const [collection,ids] of refs){if(ids===null||ids===undefined)continue;if(!Array.isArray(ids))return false;
-   for(const id of ids){if(typeof id!=='string'||!id.trim())return false;const neighbor=by.get(JSON.stringify([collection,id]));if(!neighbor)return false;todo.push(neighbor);}
+ const get=(c,id)=>typeof id==='string'&&id.length&&id.trim()===id?by.get(key(c,id)):null;
+ const mark=(...objects)=>{for(const o of objects)if(o)bad.add(o.key)};
+ const refs=(o,c)=>declared.get(o?.key)?.get(c)??new Set();
+ // Preindex owner's declared membership and verify its exact list syntax.
+ for(const o of doc.objects.values())if(o.collection==='Components'){
+  const sets=new Map();declared.set(o.key,sets);children.set(o.key,[]);
+  for(const [collection,field] of Object.entries(ownerFields)){
+   const value=o.value[field],ids=collection==='Supports'?(value==null?[]:[value]):value==null?[]:value;
+   const set=new Set();sets.set(collection,set);
+   if(!Array.isArray(ids)){mark(o);continue;}
+   for(const id of ids){const x=get(collection,id);if(!x||set.has(id)){mark(o,x);continue;}set.add(id);children.get(o.key).push(x);}
   }
  }
- return true;
+ // Reconcile every incoming owner claim, including records omitted from the
+ // forward list and duplicate/noncanonical IDs. Mark only the affected owner
+ // and any anchor/port named in a contradictory carrier, not the whole model.
+ const endpoint=(o,id)=>{const a=get('Anchors',id);if(!a)mark(o);return a};
+ const pointKey=a=>a?.xyz?.every(Number.isFinite)?JSON.stringify(a.xyz):null;
+ for(const o of doc.objects.values()){
+  if(!Object.hasOwn(ownerFields,o.collection))continue;
+  const v=o.value,c=get('Components',v.componentId),listed=c&&refs(c,o.collection).has(o.canonicalId);
+  if(!uniqueCanonicalObject(doc,o)||!c||!listed){
+   mark(o,c);
+   // An orphan or unapplied claimant may still use a live endpoint or port.
+   for(const id of [v.anchorId,v.startAnchorId,v.endAnchorId,v.supportAnchorId])mark(get('Anchors',id));
+   mark(get('Ports',v.connectsTo));
+  }
+  if(c&&listed)children.get(c.key).push(o);
+  if(o.collection==='Segments'){
+   const a=endpoint(o,v.startAnchorId),b=endpoint(o,v.endAnchorId);
+   if(!a||!b||a===b||!c||!refs(c,'Anchors').has(a.id)||!refs(c,'Anchors').has(b.id))mark(o,c,a,b);
+   // Same two physical endpoints are not two independent authored carriers.
+   // Use exact geometry where available, otherwise explicit anchor identity.
+   if(a&&b){const k=JSON.stringify([pointKey(a)??a.id,pointKey(b)??b.id].sort());const old=carriers.get(k);
+    if(old){mark(o,c,a,b,old.o,old.c,old.a,old.b)}else carriers.set(k,{o,c,a,b});
+   }
+  }else if(o.collection==='Ports'){
+   const a=endpoint(o,v.anchorId);
+   if(!a||!c||!refs(c,'Anchors').has(a.id))mark(o,c,a);
+   if(v.connectsTo!==undefined&&v.connectsTo!==null&&v.connectsTo!==''&&v.connectsTo!=='ENDPOINT'){
+    const p=get('Ports',v.connectsTo);if(!p||p===o||p.value.connectsTo!==o.canonicalId)mark(o,c,p,p&&get('Components',p.value.componentId));
+   }
+  }else if(o.collection==='Supports'){
+   const a=endpoint(o,v.supportAnchorId);
+   if(!a||!c||!refs(c,'Anchors').has(a.id))mark(o,c,a);
+   if(Array.isArray(v.hostCandidates))for(const host of v.hostCandidates){const h=get('Components',host?.componentId),seg=get('Segments',host?.segmentId);if(!h||!seg||seg.value.componentId!==h.canonicalId||!refs(h,'Segments').has(seg.canonicalId))mark(o,c,h,seg);}
+  }
+ }
+ // Check each forward reference against its real owner. Adjacent elements
+ // may share an anchor without being its declared owner; it must nevertheless
+ // be listed by its own declared owner. Never follow that adjacent component
+ // to unrelated provenance.
+ for(const o of doc.objects.values())if(o.collection==='Components')for(const x of children.get(o.key)){
+  const own=get('Components',x.value.componentId);
+  if(!own||!refs(own,x.collection).has(x.canonicalId)||(x.collection!=='Anchors'&&own!==o))mark(o,x,own);
+ }
+ // Flatten local authority once. Even one 50k-member owner is not rescanned
+ // for each selected interval/field. The graph contains component → owned
+ // record edges only; shared-anchor references do not recursively absorb
+ // adjacent owners or their native ancestry.
+ const provenanceBad=new Set();for(const o of doc.objects.values())if(hasProvenance(o.value))provenanceBad.add(o.key);
+ const badOwners=new Set(),provenanceOwners=new Set();
+ for(const [owner,list] of children){if(list.some(x=>bad.has(x.key)))badOwners.add(owner);if(list.some(x=>provenanceBad.has(x.key)))provenanceOwners.add(owner);}
+ const result={bad,badOwners,provenanceBad,provenanceOwners,global:global.some(hasProvenance)};provenanceIndex.set(doc,result);return result;
+}
+// Structural graph custody is distinct from authored/source eligibility.
+// Existing valid native topology can still be compared without a write claim.
+export function graphOwnerReview(doc,o){
+ if(!uniqueCanonicalObject(doc,o))return false;
+ const {bad,badOwners}=provenanceContext(doc);
+ return !bad.has(o.key)&&!badOwners.has(o.key);
+}
+export function authoredObject(doc,o){
+ if(!doc.pristine||!graphOwnerReview(doc,o))return false;
+ const {global,provenanceBad,provenanceOwners}=provenanceContext(doc);
+ return !global&&!provenanceBad.has(o.key)&&!provenanceOwners.has(o.key);
 }

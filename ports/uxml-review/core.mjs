@@ -6,6 +6,9 @@ import {fitProperRigidAnchors} from '../../vendor/method-c/cii-workspace-method-
 const enc=new TextEncoder(), dec=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
 export const sha=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',typeof text==='string'?enc.encode(text):text)),b=>b.toString(16).padStart(2,'0')).join('');
 const known=new Set(['Components','Anchors','Ports','Segments','Supports','Pipelines']);
+const metadataNames=new Set(['Header','Units','Adapter']),inventoryNames=new Set(['Sources','Mappings',...known,'TopologyHints','RayEvidence','LossContract','Diagnostics']),reserved=new Set([...metadataNames,...inventoryNames]);
+const localName=n=>n.name.split(':').at(-1),canonicalName=(n,name)=>n.name===name&&n.uri==='';
+const canonicalData=n=>n.uri===''&&Object.keys(n.attributes).length===1&&Object.hasOwn(n.attributes,'data')&&!n.children.length&&!n.text.trim();
 const escapePointer=s=>s.replaceAll('~','~0').replaceAll('/','~1');
 const unsafe=new Set(['__proto__','constructor','prototype']);
 const distance=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]));
@@ -44,7 +47,12 @@ export async function discover(bytes,name='model.uxml'){
  if(typeof bytes==='string')bytes=enc.encode(bytes);
  if(bytes.byteLength>128*1024*1024)throw Error('UXML input exceeds 128 MiB');
  const text=dec.decode(bytes),root=validateXmlEnvelope(text);
- const objects=new Map(),types=new Map(),warnings=[],classificationWarnings=[],sections=new Set();
+ const objects=new Map(),types=new Map(),warnings=[],classificationWarnings=[],sections=new Set(),authorityMetadata={header:null,units:null,adapter:null};
+ let authorityValid=root.uri==='';
+ for(const name of metadataNames){const matches=root.children.filter(n=>localName(n)===name),n=matches[0];
+  if(matches.length!==1||!canonicalName(n,name)||!canonicalData(n)||!new RegExp('^<'+name+'\\s+data=\"[^\"]*\"\\s*\\/>$').test(text.slice(n.start,n.end))){authorityValid=false;continue;}
+  authorityMetadata[name.toLowerCase()]=jsonFields(n.attributes.data).value;
+ }
  let serial=0;const native=root.attributes.schemaVersion==='uxml-topology-v1';
  function add(node,path,collection,parsed,canonical){
   const value=parsed.value;
@@ -75,17 +83,19 @@ export async function discover(bytes,name='model.uxml'){
   }else generic(node,path,collection);
  }
  for(const section of root.children){
-  if(sections.has(section.name))warnings.push('Repeated section '+section.name+'; review only');
-  sections.add(section.name);
+  const local=localName(section);
+  if(sections.has(local)){warnings.push('Repeated section '+local+'; review only');authorityValid=false;}
+  sections.add(local);
+  if(reserved.has(local)&&!canonicalName(section,local)){warnings.push('Foreign namespace cannot confer '+local+' authority; review only');authorityValid=false;}
+  if(inventoryNames.has(local)&&(!canonicalName(section,local)||Object.keys(section.attributes).length||section.text.trim()||section.children.some(n=>!canonicalName(n,'Item')||!canonicalData(n)))){warnings.push('Noncanonical inventory '+local+'; review only');authorityValid=false;}
   if(native&&known.has(section.name)&&!section.children.every(c=>c.name==='Item'))warnings.push('Noncanonical collection '+section.name+'; review only');
-  if(section.children.length&&section.children.every(n=>Object.hasOwn(n.attributes,'data'))){for(const n of section.children)visit(n,'/UXML/'+section.name+'/'+n.name,section.name,native&&known.has(section.name));}
+  if(section.children.length&&section.children.every(n=>Object.hasOwn(n.attributes,'data'))){for(const n of section.children)visit(n,'/UXML/'+section.name+'/'+n.name,section.name,native&&section.uri===''&&known.has(section.name));}
   else visit(section,'/UXML/'+section.name,section.name,false);
  }
- const nativeSource=root.children.some(n=>['Sources','Mappings','LossContract','Diagnostics','TopologyHints','RayEvidence'].includes(n.name)&&(n.children.length||Object.keys(n.attributes).length>0||n.text.trim()));
- const units=root.children.filter(n=>n.name==='Units');let unit=null;
- if(units.length===1&&units[0].attributes.data){const u=jsonFields(units[0].attributes.data).value;unit=u.coordinates??null;}
+ const nativeSource=root.children.some(n=>['Sources','Mappings','LossContract','Diagnostics','TopologyHints','RayEvidence'].includes(localName(n))&&(n.children.length||Object.keys(n.attributes).length>0||n.text.trim()));
+ const unit=authorityValid?authorityMetadata.units?.coordinates??null:null;
  // Export scope intentionally limited to authored, canonical metadata; unknown fields retained byte-wise.
- const canonicalModel=native&&root.uri===''&&!warnings.length&&root.children.filter(n=>n.name==='Sources').length===1&&root.children.filter(n=>n.name==='Mappings').length===1&&root.children.every(n=>['Header','Units','Adapter','Sources','Mappings','Pipelines','Components','Anchors','Ports','Segments','Supports','TopologyHints','RayEvidence','LossContract','Diagnostics'].includes(n.name));
+ const canonicalModel=native&&authorityValid&&!warnings.length&&root.children.filter(n=>n.name==='Sources').length===1&&root.children.filter(n=>n.name==='Mappings').length===1&&root.children.every(n=>['Header','Units','Adapter','Sources','Mappings','Pipelines','Components','Anchors','Ports','Segments','Supports','TopologyHints','RayEvidence','LossContract','Diagnostics'].includes(n.name));
  // Resolve geometry only from unique declared anchors; centroid is display/candidate evidence, never physical identity.
  const anchorIds=new Map(),duplicateAnchors=new Set();
  for(const o of objects.values())if(o.collection==='Anchors'&&o.canonicalId!==null&&o.xyz){if(anchorIds.has(o.id))duplicateAnchors.add(o.id);else anchorIds.set(o.id,o.xyz)}
@@ -100,7 +110,7 @@ export async function discover(bytes,name='model.uxml'){
  if(duplicateAnchors.size)warnings.push(duplicateAnchors.size+' duplicate anchor identities; geometry review only');
  if(!canonicalModel)warnings.push('Noncanonical UXML: compare and transfer preview only');else if(nativeSource)warnings.push('Source-backed UXML: descriptive names only; native history is immutable and regeneration held');
  if(unit!=='MM')warnings.push('No explicit MM coordinate authority; spatial registration held');
- return {name,text,sha:await sha(bytes),native,pristine,canonicalModel,nativeSource,priorTransfer,duplicateObjectIds,unit,objects,types,warnings};
+ return {name,text,sha:await sha(bytes),native,pristine,canonicalModel,authorityValid,authorityMetadata,nativeSource,priorTransfer,duplicateObjectIds,unit,objects,types,warnings};
 }
 export function typeRule(a,b,source,target,cardinality='1:1'){
  if(!a.types.has(source)||!b.types.has(target))throw Error('Unknown collection');if(!['1:1','1:N REVIEW','N:1 REVIEW'].includes(cardinality))throw Error('Unsupported mapping cardinality');
@@ -118,8 +128,8 @@ export function fieldRule(a,b,rule,source,target){
  return {source,target,rule:rule.id,id:JSON.stringify([rule.id,source,target]),authority:'EXPLICIT_FIELD_REVIEW'};
 }
 export function register(a,b,pairs,tolerance=1){
- if(a.unit!=='MM'||b.unit!=='MM'||!Number.isFinite(tolerance)||tolerance<=0||pairs.length<3||pairs.length>32)return {accepted:false,reason:'Require 3–32 noncollinear reviewed MM anchor pairs'};
- const p=pairs.map(p=>({source:{xyz:a.objects.get(p.source)?.xyz},target:{xyz:b.objects.get(p.target)?.xyz}}));
+ if(!a.authorityValid||!b.authorityValid||a.unit!=='MM'||b.unit!=='MM'||!Number.isFinite(tolerance)||tolerance<=0||pairs.length<3||pairs.length>32)return {accepted:false,reason:'Require 3–32 noncollinear reviewed MM anchor pairs'};
+ const p=pairs.map(p=>{const x=a.objects.get(p.source),y=b.objects.get(p.target);return {source:{xyz:x?.collection==='Anchors'&&uniqueCanonicalObject(a,x)?x.xyz:null},target:{xyz:y?.collection==='Anchors'&&uniqueCanonicalObject(b,y)?y.xyz:null}}});
  if(p.some(x=>!x.source.xyz||!x.target.xyz)||new Set(pairs.map(p=>p.source)).size!==pairs.length||new Set(pairs.map(p=>p.target)).size!==pairs.length)return {accepted:false,reason:'Ambiguous anchor pairs'};
  const f=fitProperRigidAnchors(p);if(!f)return {accepted:false,reason:'Noncollinear anchor basis required'};
  const transform=xyz=>f.rotation.map((r,i)=>r.reduce((s,n,j)=>s+n*xyz[j],f.translation[i]));
@@ -178,7 +188,7 @@ export async function exportCopy(a,b,rules,pairs,fields,direction,selected){
   patches.push({start:o.start,end:o.end,before:target.text.slice(o.start,o.end),after:'<Item data="'+attr+'"/>'});
  }
  if(patches.length&&(target.nativeSource||rows.some(r=>r.status==='SUPPORT_LAW_COPY_REVIEW'))){
-  const header=[...target.objects.values()].find(o=>o.collection==='Header'&&o.json);
+  const header=target.authorityValid&&[...target.objects.values()].find(o=>o.collection==='Header'&&o.json);
   if(!header||!/^<Header\s+data="[^"]*"\s*\/>$/.test(target.text.slice(header.start,header.end)))throw Error('Source-backed header cannot retain review marker safely');
   // Do not replace existing origin markers: append a dedicated transfer receipt, hold all regeneration.
   if(Object.hasOwn(header.value,'uxmlTransferReview'))throw Error('Existing transfer review revision; recover original or compare afresh');
