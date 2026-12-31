@@ -1,3 +1,4 @@
+import {parsePipelineSourceJson} from './source-json.mjs';
 import {parseTable2} from './source/tabs/pipeline-3d-model/pipeline-3d-model-geometry.js';
 import {profileCadRows,proposeProfileCadEdit,measureReviewNodes,snapReviewGrade,createReviewMarkup,markupAddDimension,markupAddNote,exportReviewMarkup,inspectCatalogueBundle,authenticateCatalogueSource} from './cad.mjs';
 const h=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
@@ -62,7 +63,7 @@ export function mountCadControls(root,{readRaw,writeRaw,getReview,download,tell,
  function catalogInvalid(){catalogReady=null;$('catalog-apply').disabled=true;onCatalogue(null);}
  $('catalogue').addEventListener('input',catalogInvalid);$('catalog-source').addEventListener('change',catalogInvalid);
  $('catalog-file').addEventListener('change',async()=>{catalogInvalid();const f=$('catalog-file').files[0];if(!f||f.size>5_000_000){tell('Catalogue JSON exceeds 5MB or missing');return;}const raw=await f.text();if($('catalog-file').files[0]!==f)return;$('catalogue').value=raw;});
- const readBundle=()=>JSON.parse(text('catalogue'));
+ const readBundle=()=>parsePipelineSourceJson(text('catalogue'));
  btn('catalog-inspect',()=>{$('catalog-status').textContent=JSON.stringify(inspectCatalogueBundle(readBundle()),null,2);});
  btn('catalog-auth',async()=>{catalogInvalid();const raw=text('catalogue'),file=$('catalog-source').files[0],bundle=readBundle();const witness=await authenticateCatalogueSource(bundle,file);if(raw!==text('catalogue')||file!==$('catalog-source').files[0])throw Error('Catalogue source changed during verification');catalogReady={bundle,witness:witness.sourceWitness,raw,file};$('catalog-status').textContent=JSON.stringify(witness,null,2);$('catalog-apply').disabled=false;});
  btn('catalog-apply',()=>{if(!catalogReady||catalogReady.raw!==text('catalogue')||catalogReady.file!==$('catalog-source').files[0])throw new Error('Catalogue source changed; verify again');onCatalogue({bundle:catalogReady.bundle,witness:catalogReady.witness});tell('Owner-reviewed SHA-matched catalogue bundle staged; rerun source qualification.');});

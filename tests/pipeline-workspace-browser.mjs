@@ -96,6 +96,24 @@ try{
  const xdl=page.waitForEvent('download');await p('download-xml').click();const xml=await fs.readFile(await(await xdl).path(),'utf8');assert.equal(xml,buildPipelineReview(positiveInput).output.xmlText);
  const udl=page.waitForEvent('download');await p('download-uxml').click();const uxml=await fs.readFile(await(await udl).path(),'utf8');
  const {fromUxmlXml}=await import('../ports/converters/core.mjs');const doc=fromUxmlXml(uxml);assert.equal(doc.sources.find(s=>s.id==='INPUTXML-ORIGINAL').sourceText,xml);assert.equal(doc.header.analysisRelease,'BLOCKED');assert.deepEqual(buildPipelineReview(positiveInput).output.coordinateRows.map(p=>[p.x,p.y,p.z]),[[100000,200000,100000],[100000,210000,200000]]);
+ // Independent IR01/02: raw UI entrance, not a call to a post-parser core object.
+ const rawSection=idx=>`{"sections":[{"analysisSectionId":"AS1","startElementIndex":${idx},"profileId":"normal-metallic","outsideDiameterMm":100,"boundaryAuthority":"USER_SETTINGS_UI","boundarySourceReference":"Synthetic explicitly specified test only","sourceAuthority":"USER_SETTINGS_UI","sourceReference":"Synthetic explicitly specified test only"}]}`;
+ const inputCases=[
+   ['table2','0 0x10\n10 2'],['table2','0 12mm\n10 2'],['table2','0 1e-1000\n10 2'],['table2','0 1\n5 NaN\n10 2'],
+   ['table1','START 100 200 0\nBAD NaN 205 0\nEND 110 200 0'],['table2','at point X=0 Y=1 Z=0\n5\t100\nat point X=10 Y=1 Z=0'],
+   ['extra',rawSection('1e-1000')],['extra',rawSection('-1e-1000')],['extra',rawSection('"1e-1000"')],['extra','{"materialNumber":106.00000000000000000001}'],
+   ['extra','{"startElementIndex":0,"startElementIndex":1}']];
+ const setRaw=async (patch={})=>{await tab('input').click();await page.evaluate(({input,patch})=>{for(const [k,v] of Object.entries({table1:input.table1Text,table2:input.table2Text,table3:input.table3Text,extra:'',...patch})){const e=document.querySelector('[data-p="'+k+'"]');e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}));}},{input:positiveInput,patch});};
+ let deniedDownloads=0;const denialListener=()=>deniedDownloads++;page.on('download',denialListener);
+ for(const [key,val] of inputCases){await setRaw({[key]:val});await p('run').click();await page.waitForFunction(()=>!document.querySelector('[data-p="run"]').disabled&&/malformed|mixed|source JSON|HOLD/i.test(document.querySelector('[data-p="status"]').textContent));
+   for(const k of ['download-xml','download-uxml','use-xml'])assert.equal(await p(k).isDisabled(),true,`${key}: ${val}`);
+   await tab('export').click();assert.match(await p('gate').innerText(),/HOLD/);
+ }
+ assert.equal(deniedDownloads,0);page.off('download',denialListener);
+ await setRaw({table1:'100 | 100 | 200 | 0\n110 | 100 | 210 | 0',table2:'0 1e2\n10 2e2',extra:rawSection('0e-1000')});
+ await p('run').click();await page.waitForFunction(()=>document.querySelector('[data-p="status"]').textContent.includes('Source XML ready.'));
+ await tab('export').click();const pipeDownload=page.waitForEvent('download');await p('download-xml').click();assert.equal(await fs.readFile(await(await pipeDownload).path(),'utf8'),xml);
+ await setRaw();await p('run').click();await page.waitForFunction(()=>document.querySelector('[data-p="status"]').textContent.includes('Source XML ready.'));await tab('export').click();
  // Draft download and actual upload round-trip; restore deliberately invalidates previous result.
  const ddl=page.waitForEvent('download');await p('save-draft-top').click();const draftPath=await(await ddl).path();
  await p('open-draft').setInputFiles(draftPath);await page.waitForFunction(()=>document.querySelector('[data-p="status"]').textContent.includes('Draft restored'));

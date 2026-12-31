@@ -1,23 +1,27 @@
-import {finiteDecimal} from '../../../numeric-admission.mjs';
+import {finiteDecimal,losslessDecimalNumber} from '../../../numeric-admission.mjs';
 // Pure JS geometry helpers for the "Pipeline 3D Model" utility.
 // No DOM dependency — parses the 3 pasted tables and produces a combined
 // Coordinate-tab-shaped point list (horizontal chainage + X/Y/Z + node name).
 
 const NUMBER_RE = /[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/g;
 export function isFiniteDecimal(token) {
-  return finiteDecimal(token);
+  return finiteDecimal(token)&&losslessDecimalNumber(token);
 }
 // Explicit tables are positional, never a bag of numbers. A numeric ID is a label.
 function explicitRows(text, table) {
-  const lines=String(text??'').split(/\r?\n/);
-  if (!lines.some(l=>l.includes('\t'))) return null;
-  const header=table===1?/^Point\tX\tY\tZ(?:\t|$)/i:table===2?/^Horizontal(?: \(m\))?\t/i:/^Marker(?:\s*\/\s*Node Name)?\t/i;
-  const rows=[];let first=true;
-  for (const [i,rawLine] of lines.entries()) {
-    if (!rawLine.trim())continue;if(first&&header.test(rawLine.trim())){first=false;continue;}first=false;
-    const c=rawLine.split('\t').map(v=>v.trim());
-    const valid=table===1?[4,7,8].includes(c.length)&&c[0]&&c.slice(1).every(isFiniteDecimal):table===2?c.length===2&&c.every(isFiniteDecimal):c.length===3&&c[0]&&c.slice(1).every(isFiniteDecimal);
-    if (!valid) throw Error('Table '+table+' malformed explicit TSV row '+(i+1)+': '+rawLine.slice(0,100));
+  const lines=String(text??'').split(/\r?\n/);const rows=[];let mode=null,first=true;
+  const headers={1:/^point[ |,\t]+x[ |,\t]+y[ |,\t]+z(?:[ |,\t]+originglobalx[ |,\t]+originglobaly[ |,\t]+originglobalz(?:[ |,\t]+angledeg)?)?$/i,2:/^horizontal(?: \(m\))?[ |,\t]+(?:grade )?elevation(?: \(m\))?$/i,3:/^marker(?: \/ node name)?[ |,\t]+segment length(?: \(m\))?[ |,\t]+horizontal distance(?: \(m\))?$/i};
+  for(const [i,rawLine] of lines.entries()){
+    const line=rawLine.trim();if(!line||/^[-|:\s]+$/.test(line))continue;
+    if(first&&headers[table].test(line)){first=false;continue;}first=false;
+    const kind=rawLine.includes('\t')?'tsv':line.includes('|')?'pipe':line.includes(',')?'comma':'space';
+    if(mode&&mode!==kind)throw Error(`Table ${table} malformed explicit mixed source formats at row ${i+1}`);mode=kind;
+    let c=kind==='space'?line.split(/ +/):rawLine.split(kind==='tsv'?'\t':kind==='pipe'?'|':',').map(v=>v.trim());
+    // Only unlabelled XYZ triples have unambiguous implicit labels. For other
+    // point/marker rows the first column is a literal ID, even if numeric.
+    if(table===1&&kind==='space'&&c.length===3&&c.every(isFiniteDecimal))c=[`Point ${rows.length+1}`,...c];
+    const valid=table===1?[4,7,8].includes(c.length)&&!!c[0]&&c.slice(1).every(isFiniteDecimal):table===2?c.length===2&&c.every(isFiniteDecimal):c.length===3&&!!c[0]&&c.slice(1).every(isFiniteDecimal);
+    if(!valid)throw Error(`Table ${table} malformed explicit ${kind.toUpperCase()} row ${i+1}: ${rawLine.slice(0,100)}`);
     rows.push({c,lineIndex:i,rawLine});
   }
   return rows;
@@ -135,9 +139,13 @@ function chainGlobalPositions(points) {
 }
 
 const AT_POINT_RE = /at\s*point\s*X\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*Y\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*Z\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*$/i;
-const CONSTANT_WIDTH_RE = /constant\s*width\s+(-?[\d.]+)/i;
-const AREA_RE = /^\s*area\s+(-?[\d.]+)/i;
-const LENGTH_RE = /^\s*length\s+(-?[\d.]+)/i;
+const cadDecimal='([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?)';
+function cadScalar(line,descriptor){
+ const m=String(line).trim().match(new RegExp('^'+descriptor+'\\s+'+cadDecimal+'$','i'));
+ if(!m||!isFiniteDecimal(m[1]))throw Error('Malformed AutoCAD metadata: '+line);
+ return Number(m[1]);
+}
+const benignCadLine=line=>/^(?:press enter to continue:|open|closed|lwpolyline(?:\s+layer:\s*"[^"]+")?|space:\s*model space|handle\s*=\s*[0-9a-f]+)$/i.test(line.trim());
 
 // Alternative Table 1 input: CAD/GIS-style dump with metadata lines
 // ("Constant width", "area", "length") followed by "at point X= Y= Z=" rows,
@@ -176,12 +184,12 @@ function parseAltFormatBlock(blockText, lineOffset) {
       rawPoints.push({ x: Number(x), y: Number(y), z: Number(z), lineIndex: lineOffset + i, rawLine });
       continue;
     }
-    const widthMatch = rawLine.match(CONSTANT_WIDTH_RE);
-    if (widthMatch) constantWidth = Number(widthMatch[1]);
-    const areaMatch = rawLine.match(AREA_RE);
-    if (areaMatch) area = Number(areaMatch[1]);
-    const lengthMatch = rawLine.match(LENGTH_RE);
-    if (lengthMatch) length = Number(lengthMatch[1]);
+    const clean=rawLine.trim();
+    if(/^constant\s*width\b/i.test(clean)){constantWidth=cadScalar(clean,'constant\\s*width');continue;}
+    if(/^area\b/i.test(clean)){area=cadScalar(clean,'area');continue;}
+    if(/^length\b/i.test(clean)){length=cadScalar(clean,'length');continue;}
+    if(!clean||benignCadLine(clean))continue;
+    throw Error('Malformed or mixed AutoCAD Table 1 row: '+rawLine);
   }
   return { rawPoints, meta: { constantWidth, area, length } };
 }
@@ -360,39 +368,10 @@ export function parseTable1(text) {
     if (blocks.length > 1) return buildMultiSheetTable1(blocks);
     return chainGlobalPositions(parseAltPointFormat(text));
   }
-  const explicit=explicitRows(text,1);
-  if (explicit) return chainGlobalPositions(explicit.map(({c,lineIndex,rawLine})=>{
+  return chainGlobalPositions(explicitRows(text,1).map(({c,lineIndex,rawLine})=>{
     const [x,y,z,originX=0,originY=0,originZ=0,angleDeg=0]=c.slice(1).map(Number);
     return {label:c[0],x,y,z,originX,originY,originZ,angleDeg,originalAngleDeg:angleDeg,lineIndex,rawLine};
   }));
-  const points = [];
-  const lines = String(text || '').split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i];
-    if (!rawLine.trim()) continue;
-    if (isSeparatorLine(rawLine)) continue;
-    const tokens = tokenizeRow(rawLine);
-    const numericTokens = tokens.filter(isNumericToken).map(Number);
-    const labelTokens = tokens.filter((token) => !isNumericToken(token));
-    if (numericTokens.length < 3) continue; // needs at least X Y Z
-    let x, y, z, originX, originY, originZ, angleDeg;
-    if (numericTokens.length >= 7) {
-      [x, y, z, originX, originY, originZ, angleDeg] = numericTokens.slice(0, 7);
-    } else if (numericTokens.length === 6) {
-      [x, y, z, originX, originY, originZ] = numericTokens.slice(0, 6);
-      angleDeg = 0;
-    } else {
-      [x, y, z] = numericTokens.slice(0, 3);
-      originX = 0;
-      originY = 0;
-      originZ = 0;
-      angleDeg = 0;
-    }
-    const label = labelTokens.join(' ').trim() || `Point ${points.length + 1}`;
-    if (/^(point|x|y|z|origin.*|angle.*)$/i.test(label)) continue; // header row
-    points.push({ label, x, y, z, originX, originY, originZ, angleDeg, originalAngleDeg: angleDeg, lineIndex: i, rawLine });
-  }
-  return chainGlobalPositions(points);
 }
 
 export function table1ToTabText(points) {
@@ -403,9 +382,7 @@ export function table1ToTabText(points) {
   return [header, ...lines].join('\n');
 }
 
-const RADIUS_RE = /^\s*radius\s+(-?[\d.]+)/i;
-const START_ANGLE_RE = /start\s*angle\s+(-?[\d.]+)/i;
-const END_ANGLE_RE = /end\s*angle\s+(-?[\d.]+)/i;
+
 
 // True arc length for a curved LWPOLYLINE segment: radius × swept angle.
 // The swept angle is |end − start|, wrapped into [0,360); values above 180
@@ -433,76 +410,43 @@ function parseTable2AltFormat(text) {
   let cumulative = 0;
   let pendingArc = {};
   for (const rawLine of splitLines(text)) {
-    const radiusMatch = rawLine.match(RADIUS_RE);
-    if (radiusMatch) { pendingArc.radius = Number(radiusMatch[1]); continue; }
-    const startMatch = rawLine.match(START_ANGLE_RE);
-    if (startMatch) { pendingArc.start = Number(startMatch[1]); continue; }
-    const endMatch = rawLine.match(END_ANGLE_RE);
-    if (endMatch) { pendingArc.end = Number(endMatch[1]); continue; }
+    const clean=rawLine.trim();
+    for(const [key,pattern] of [['radius','radius'],['start','start\\s*angle'],['end','end\\s*angle']])if(new RegExp('^'+pattern+'\\b','i').test(clean)){
+      if(!prev||Object.hasOwn(pendingArc,key))throw Error('Duplicate or misplaced AutoCAD arc evidence: '+rawLine);
+      pendingArc[key]=cadScalar(clean,pattern);break;
+    }
+    if(/^(?:radius|start\s*angle|end\s*angle)\b/i.test(clean))continue;
+    if(/^bulge\b/i.test(clean)){cadScalar(clean,'bulge');continue;}
+    if(/^center(?:\s+point)?[, ]/i.test(clean)){if(!clean.replace(/^center(?:\s+point)?[, ]*/i,'at point ').match(AT_POINT_RE)||!clean.replace(/^center(?:\s+point)?[, ]*/i,'at point ').match(AT_POINT_RE).slice(1).every(isFiniteDecimal))throw Error('Malformed AutoCAD center: '+rawLine);continue;}
+    if(/^(?:constant\s*width|area|length)\b/i.test(clean)){cadScalar(clean,/^constant/i.test(clean)?'constant\\s*width':clean.split(/\s/)[0]);continue;}
+    if(benignCadLine(clean))continue;
     const pointMatch = rawLine.match(AT_POINT_RE);
     if(/at\s*point\s*X\s*=/i.test(rawLine)&&(!pointMatch||!pointMatch.slice(1).every(isFiniteDecimal)))throw Error('Malformed AutoCAD coordinate: '+rawLine);
-    if (!pointMatch) continue; // bulge/center lines, "Press ENTER...", header metadata
+    if (!pointMatch) throw Error('Malformed or mixed AutoCAD Table 2 row: '+rawLine);
     const p = { x: Number(pointMatch[1]), y: Number(pointMatch[2]) };
     if (prev) {
       const chord = Math.hypot(p.x - prev.x, p.y - prev.y);
       const useArc = pendingArc.radius != null && pendingArc.start != null && pendingArc.end != null;
+      if(Object.keys(pendingArc).length&&(!useArc||pendingArc.radius<=0))throw Error('Incomplete or invalid AutoCAD arc metadata');
       cumulative += useArc ? arcLength(pendingArc.radius, pendingArc.start, pendingArc.end) : chord;
     }
     rows.push({ horizontal: round(cumulative), elevation: p.y });
     prev = p;
     pendingArc = {};
   }
+  if(Object.keys(pendingArc).length)throw Error('Trailing incomplete AutoCAD arc metadata');
   return rows;
 }
 
 // --- Table 2: Horizontal (m) vs Grade Elevation (m) station list ---
 export function parseTable2(text) {
   if (isAltPointFormatText(text)) return parseTable2AltFormat(text);
-  const explicit=explicitRows(text,2);
-  if(explicit) return explicit.map(({c})=>({horizontal:Number(c[0]),elevation:Number(c[1])})).sort((a,b)=>a.horizontal-b.horizontal);
-  const rows = [];
-  for (const rawLine of splitLines(text)) {
-    if (isSeparatorLine(rawLine)) continue;
-    const nums = extractNumbers(rawLine);
-    if (nums.length < 2) continue;
-    const [horizontal, elevation] = nums;
-    rows.push({ horizontal, elevation });
-  }
-  rows.sort((a, b) => a.horizontal - b.horizontal);
-  return rows;
+  return explicitRows(text,2).map(({c,lineIndex,rawLine})=>({horizontal:Number(c[0]),elevation:Number(c[1]),lineIndex,rawLine})).sort((a,b)=>a.horizontal-b.horizontal);
 }
 
 // --- Table 3: Marker segment lengths / cumulative horizontal distances ---
 export function parseTable3(text) {
-  const explicit=explicitRows(text,3);
-  if(explicit) return explicit.map(({c},i)=>({index:i+1,marker:c[0],length:Number(c[1]),cumulative:Number(c[2])}));
-  let rows = [];
-  for (const rawLine of splitLines(text)) {
-    if (isSeparatorLine(rawLine)) continue;
-    const nums = extractNumbers(rawLine);
-    if (!nums.length) continue;
-    const tokens = tokenizeRow(rawLine);
-    const labelTokens = tokens.filter((t) => !isNumericToken(t));
-    const marker = labelTokens.join(' ').trim();
-    rows.push({ marker, nums });
-  }
-  if (rows.length === 1 && rows[0].nums.length > 1) {
-    rows = rows[0].nums.map((n) => ({ marker: rows[0].marker, nums: [n] }));
-  }
-  const allSingle = rows.every((r) => r.nums.length === 1);
-  if (allSingle) {
-    let cumulative = 0;
-    return rows.map((r, i) => {
-      cumulative += r.nums[0];
-      return { index: i + 1, marker: r.marker, length: r.nums[0], cumulative: round(cumulative) };
-    });
-  }
-  return rows.map((r, i) => ({
-    index: i + 1,
-    marker: r.marker,
-    length: r.nums.length >= 2 ? r.nums[r.nums.length - 2] : r.nums[0],
-    cumulative: r.nums[r.nums.length - 1],
-  }));
+  return explicitRows(text,3).map(({c,lineIndex,rawLine},i)=>({index:i+1,marker:c[0],length:Number(c[1]),cumulative:Number(c[2]),lineIndex,rawLine}));
 }
 
 // Distance between two Table-1 vertices in the GLOBAL frame — this is what

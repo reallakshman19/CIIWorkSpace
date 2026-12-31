@@ -25,3 +25,13 @@ export function nativeDecimal(raw){
  const y=exact(lexical),e=Math.min(x.e,y.e,-7),delta=x.n*pow(x.e-e)-y.n*pow(y.e-e);
  return (delta<0n?-delta:delta)<=5n*pow(-7-e);
 }
+
+// Before JSON.parse or any JS Number conversion, require each source numeric
+// token to survive the canonical decimal round trip exactly. This preserves
+// 0e-1000, normal decimals and exact exponents; a fractional code rounded to
+// an integer, nonzero underflow or unrepresentable huge integer cannot pass.
+export function losslessDecimalNumber(raw){
+ const a=exact(raw),v=Number(raw);if(!a||!Number.isFinite(v))return false;
+ const b=exact(String(v));if(!b)return false;const e=Math.min(a.e,b.e);
+ return a.n*pow(a.e-e)===b.n*pow(b.e-e);
+}

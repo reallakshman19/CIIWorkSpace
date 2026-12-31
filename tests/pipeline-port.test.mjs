@@ -226,3 +226,29 @@ test('independent pipeline numeric boundary replay: raw underflow, fractional co
  const positive=buildPipelineReview({...positiveInput,engineeringValues:{...positiveValues,materialNumber:'1.06e2',fluidDensity:'1e2',pressure1:'0',temperature1:'0'}});
  assert.equal(positive.exportAllowed,true);assert.match(getReviewedXml(positive),/MATERIAL_NUM="106.000000"/);assert.match(getReviewedXml(positive),/PRESSURE1="0.000000"/);assert.match(getReviewedXml(positive),/TEMP_EXP_C1="0.000000"/);
 });
+
+
+test('PR12-IR-01 every admitted table syntax consumes positional rows and rejects malformed/mixed inputs',()=>{
+ for(const src of ['0 1\n10 2','0 | 1\n10 | 2','0,1\n10,2']){const r=buildPipelineReview({...positiveInput,table2Text:src});assert.equal(r.exportAllowed,true);assert.deepEqual(r.output.coordinateRows.map(p=>p.z),[1000,2000]);}
+ for(const src of ['0 0x10\n10 2','0 12mm\n10 2','0 1e-1000\n10 2','0 1\n5 NaN\n10 2','at point X=0 Y=1 Z=0\n5\t100\nat point X=10 Y=1 Z=0','0,1\n10 2','0 | 1 | 2\n10 | 2','0 1\n10 2 extra','at point X=0 Y=1 Z=0\nradius 0x10\nat point X=10 Y=1 Z=0'])assert.throws(()=>buildPipelineReview({...positiveInput,table2Text:src}),/malformed|mixed|Malformed|Incomplete/i);
+ for(const src of ['100 | 100 | 200 | 0\n110 | 100 | 210 | 0','100,100,200,0\n110,100,210,0','100 100 200 0\n110 100 210 0']){const r=buildPipelineReview({...positiveInput,table1Text:src});assert.equal(r.exportAllowed,true);assert.deepEqual(r.output.coordinateRows.map(p=>[p.x,p.y,p.z]),[[100000,200000,1000],[100000,210000,2000]]);}
+ for(const src of ['START 100 200 0\nBAD NaN 205 0\nEND 110 200 0','START | 100 | 200 | 0\nBAD | 101 | 205 | 12mm\nEND | 110 | 200 | 0','at point X=100 Y=200 Z=0\nBAD 105 200 0\nat point X=110 Y=200 Z=0'])assert.throws(()=>buildPipelineReview({...positiveInput,table1Text:src}),/malformed|mixed/i);
+ for(const src of ['PM-001 0x0 0','PM-001 1e-1000 0','PM-001 0 0\nBAD NaN 0','PM-001 | 0 | 0 | 1'])assert.throws(()=>buildPipelineReview({...positiveInput,table3Text:src}),/malformed/);
+});
+
+test('PR12-IR-02 Engineering JSON lexical admission and duplicate keys before Number; actual raw source core route',async()=>{
+ const {parseEngineeringJson}=await import('../ports/pipeline/source-json.mjs');
+ const raw=idx=>`{"sections":[{"analysisSectionId":"AS1","startElementIndex":${idx},"profileId":"normal-metallic","outsideDiameterMm":100,"boundaryAuthority":"USER_SETTINGS_UI","boundarySourceReference":"Synthetic explicitly specified test only","sourceAuthority":"USER_SETTINGS_UI","sourceReference":"Synthetic explicitly specified test only"}]}`;
+ for(const idx of ['0','0e-1000','-0','0.0']){const r=buildPipelineReview({...positiveInput,engineeringExtraJson:raw(idx)});assert.equal(r.exportAllowed,true);assert.equal(r.sourceInput.engineeringExtraJson,raw(idx));}
+ for(const idx of ['1e-1000','-1e-1000','"1e-1000"','0.000000000000000000001','0.999999999999999999999','9007199254740993'])assert.throws(()=>buildPipelineReview({...positiveInput,engineeringExtraJson:raw(idx)}),/JSON|integer/);
+ for(const src of ['{"sections":[{"startElementIndex":0,"startElementIndex":1}]}','{"startElementIndex":0,"startElement\\u0049ndex":1}','{"materialNumber":106.00000000000000000001}','{"bendTypeCode":1.00000000000000000001}','{"wallThickness":1e-1000}','{"fluidDensity":1e-10}','{"pressure1":-1.0101}','{"startElementIndex":0,"other":1e1000}','{"materialNumber":106,"materialCode":177}','{"pressure1":10,"p1":20}'])assert.throws(()=>parseEngineeringJson(src),/source JSON/);
+ assert.deepEqual(parseEngineeringJson('{"materialNumber":1.06e2,"bendTypeCode":1e0,"wallThickness":6,"fluidDensity":0,"startElementIndex":1e0}'),{materialNumber:106,bendTypeCode:1,wallThickness:6,fluidDensity:0,startElementIndex:1});
+ assert.deepEqual(parseEngineeringJson('{"sourceReference":"1e-1000 text","section":{"value":0e-1000}}'),{sourceReference:'1e-1000 text',section:{value:0}});
+});
+
+
+test('PR12-IR-01 LIST structured source rejects arbitrary mixed rows and malformed typed grade text',()=>{
+ const base={table1Text:SAMPLE_TABLE_1_MULTISHEET,table2Paste:SAMPLE_TABLE_2_PASTE_MULTISHEET,table3Paste:SAMPLE_TABLE_3_PASTE_MULTISHEET};
+ for(const text of [base.table2Paste.replace('240.17','1e-1000'),base.table2Paste.replace('240.17','12mm'),base.table2Paste.replace('240.17','0x10'),base.table2Paste+'\n5 100'])assert.throws(()=>parseListPastes({...base,table2Paste:text}),/Malformed LIST|mixed LIST/);
+ assert.equal(parseListPastes(base).table2Rows.length,10);
+});

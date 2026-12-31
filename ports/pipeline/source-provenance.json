@@ -8,8 +8,8 @@
     "tabs/pipeline-3d-model/pipeline-3d-model-dom-write.js": "21d28b361b471be4e9c7ae1baa7c075c4bd08126479a1d9a1869c74e34fe0bca",
     "tabs/pipeline-3d-model/pipeline-3d-model-geometry.js": {
       "sourceSha256": "144cfe7f48c8c3d8824ad0be28c3d1d006f6a56ed4840cbcdad79399da10c5f8",
-      "adoptedSha256": "ea52d2022f0fa838b6053449b36544b2069e89a0909e732f5b23af1d6ae7d1c0",
-      "adaptation": "Field-aware finite decimal/exponent TSV parsing for all three tables; preserve numeric labels and exact source row indices. Preserve pinned loose/list geometry paths and existing marker correction. Strict alternate point coordinates with signed/exponent support; mixed source formats rejected. Exact source decimal rejects nonzero underflow."
+      "adoptedSha256": "4fea36b8b83586a13b0f3b974ffe84f37887ee921439877fd0af230f871e37ae",
+      "adaptation": "Field-aware finite decimal/exponent TSV parsing for all three tables; preserve numeric labels and exact source row indices. Preserve pinned loose/list geometry paths and existing marker correction. Strict alternate point coordinates with signed/exponent support; mixed source formats rejected. Exact source decimal rejects nonzero underflow. All supported table row delimiters use one positional finite-decimal contract; unknown/mixed AutoCAD rows and arc metadata rejected."
     },
     "tabs/pipeline-3d-model/pipeline-3d-model-inputxml-readiness.js": "146bcc198e20bd89cb8bfb2bd7984763248ee2bb6a8c0b13f492541ef7c3025e",
     "tabs/pipeline-3d-model/pipeline-3d-model-engineering-configuration-fields.js": {
@@ -21,8 +21,8 @@
     "tabs/pipeline-3d-model/pipeline-3d-model-table-paste-samples.js": "b2be2e3d994cce8b640bbd82e66ab9e2a62e4546950e8e4a032486b4f43ac96a",
     "tabs/pipeline-3d-model/pipeline-3d-model-table-paste-parser.js": {
       "sourceSha256": "57c458b18c4e25b0f4796c8d3702101b213cde31536eee789c16908b42661aa0",
-      "adoptedSha256": "072730ca3be3676596e77de742a8ceb051ab86fcf1f51b61c7a8584380dffc95",
-      "adaptation": "Expose explicit local/global sheet frame options; default auto source algorithm unchanged. Strict signed/exponent coordinate fields; malformed source points rejected, not truncated. Reject nonzero decimal underflow at LIST coordinate admission."
+      "adoptedSha256": "6372e06b125eac52c055b0042d81b1afbe090d0c0152da1d78e018e617fc8e3d",
+      "adaptation": "Expose explicit local/global sheet frame options; default auto source algorithm unchanged. Strict signed/exponent coordinate fields; malformed source points rejected, not truncated. Reject nonzero decimal underflow at LIST coordinate admission. Recognized LIST entity/metadata roles; reject arbitrary mixed rows and malformed grade/station text before processing."
     },
     "tabs/pipeline-3d-model/pipeline-3d-model-ocr-tablex-parser.js": "3bf9df8b06a16797c6ce14fddc6436751a7c3e891c407ddff5ead03293005c36",
     "tabs/pipeline-3d-model/pipeline-3d-model-ocr-table-parser.js": "21de56baa315449f88bec684f8e959955139b214c58a43ae5c0fbab0e39e2af3",
@@ -100,7 +100,11 @@
     "tabs/pipeline-3d-model/pipeline-3d-model-bend-route.js": "5e96f4ff7bf5fad5205757b66f933b75d50888b9c3264ac6a6e3e7d8238da881",
     "tabs/pipeline-3d-model/pipeline-3d-model-bend-classification.js": "39ca1085ef1f25d58bd2e8d0d11ab667443de76bea3a93974ce24d03c6b24f98",
     "tabs/pipeline-3d-model/pipeline-3d-model-analysis-section-planner.js": "42529c6a20e6db14f3f96fe50661c155d3151311a55106376e60a87f7473d6e3",
-    "tabs/pipeline-3d-model/pipeline-3d-model-engineering-configuration-storage.js": "219f626ff355cbb54529a63844caf32d68cb7ceb9f08b59dce25e0be7f13fb8f",
+    "tabs/pipeline-3d-model/pipeline-3d-model-engineering-configuration-storage.js": {
+      "sourceSha256": "219f626ff355cbb54529a63844caf32d68cb7ceb9f08b59dce25e0be7f13fb8f",
+      "adoptedSha256": "1ea513f310e32d76682f99ca08add89260b004d176e0a31f7bd1e0887656e131",
+      "adaptation": "Raw persisted configuration JSON lexical custody and duplicate-key rejection."
+    },
     "tabs/pipeline-3d-model/pipeline-3d-model-profile-events.js": "07362464ab63d3d4842cedacd58c1defa7c4258e2e36a9de87a91d860a29303f",
     "tabs/pipeline-3d-model/pipeline-3d-model-export-context.js": "c6909b2073917ffe636a8deb71af47e6214850c7ece3d02c9a284a9c611c723d",
     "tabs/pipeline-3d-model/pipeline-3d-model-elastic-bend.js": "f932292cd4cf7fbd1968dcae1db1228bdd9e4ce2a3438901194a97593353be89",

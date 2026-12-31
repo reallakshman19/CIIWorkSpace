@@ -1,4 +1,4 @@
-import {finiteDecimal} from '../../../numeric-admission.mjs';
+import {finiteDecimal,losslessDecimalNumber} from '../../../numeric-admission.mjs';
 const ENTITY_START_RE = /^\s*(LINE|TEXT|DIMENSION|CIRCLE|LWPOLYLINE)\s+Layer:\s*"([^"]+)"/i;
 const POINT_RE = /X\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s+Y\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s+Z\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*$/i;
 const STATION_RE = /^\s*(\d+)\s*\+\s*(\d+(?:\.\d+)?)\s*$/;
@@ -30,13 +30,31 @@ function fmtOne(value) {
 function parsePoint(line) {
   const match = String(line || '').match(POINT_RE);
   if (!match){if(/X\s*=/i.test(String(line)))throw Error('Malformed LIST coordinate: '+line);return null;}
-  if(!match.slice(1).every(finiteDecimal))throw Error('Nonfinite LIST coordinate: '+line);
+  if(!match.slice(1).every(v=>finiteDecimal(v)&&losslessDecimalNumber(v)))throw Error('Nonfinite LIST coordinate: '+line);
   return { x: Number(match[1]), y: Number(match[2]), z: Number(match[3]) };
 }
 
 function readFirstPoint(lines, matcher) {
   const line = lines.find((entry) => matcher.test(entry));
   return line ? parsePoint(line) : null;
+}
+
+// LIST data is structured by a documented entity header and field roles. Do
+// not swallow arbitrary source rows within an entity or between entities.
+const dec='([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?)';
+function exactTokens(line,regex){const m=line.match(regex);if(!m||!m.slice(1).filter(v=>v!==undefined).every(v=>losslessDecimalNumber(v)))throw Error('Malformed LIST numeric metadata: '+line);return m.slice(1).filter(v=>v!==undefined).map(Number);}
+const lengthPattern=new RegExp('^Length\\s*=\\s*'+dec+'(?:,\\s*Angle in XY Plane\\s*=\\s*'+dec+')?$','i');
+function validateListLine(line){
+ const t=line.trim();if(!t)return;
+ if(/^_list$|^\*Cancel\*$|^Press ENTER to continue:$|^Window Lasso\s+Press Spacebar to cycle options\d+ found$|^Select objects:(?:\s*(?:Specify opposite corner:\s*)?(?:\d+ found(?: \(\d+ duplicate\))?(?:, \d+ total)?|\*Cancel\*))?$/i.test(t))return;
+ if(ENTITY_START_RE.test(t))return;
+ if(/^(?:from point,|to point,|at point|(?:start|mid|center) point,|(?:1st|2nd) extension\s+defining point:|dimension line defining point:|(?:default|user specified) text position:)/i.test(t)){if(!parsePoint(t))throw Error('Malformed LIST point: '+t);return;}
+ if(/^Length\s*=/i.test(t)){exactTokens(t,lengthPattern);return;}
+ if(/^Delta X\s*=/i.test(t)){exactTokens(t,new RegExp('^Delta X\\s*=\\s*'+dec+',\\s*Delta Y\\s*=\\s*'+dec+',\\s*Delta Z\\s*=\\s*'+dec+'$','i'));return;}
+ const scalar=t.match(/^(constant width|area|length|height|rotation angle|width scale factor|obliquing angle|radius|circumference|DIMASZ|DIMCLRD|DIMCLRE|DIMDEC|DIMEXE|DIMEXO|DIMGAP|DIMSCALE|DIMTDEC|DIMTXT)\s+(.+)$/i);
+ if(scalar){if(!losslessDecimalNumber(scalar[2]))throw Error('Malformed LIST numeric metadata: '+t);return;}
+ if(/^(?:Space:\s*Model space|Handle\s*=\s*[0-9a-f]+|Open|Closed|Style\s*=\s*"[^"]+"|Annotative:\s*(?:No|Yes)|Font file\s*=\s*[^\s]+|text\s+.+|generation normal|associative:\s*(?:no|yes)|type:\s*horizontal|default text|dimension text modifier:\s*.+|dimension style:\s*"[^"]+"|dimension style overrides:|DIMBLK[12]\s+Oblique|DIMSAH\s+On|DIMTXSTY\s+[^\s]+|Color:\s*\d+ \([^)]+\)\s+Linetype:\s*"[^"]+")$/i.test(t))return;
+ throw Error('Unsupported or mixed LIST source row: '+t);
 }
 
 function parseEntity(block) {
@@ -88,7 +106,7 @@ function parseEntity(block) {
       layer,
       handle,
       center: readFirstPoint(block, /center point/i),
-      radius: radiusLine ? Number(radiusLine.match(/-?[\d.]+/)?.[0]) : null,
+      radius: radiusLine ? exactTokens(radiusLine.trim(),new RegExp('^radius\\s+'+dec+'$','i'))[0] : null,
     };
   }
   return { type, layer, handle };
@@ -98,6 +116,7 @@ export function parseAutocadListEntities(text) {
   const blocks = [];
   let current = null;
   for (const rawLine of String(text || '').split(/\r?\n/)) {
+    validateListLine(rawLine);
     if (ENTITY_START_RE.test(rawLine)) {
       if (current?.length) blocks.push(current);
       current = [rawLine];
@@ -174,7 +193,7 @@ function chooseFrame(entities, frames, orientation) {
 
 function stationValue(text) {
   const match = String(text || '').match(STATION_RE);
-  return match ? (Number(match[1]) * 1000) + Number(match[2]) : null;
+  return match&&match.slice(1).every(losslessDecimalNumber) ? (Number(match[1]) * 1000) + Number(match[2]) : null;
 }
 
 function groupVerticalLines(lines, frame) {
@@ -207,7 +226,8 @@ function pairTable2Texts(textEntities, frame) {
     if (!point) continue;
     const station = stationValue(entity.text);
     if (Number.isFinite(station)) stations.push({ ...entity, point, station });
-    else if (NUMERIC_TEXT_RE.test(entity.text)) elevations.push({ ...entity, point, elevation: Number(entity.text.trim()) });
+    else if (NUMERIC_TEXT_RE.test(entity.text)&&losslessDecimalNumber(entity.text)) elevations.push({ ...entity, point, elevation: Number(entity.text.trim()) });
+    else throw Error('Malformed LIST grade/station source text: '+entity.text);
   }
   const pairs = [];
   const seen = new Set();

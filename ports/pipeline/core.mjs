@@ -1,3 +1,5 @@
+import {parseEngineeringJson} from './source-json.mjs';
+export {parseEngineeringJson};
 import {nativeDecimal} from './numeric-admission.mjs';
 import {pipelineRadiusSettings,profileKey} from '../../core/scoped-review-profile.mjs';
 import {adaptReview} from '../../core/review-adapters.mjs';
@@ -89,9 +91,11 @@ function validateLegacy(t1,t2,t3){
 }
 
 export function buildPipelineReview(input={}) {
+  if(input.engineeringExtraJson!==undefined){if(input.engineeringExtra!==undefined)throw Error('Ambiguous engineering JSON authority');input={...input,engineeringExtra:parseEngineeringJson(input.engineeringExtraJson)};}
   const table1Text=checkedText(input.table1Text,'Table 1');
   const table2Text=checkedText(input.table2Text,'Table 2');
   const table3Text=checkedText(input.table3Text,'Table 3');
+  if(table1Text.split(/\r?\n/).filter(line=>line.trim()).length<2)throw new Error('Table 1 requires at least two resolved route points');
   const t1=parseTable1(table1Text);
   if(t1.length<2)throw new Error('Table 1 requires at least two resolved route points');
   let extraWarnings=[];
@@ -137,7 +141,7 @@ export function buildPipelineReview(input={}) {
   if(!input.sourceReference && !input.configurationDraft) allWarnings.push({code:'PORT_ENGINEERING_AUTHORITY_HOLD',message:'Engineering source reference required before export.'});
   const localBlockers=allWarnings.filter(w=>/OUTSIDE_ROUTE_HOLD|GRADE_COVERAGE_HOLD|ENGINEERING_AUTHORITY_HOLD|MARKER_STATION_CONFLICT_HOLD|SHEET_TRANSFORM_REVIEW_HOLD|SHEET_ORIGIN_REVIEW_HOLD|NUMERIC_AUTHORITY_HOLD|grade_profile_extrapolated|table3_h_clamped/.test(w.code||''));
   const exportAllowed=sourceApproved && blockers.length===0 && localBlockers.length===0;
-  const result={output, warnings:allWarnings, blockers, localBlockers, exportAllowed, profileIssues:configured.issues, scopedProfile:configured.profile, sourceInput:{...sourceInput, listSourceEvidence:listBound?list:null,ocrSourceEvidence:ocrBound?ocr:null,catalogueWitness:input.catalogueWitness||null,scopedProfile:configured.profile,scopedProfileKey:profileKey(configured.profile)}};
+  const result={output, warnings:allWarnings, blockers, localBlockers, exportAllowed, profileIssues:configured.issues, scopedProfile:configured.profile, sourceInput:{...sourceInput,engineeringExtraJson:input.engineeringExtraJson??null, listSourceEvidence:listBound?list:null,ocrSourceEvidence:ocrBound?ocr:null,catalogueWitness:input.catalogueWitness||null,scopedProfile:configured.profile,scopedProfileKey:profileKey(configured.profile)}};
   return result;
 }
 

@@ -1,3 +1,4 @@
+import {parsePipelineSourceJson} from '../../../source-json.mjs';
 import {
   PIPELINE_ENGINEERING_CONFIGURATION_DRAFT_SCHEMA,
   createPipelineConfigurationDiagnostic,
@@ -56,14 +57,14 @@ export function loadPipelineEngineeringConfigurationDraft(storage = globalThis.l
   const current = storage.getItem(PIPELINE_ENGINEERING_CONFIGURATION_STORAGE_KEY);
   if (current) {
     try {
-      const value = JSON.parse(current);
+      const value = parsePipelineSourceJson(current);
       return value?.schema === PIPELINE_ENGINEERING_CONFIGURATION_DRAFT_SCHEMA
         ? createPipelineEngineeringConfigurationDraft(value) : storageInvalid();
     } catch { return storageInvalid(); }
   }
   for (const key of PIPELINE_ENGINEERING_CONFIGURATION_LEGACY_KEYS) {
     const raw = storage.getItem(key); if (!raw) continue;
-    try { return migrateLegacy(JSON.parse(raw), key); } catch { return storageInvalid(); }
+    try { return migrateLegacy(parsePipelineSourceJson(raw), key); } catch { return storageInvalid(); }
   }
   return createEmptyPipelineEngineeringConfigurationDraft(PIPELINE_ENGINEERING_CONFIGURATION_STORAGE_KEY);
 }
