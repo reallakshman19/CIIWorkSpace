@@ -1,6 +1,7 @@
 import {replayR4} from './uxml-r4-browser-replay.mjs';
 import {replayR5} from './uxml-r5-browser-replay.mjs';
 import {replayR6} from './uxml-r6-browser-replay.mjs';
+import {replayR7} from './uxml-r7-browser-replay.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
@@ -105,6 +106,7 @@ try{
  await replayR4(page,18);
  await replayR5(page,18);
  await replayR6(page,18);
+ await replayR7(page,18);
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log(JSON.stringify({status:'PASS',typeConnector:true,geometryConnectorZoom:true,fieldConnector:true,actualDownload:true,actualSupportLawCopy:true,exactUndo:true,staleInvalidation:true,malformedXmlIntakeDenied:true,heldProvenanceCopyDenied:true,residualAuthorityCopyDenied:true,external,errors}));
 
 }finally{await browser?.close();server.kill()}
