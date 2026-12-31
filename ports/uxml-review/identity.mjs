@@ -140,6 +140,95 @@ export function reciprocalPortReview(p,get,unit,member=(owner,collection,id)=>ha
  return {connected:true,ok,p,q,a,b,c,d};
 }
 
+// Pipeline links are a separate ownership lane, not line-label inference.
+// Index every declared identity/reference once, including malformed/duplicate
+// records so a "clean" alias cannot mask an ambiguous sibling. Optional
+// empty-string schema defaults carry no claim. Other explicit malformed
+// declarations are held. Inspect raw/normalized/derived declarations as well
+// as the canonical object; no precedence is assigned to one lane.
+const pipelineKey=k=>k.replace(/[-_\s]/g,'').toLowerCase();
+const validRelationship=v=>typeof v==='string'&&v.length>0&&v.trim()===v&&!/[\u0000-\u001f\u007f]/.test(v);
+function pipelineClaims(o){
+ const ids=new Set(),refs=new Set(),members=new Set();let invalid=false,reverseInvalid=false,reverse=false;
+ const collectMembers=x=>{const todo=[x];while(todo.length){const v=todo.pop();if(validRelationship(v))members.add(v);else if(v&&typeof v==='object')for(const child of Object.values(v))todo.push(child);}};
+ const todo=[o.value];
+ while(todo.length){const v=todo.pop();if(!v||typeof v!=='object')continue;
+  for(const [k,x] of Object.entries(v)){
+   const n=pipelineKey(k);
+   if(n==='pipelineid'||n==='pipelineref'||n==='pipelinereference'){
+    if(x==='')continue;
+    if(!validRelationship(x))invalid=true;
+    else (n==='pipelineid'?ids:refs).add(x);
+   }else if(o.collection==='Pipelines'&&(n==='componentids'||n==='componentid'||n==='components')){
+    reverse=true;
+    if(!Array.isArray(x)||n==='componentid'){
+     reverseInvalid=true;
+     collectMembers(x);
+    }else for(const item of x){
+     if(!validRelationship(item)||members.has(item)){
+      reverseInvalid=true;
+      collectMembers(item);
+     }else members.add(item);
+    }
+   }
+   if(x&&typeof x==='object')todo.push(x);
+  }
+ }
+ return {ids,refs,members,invalid:invalid||ids.size>1||refs.size>1,reverseInvalid,reverse};
+}
+function pipelineAuthority(doc,get,mark){
+ const byRef=new Map(),claims=new Map(),records=[],resolved=new Map(),pipelineBad=new Set();
+ const pclaims=o=>{if(!claims.has(o.key))claims.set(o.key,pipelineClaims(o));return claims.get(o.key)};
+ for(const o of doc.objects.values())if(o.collection==='Pipelines'){
+  records.push(o);const c=pclaims(o);
+  for(const ref of c.refs){if(!byRef.has(ref))byRef.set(ref,[]);byRef.get(ref).push(o);}
+  if(!uniqueCanonicalObject(doc,o)||c.invalid||c.reverseInvalid||[...c.ids].some(x=>x!==o.canonicalId))pipelineBad.add(o.key);
+ }
+ for(const list of byRef.values())if(list.length!==1)for(const p of list)pipelineBad.add(p.key);
+ const resolve=(o,c)=>{
+  if(c.invalid)return {ok:false,p:null};
+  const id=[...c.ids][0],ref=[...c.refs][0];
+  if(id===undefined&&ref===undefined)return {ok:true,p:null};
+  const i=id===undefined?null:get('Pipelines',id),r=ref===undefined?null:byRef.get(ref);
+  const p=i??r?.[0];
+  return {ok:!!(p&&uniqueCanonicalObject(doc,p)&&!pipelineBad.has(p.key)&&(id===undefined||i===p)&&(ref===undefined||r?.length===1&&r[0]===p)),p};
+ };
+ // Components explicitly declare their own pipeline. A failed or conflicting
+ // link holds just that component. The pipeline's provenance itself is not
+ // structural geometry failure: it is separately applied to authored writes.
+ for(const o of doc.objects.values())if(o.collection==='Components'){
+  const r=resolve(o,pclaims(o));resolved.set(o.key,r);if(!r.ok)mark(o);
+ }
+ // Reverse membership is not necessary for ordinary schema, but where
+ // explicitly supplied it cannot contradict or silently overwrite a
+ // component's forward claim. Unresolved member declarations hold only the
+ // pipeline and its explicitly linked components.
+ for(const p of records){
+  const c=pclaims(p);if(!c.reverse)continue;
+  for(const id of c.members){
+   const o=get('Components',id);
+   if(!o||!resolved.get(o.key)?.ok||resolved.get(o.key)?.p!==p){pipelineBad.add(p.key);mark(o);}
+  }
+ }
+ for(const o of doc.objects.values())if(o.collection==='Components'){
+  const r=resolved.get(o.key),p=r.p;
+  if(p&&(pipelineBad.has(p.key)||pclaims(p).reverse&&!pclaims(p).members.has(o.canonicalId)))mark(o);
+ }
+ // Any explicit pipeline claim in an owned anchor/port/segment/support must
+ // resolve to precisely the declared component's pipeline. It is not an
+ // alternative way to confer engineering ownership.
+ for(const o of doc.objects.values())if(Object.hasOwn(ownerFields,o.collection)){
+  const c=pclaims(o);if(!c.invalid&&!c.ids.size&&!c.refs.size)continue;
+  const owner=get('Components',o.value.componentId),r=resolve(o,c),own=owner&&resolved.get(owner.key);
+  if(!r.ok||!r.p||!own?.ok||r.p!==own.p||pipelineBad.has(r.p.key))mark(o,owner);
+ }
+ const sourced=new Set();for(const p of records)if(hasProvenance(p.value))sourced.add(p.key);
+ const owners=new Set();for(const [k,r] of resolved)if(r.p&&sourced.has(r.p.key))owners.add(k);
+ // Follow only the declared owner, never adjacent-owner or whole pipeline
+ // member ancestry. Native siblings cannot disqualify a clean separate pipe.
+ return owners;
+}
+
 function provenanceContext(doc){
  if(provenanceIndex.has(doc))return provenanceIndex.get(doc);
  const by=new Map(),global=[],bad=new Set(),children=new Map(),declared=new Map(),carriers=new Map();
@@ -207,8 +296,9 @@ function provenanceContext(doc){
  // for each selected interval/field. The graph contains component → owned
  // record edges only; shared-anchor references do not recursively absorb
  // adjacent owners or their native ancestry.
+ const pipelineOwners=pipelineAuthority(doc,get,mark);
  const provenanceBad=new Set();for(const o of doc.objects.values())if(hasProvenance(o.value,o.collection==='Header'))provenanceBad.add(o.key);
- const badOwners=new Set(),provenanceOwners=new Set();
+ const badOwners=new Set(),provenanceOwners=new Set(pipelineOwners);
  for(const [owner,list] of children){if(list.some(x=>bad.has(x.key)))badOwners.add(owner);if(list.some(x=>provenanceBad.has(x.key)))provenanceOwners.add(owner);}
  const result={bad,badOwners,provenanceBad,provenanceOwners,global:global.some(o=>hasProvenance(o.value,o.collection==='Header'))};provenanceIndex.set(doc,result);return result;
 }
