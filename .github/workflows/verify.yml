@@ -16,6 +16,7 @@ jobs:
           node-version: '22'
       - run: python3 fixtures/restore.py
       - run: npm test
+      - run: node tests/independent-pr14-replay.mjs
       - run: node tests/native-v14-scale.mjs
       - run: node tests/component-compare-scale.mjs
       - run: node tests/transfer-preview-scale.mjs

@@ -76,3 +76,26 @@ duplicate IDs, missing acknowledgement, inherited and underflow cases.
 Mandatory hosted browser suites exercise both canvases, actual wheel
 zoom/fit and stable SVG paths, bulk selection, direct downloaded CII bytes,
 and stale download revocation.
+
+## Independent review remediation (TR-IR-01 / TR-IR-02)
+
+The 31 December independent review of ffc7015 identified a P0 impossible
+absolute-temperature admission and a P1 omitted SIF&TEES fitting owner.
+Native T1–3 require exact lexical source AND target physical-domain checks
+in verified C/F native units, before preview eligibility and again against
+the parsed original records inside the private writer. Below −273.15 °C /
+−459.67 °F is excluded; the exact boundary is admitted only as an absolute
+physical lower bound. Native zero/unset semantics still apply; 32 °F is an
+explicit 0 °C. No clamp, rounding relaxation, or guessed material limits.
+Upper operating range and material suitability are explicitly UNASSESSED,
+including finite extreme values; no engineering qualification is claimed.
+All native SIF&TEES pointer owners (including SIF-only, any type and shared
+record) are excluded for scalar writing on either side, along with the
+existing protected native families. The complete native pointer inventory
+is checked again during transaction admission. Held rows retain raw evidence
+and reasons, and an attempted mixed valid/held selection rejects atomically.
+Independent original 19 predicates are replayed unchanged; regression also
+covers both directions, exact bounds/units, shared one-sided owner, mixed
+selection and forged receipt. The original S1/T native byte hash must remain
+unchanged. The browser suite checks actual held-member controls and no CII
+download for both audit defects. PR #12 and deployed main remain untouched.

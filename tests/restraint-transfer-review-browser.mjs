@@ -4,6 +4,7 @@ import {once} from 'node:events';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
+import {parseSections} from '../core/native-profile.mjs';
 const require=createRequire(import.meta.url),{chromium}=require('playwright'),root=fileURLToPath(new URL('..',import.meta.url));
 const server=spawn('python3',['launch_preview.py','--no-open','--port','8142'],{cwd:root,stdio:['ignore','pipe','ignore']});
 let browser;
@@ -70,6 +71,33 @@ try{
  assert.match(mf.suggestedFilename(),/\.CII$/);assert.equal(await fs.readFile(await mf.path(),'utf8'),combined.output_text);
  await page.locator('#trNativeAck').uncheck();assert.ok(await page.locator('#trNativeDownload').isDisabled());
  console.log(JSON.stringify({pairs:41,wholeMembers:38,zoomContinuations:'PASS',nativeNames:29,nativeMemberFields:87,nativeFrictionFields:1,combinedSha:combined.postSha256,exactUndo:combined.undoSha256}));
+ // Exercise actual UI denial on two audit counterexamples without
+ // modifying sealed fixtures. The same native T geometry carries a changed
+ // impossible T2 at 65–67 and a changed T2 on a genuine tee at 615–620.
+ const parts=parseSections(beforeText);
+ for(const [i,raw] of [[11,'-273.151'],[124,'309']]){
+  const row=parts.headers.get('ELEMENTS')+1+15*i+1,start=2+4*13;
+  parts.lines[row]=parts.lines[row].slice(0,start)+raw.padStart(13,' ')+parts.lines[row].slice(start+13);
+ }
+ const badText=parts.lines.join(parts.eol),badPage=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true});
+ badPage.on('pageerror',e=>errors.push(e.message));await badPage.goto(url);
+ const badWait=async text=>{await badPage.waitForFunction(t=>document.querySelector('#status')?.textContent.includes(t)||document.querySelector('#status')?.classList.contains('error'),text,{timeout:60000});assert.match(await badPage.locator('#status').innerText(),new RegExp(text))};
+ for(const [side,buffer] of [['A',badText],['B',beforeText]]){
+  await badPage.locator('#file'+side).setInputFiles({name:side+'.CII',mimeType:'application/octet-stream',buffer:Buffer.from(buffer)});
+  await badPage.locator('[data-review-scope="prepare:'+side+'"]').waitFor({timeout:60000});await badWait('Validation complete');
+  await badPage.locator('#promote').click();await badPage.locator('#ack').check();await badPage.locator('#confirmPromote').click();await badPage.locator('#dialog').waitFor({state:'hidden'});
+ }
+ await badPage.locator('[data-tab="compare"]').click();await badPage.locator('#methodC').click();
+ for(const n of ['65','67','615','620']){
+  await badPage.locator('#nodeA').fill(n);await badPage.locator('#selectA').click();await badPage.locator('#nodeB').fill(n);await badPage.locator('#selectB').click();await badPage.locator('#pairConfirm').click();
+ }
+ await badPage.locator('#runC').click();await badWait('Method C review complete');
+ await badPage.locator('[data-tab="transfer"]').click();await badPage.locator('#trMethod').selectOption('C');await badPage.locator('#trSelectAll').click();await badPage.locator('#trMemberAll').click();
+ await badPage.locator('#trF-temperature2').check();await badPage.locator('#trAck').check();await badPage.locator('#trGenerate').click();await badWait('Read-only transfer preview');
+ const denialDownload=badPage.waitForEvent('download');await badPage.locator('#trJSON').click();const denialLedger=JSON.parse(await fs.readFile(await(await denialDownload).path(),'utf8'));
+ assert.equal(denialLedger.rows.length,2);assert.ok(denialLedger.rows.every(row=>!row.nativeTransfer.eligible));assert.match(await badPage.locator('#main').innerText(),/Absolute temperature below/);assert.match(await badPage.locator('#main').innerText(),/Fitting\/rigid\/offset/);
+ assert.ok(await badPage.locator('#trNativeAll').isDisabled());assert.ok(await badPage.locator('#trNativeBuild').isDisabled());assert.ok(await badPage.locator('#trNativeDownload').isDisabled());
+ await badPage.close();console.log('TR-IR-01/02 actual browser: impossible temperature and tee-owned member both visible in proposal ledger, no native selection/build/download.');
  assert.deepEqual(errors,[]);
  console.log('Pinned actual S1/T browser: 57 source nodes, two anchors, 41 unique mapped, 82 transfer rows, 4560→1000 conditional friction 0→0.3; guide retained, separately acknowledged one-field native review copy downloaded byte-exact.');
 }finally{if(browser)await browser.close();server.kill()}

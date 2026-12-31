@@ -1,6 +1,6 @@
 // Read-only reviewed property proposals and a private, bounded new-copy
 // transaction. No general writer, IEL allocation, or engineering authority.
-import {inspectNativeProfile,shaText,parseSections} from './native-profile.mjs';
+import {inspectNativeProfile,shaText,parseSections,FAMILIES} from './native-profile.mjs';
 import {FIELD_INDEX,NATIVE_FIELD_BASIS} from './engineering-fields.mjs';
 import {hangerInventory} from './hanger-inventory.mjs';
 import {restraintIndex,reviewRestraints} from './restraint-transfer-review.mjs';
@@ -17,7 +17,9 @@ export const TRANSFER_PROPERTIES=Object.freeze([
 const keyed=new Map(TRANSFER_PROPERTIES.map(x=>[x.id,x])),key=(a,b)=>JSON.stringify([String(a),String(b)]),edgeKey=(a,b)=>key(...[String(a),String(b)].sort()),same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const need=(ok,msg)=>{if(!ok)throw Error(msg)};
 const physicalFields=new Set(['diameter','wall_thickness','corrosion_allowance']);
-const protectedIndices=[0,1,2,8,12,13,14];
+const protectedFamilies=new Set(['BEND','RIGID','EXPJT','OFFSETS','SIF&TEES','REDUCERS','FLANGES','EQUIPMNT']);
+const protectedIndices=FAMILIES.flatMap((name,i)=>protectedFamilies.has(name)?[i]:[]);
+const protectedOwner=e=>protectedIndices.some(i=>e?.pointers?.[i]);
 const rawEqual=(a,b)=>typeof a==='number'&&typeof b==='number'?Math.abs(a-b)<=1e-4:a===b;
 // Authority lives in a per-worker closure. Creating a second instance cannot
 // register or invalidate anything in the real worker's store. No public registrar
@@ -45,6 +47,31 @@ const rawNumeric=t=>{
  const key=decimalKey(t),n=Number(t.trim().replace(/[dD]/g,'E'));
  return key!==null&&Number.isFinite(n)&&(!n||Math.abs(n)>=2.2250738585072014e-308)&&decimalKey(String(n))===key?n:NaN;
 };
+// Compare original negative decimal magnitude using coefficient and exponent,
+// not rounded canonical Celsius. Equality with absolute zero is admitted as
+// a physical lower bound only; no catalogue/material range is qualified.
+function temperatureDomain(raw,model){
+ const u=model.engineeringUnits?.temperature,unit=u?.label?.trim().toUpperCase().replaceAll('.','');
+ const limit=unit==='C'?'-273.15':unit==='F'?'-459.67':null;
+ if(!u?.verified||!limit)return 'Unverified absolute temperature source unit';
+ const key=decimalKey(raw);
+ if(key==null||!Number.isFinite(rawNumeric(raw)))return 'Unrepresentable native temperature';
+ if(!key.startsWith('-'))return null;
+ const magnitude=k=>{const [d,e]=k.slice(1).split('e');return {d,order:d.length+Number(e)}};
+ const a=magnitude(key),b=magnitude(decimalKey(limit)),n=Math.max(a.d.length,b.d.length);
+ if(a.order>b.order||(a.order===b.order&&a.d.padEnd(n,'0')>b.d.padEnd(n,'0')))return 'Absolute temperature below '+limit+' °'+unit;
+ return null;
+}
+const temperatureProperty=p=>/^temperature[123]$/.test(p);
+function scalarAdmission(property,x,y,source,target,sourceRaw,targetRaw){
+ if(protectedOwner(x)||protectedOwner(y))return 'Fitting/rigid/offset/equipment owner (including SIF&TEES); native member copy HOLD';
+ if(temperatureProperty(property)){
+  const a=temperatureDomain(sourceRaw,source),b=temperatureDomain(targetRaw,target);
+  if(a||b)return [a?'Source: '+a:null,b?'Target: '+b:null].filter(Boolean).join('; ');
+ }
+ if(property==='insulation_thickness'||property.endsWith('Density'))if(rawNumeric(sourceRaw)<0||rawNumeric(targetRaw)<0)return 'Negative thickness or density unqualified';
+ return null;
+}
 const unavailable=reason=>({eligible:false,reason});
 const eligible=kind=>({eligible:true,kind});
 function candidateMeta(row,source,target,scope,oldNames){
@@ -63,7 +90,7 @@ function candidateMeta(row,source,target,scope,oldNames){
  if(!nativeScalarStatus(row.before.status)||!nativeScalarStatus(row.proposed.status)||!Number.isFinite(row.before.value)||!Number.isFinite(row.proposed.value))return unavailable('Carry-forward, unset or unresolved source/target field');
  const si=row.source.element,ti=row.target.element,idx=FIELD_INDEX[row.property],x=source.elements[si],y=target.elements[ti],w=row.proposed.fieldWitness,z=row.before.fieldWitness;
  if(!x||!y||w?.index!==idx||z?.index!==idx||w?.raw?.length!==13||z?.raw?.length!==13||rawNumeric(w.raw)!==x.rawFields[idx]||rawNumeric(z.raw)!==y.rawFields[idx]||sentinel(x.rawFields[idx])||sentinel(y.rawFields[idx]))return unavailable('Exact explicit native fixed-field witness missing');
- if(row.property==='insulation_thickness'||row.property.endsWith('Density'))if(row.proposed.value<0||row.before.value<0)return unavailable('Negative thickness or density unqualified');
+ const hold=scalarAdmission(row.property,x,y,source,target,w.raw,z.raw);if(hold)return unavailable(hold);
  // A scalar can also change subsequent native inherited values; refuse that
  // entire row rather than silently rewriting unrelated elements.
  if(target.elements[ti+1]&&sentinel(target.elements[ti+1].rawFields[idx]))return unavailable('Following native row inherits or leaves this field unset; dependency not writable');
@@ -215,7 +242,7 @@ async function buildPreview(textA,textB,{sourceSha,targetSha,mappingReceipt,conf
  }
  for(const m of members){const x=ea.get(m.elementA),y=eb.get(m.elementB),src=forward?x:y,tgt=forward?y:x,source={side:forward?'A':'B',element:src.index,nodes:[src.from,src.to]},target={side:forward?'B':'A',element:tgt.index,nodes:[tgt.from,tgt.to]},so=forward?oa:ob,to=forward?ob:oa,sw=so.element.get(src.index)??[],tw=to.element.get(tgt.index)??[],geomWarnings=[];
   if(Math.abs(m.lengthA-m.lengthB)>1)geomWarnings.push('Mapped member centerline lengths differ by '+Math.abs(m.lengthA-m.lengthB).toFixed(3)+' mm.');
-  if(protectedIndices.some(i=>src.pointers[i]||tgt.pointers[i]))geomWarnings.push('Fitting/rigid/offset or equipment owner present; whole-component engineering equivalence not qualified.');
+  if(protectedOwner(src)||protectedOwner(tgt))geomWarnings.push('Fitting/rigid/offset or equipment owner present; whole-component engineering equivalence not qualified.');
   for(const id of memberSelected)if(id==='memberAttachments')rows.push({kind:'MEMBER_RAW_EVIDENCE',property:id,source,target,before:{owners:tw},proposed:{owners:sw},status:'UNASSESSED',warnings:['Raw element pointer blocks only. No cross-model pointer allocation, rebinding, orientation or property write.'],basis:'Native raw owner records preserved independently.',writeAuthority:'NONE'});else {const r=scalarRow(id,source,target,src,tgt,sw.map(({family,pointer})=>({family,pointer})),tw.map(({family,pointer})=>({family,pointer})),geomWarnings);r.before.fieldWitness=(forward?wb:wa).field(tgt,id);r.proposed.fieldWitness=(forward?wa:wb).field(src,id);rows.push(r);}
  }
  if(memberSelected.length&&!members.length)warnings.push('Member properties selected but no confirmed whole-member rows; no member proposals generated.');
@@ -225,7 +252,10 @@ async function buildPreview(textA,textB,{sourceSha,targetSha,mappingReceipt,conf
  const source=forward?a:b,target=forward?b:a,ascii=asciiUniform(textA)&&asciiUniform(textB);
  const transferScope={ascii,scalar:ascii&&a.profile==='V14'&&b.profile==='V14'&&same(a.units,b.units)};
  const oldNames=new Map();for(const n of target.nodes)if(n.nodeName){if(!oldNames.has(n.nodeName))oldNames.set(n.nodeName,[]);oldNames.get(n.nodeName).push(n.id);}
- for(const r of rows)if(r.property!=='nodeRestraints')r.nativeTransfer=candidateMeta(r,source,target,transferScope,oldNames);
+ for(const r of rows)if(r.property!=='nodeRestraints'){
+  r.nativeTransfer=candidateMeta(r,source,target,transferScope,oldNames);
+  if(temperatureProperty(r.property)&&r.nativeTransfer.eligible)r.warnings.push('Absolute lower bound checked in native units; material/catalogue and upper operating range UNASSESSED. Review copy only.');
+ }
  const recordHashes=new Map();for(const row of rows)for(const side of ['before','proposed']){const q=row[side],records=[...(q?.aliases??[]),...(q?.fieldWitness?[q.fieldWitness]:[]),...(q?.fieldWitness?.carryForward?.origin?[q.fieldWitness.carryForward.origin]:[])];for(const w of records){if(typeof w.record!=='string')continue;if(!recordHashes.has(w.record))recordHashes.set(w.record,await shaText(w.record));w.recordSha256=recordHashes.get(w.record);}}
  const receipt={schema:'cii-reviewed-transfer-preview-v1',status:'READ_ONLY_PROPOSAL_LEDGER',previewIssueId,sourceSha:aHash,targetSha:bHash,direction,fromSha:forward?aHash:bHash,toSha:forward?bHash:aHash,sourceProfile:forward?a.profile:b.profile,targetProfile:forward?b.profile:a.profile,mappingMethod:mappingReceipt.method,nativeCopyScope,mappingReceiptSha:await shaText(JSON.stringify(mappingReceipt)),confirmedPairs:pairs,confirmedMembers:members,memberCandidates:possible,properties,reviewAuthority,warnings,rows,counts:{pairs:pairs.length,members:members.length,rows:rows.length,byStatus:Object.fromEntries([...new Set(rows.map(q=>q.status))].map(s=>[s,rows.filter(q=>q.status===s).length]))},write_authority:'NONE',sourceUnchanged:true,targetUnchanged:true};
  const receiptSha256=await shaText(JSON.stringify(receipt));await authorize();return {...receipt,receiptSha256};
@@ -258,6 +288,7 @@ async function buildCombinedPostimage(a,b,preview,{previewSha,selectedRows=[],se
    need(!T.elements[y.index+1]||!sentinel(T.elements[y.index+1].rawFields[i]),'Downstream native carry-forward dependency HOLD');
    need(q.lines[w.row-1]===w.record&&p.lines[z.row-1]===z.record&&w.raw===w.record.slice(w.start,w.end)&&z.raw===z.record.slice(z.start,z.end)&&w.raw.length===13&&z.raw.length===13,'Stale member source/raw record witness');
    need(rawNumeric(w.raw)===x.rawFields[i]&&rawNumeric(z.raw)===y.rawFields[i]&&!sentinel(x.rawFields[i])&&!sentinel(y.rawFields[i]),'Native token mismatch');
+   const hold=scalarAdmission(r.property,x,y,S,T,w.raw,z.raw);need(!hold,hold);
    edits.push({row:z.row-1,start:z.start,end:z.end,oldToken:z.raw,newToken:w.raw,sourceElement:x.index,targetElement:y.index,property:r.property,before:r.before.value,after:r.proposed.value});
   }
   const byLine=new Map();for(const e of edits){const k=key(e.row,e.start);need(!byLine.has(k),'Duplicate member native token');byLine.set(k,e);const row=p.lines[e.row];need(row.slice(e.start,e.end)===e.oldToken,'Overlapping or stale member edit');p.lines[e.row]=row.slice(0,e.start)+e.newToken+row.slice(e.end);}
