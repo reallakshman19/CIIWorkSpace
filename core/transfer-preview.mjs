@@ -486,13 +486,12 @@ function ovFullFrame(mapping,pair,a,b){
  return ra(mapping.frictionRegistrationEvidence?.A)&&identity(mapping.frictionRegistrationEvidence?.C?.transform);
 }
 function engineeringOverrideCandidates(rows,source,target,a,b,mapping,forward,pairs,restraints){
- if(!ovScope(source,target,a,b))return [];
+ if(!rows.some(r=>r.property==='wall_thickness'||r.property==='nodeAttachments'||r.property==='nodeRestraints')||!ovScope(source,target,a,b))return [];
  const result=[],seen=new Set(),sNodes=new Map(source.nodes.map(n=>[n.id,n])),tNodes=new Map(target.nodes.map(n=>[n.id,n]));
  const pairBy=new Map(pairs.map(p=>[forward?p.nodeA:p.nodeB,p]));
  const sIx=forward?restraints?.a:restraints?.b,tIx=forward?restraints?.b:restraints?.a;
  const sourceText=forward?a:b,targetText=forward?b:a;
- const sourceNative=parseSections(sourceText),targetNative=parseSections(targetText);
- const sourceAux=sourceNative.sections.get('RESTRANT')??[],targetAux=targetNative.sections.get('RESTRANT')??[];
+ const sourceAux=sIx?(parseSections(sourceText).sections.get('RESTRANT')??[]):[],targetAux=tIx?(parseSections(targetText).sections.get('RESTRANT')??[]):[];
  const canBlank=aux=>{for(let i=0;i+3<aux.length;i+=4)if(ovSlotInactive(aux.slice(i,i+4)))return true;return false};
  const blankAvailable=canBlank(targetAux)||canBlank(sourceAux);
  for(let i=0;i<rows.length;i++){
