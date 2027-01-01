@@ -1,0 +1,19 @@
+import {makeArtifact,hashBytes,stableJson} from '../../core/workflow/contracts.mjs';
+import {tableArtifact,reportOperator} from './foundation.mjs';
+import {readReportUxml,PS_MAPPING,ISO_NOTES} from './report-uxml.mjs';
+import {runIsoNote} from './iso-note.mjs';
+const profiles={A:PS_MAPPING,B:ISO_NOTES};let prepared={},run=null;
+const decode=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+async function convertOne(side,input){const profile=profiles[side];if(!input)throw Error('Load '+side+' first');if(input.blob&&input.blob.size>(input.kind==='uxml'?128:16)*1024*1024)throw Error('Input file exceeds format size limit');const data=input.blob?new Uint8Array(await input.blob.arrayBuffer()):input.text;
+ if(input.kind==='uxml'){const text=typeof data==='string'?data:decode.decode(data),r=await readReportUxml(text);if(stableJson(r.header.profile)!==stableJson(profile))throw Error('Report UXML role/profile does not match '+side);return makeArtifact('report.uxml',{text:r.text,sha:r.sha,role:r.header.role,rows:r.header.rowCount,diagnostics:r.diagnostics});}
+ const a=await tableArtifact(data,{role:profile.role,name:input.name,delimiter:input.delimiter});const r=await reportOperator.run([a.data],{profile});return makeArtifact('report.uxml',r.data);}
+const summary=a=>({sha:a.data.sha,role:a.data.role,rows:a.data.rows,warningCount:a.data.diagnostics.length,diagnostics:a.data.diagnostics.slice(0,20)});
+function page(status='ALL',offset=0){const report=run?.outputs.findings?.data;if(!report)throw Error('No current ISO NOTE report');const matches=report.rows.filter(r=>status==='ALL'||r.status===status||status==='ENGINEERING_REVIEW'&&r.action.code!=='EVIDENCE_ALIGNED');const start=Math.min(Math.max(0,offset),Math.max(0,Math.floor((matches.length-1)/40)*40));return {total:matches.length,offset:start,rows:matches.slice(start,start+40).map(r=>({pipe:r.pipe,psNo:r.psNo,nodeName:r.nodeName,status:r.status,reason:r.reason,gap:r.gap.status,coverage:r.coverage.status,action:r.action.code,s1Ref:r.s1Ref,s2Ref:r.s2Ref}))};}
+self.onmessage=async({data})=>{const {id,kind,args}=data;const send=(event,result)=>self.postMessage({id,event,result});try{
+ if(kind==='convert'){prepared={};run=null;const outs={};for(const side of ['A','B']){send('stage',{side,status:'RUNNING'});try{prepared[side]=await convertOne(side,args[side]);outs[side]=summary(prepared[side]);send('stage',{side,status:outs[side].warningCount?'REVIEW':'PASS'});}catch(e){outs[side]={error:String(e.message??e)};send('stage',{side,status:'FAIL'});}}send('result',outs);}
+ else if(kind==='run'){if(!prepared.A||!prepared.B)throw Error('Two verified report UXML artifacts required');run=await runIsoNote(prepared.A,prepared.B,false,{onStage:s=>send('stage',s)});const report=run.outputs.findings?.data;if(!report||!run.outputs.csv)throw Error(run.stages.find(s=>s.status==='FAIL')?.reason??'Report unavailable');send('result',{status:report.status,summary:report.summary,countA:report.countA,countB:report.countB,runSha:run.runSha,outputSha:run.outputs.csv.data.sha,page:page()});}
+ else if(kind==='page')send('result',page(args.status,args.offset));
+ else if(kind==='inspect'){const report=run?.outputs.findings?.data;if(!report)throw Error('No report');const row=report.rows.find(r=>args.s1Ref&&r.s1Ref===args.s1Ref||args.s2Ref&&r.s2Ref===args.s2Ref);if(!row)throw Error('Row does not belong to current report');send('result',row);}
+ else if(kind==='download'){let text;if(['A','B'].includes(args))text=prepared[args]?.data.text;else if(args==='csv')text=run?.outputs.csv?.data.text;else if(args==='audit'&&run?.outputs.findings){const {outputs,...receipt}=run;text=JSON.stringify({receipt,conversion:{A:summary(prepared.A),B:summary(prepared.B)},report:outputs.findings.data,csvSha:outputs.csv.data.sha},null,2);}if(!text)throw Error('Artifact unavailable');send('result',text);}
+ else throw Error('Unknown workflow command');
+ }catch(e){send('error',String(e.message??e));}};

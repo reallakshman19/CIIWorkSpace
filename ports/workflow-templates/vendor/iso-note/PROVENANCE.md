@@ -1,0 +1,6 @@
+# Pinned user repository domain logic
+Source: reallakshman19/XML_Compare_Utilities @ 01a6ce57a36b97d1c7be60628d7eebf5b931c268 / xml-compare; copied byte-for-byte. Read-only identity/gap/coverage rules. No upstream UI or writer.
+f8309f5179643dea35f6c1fd436ea33278e07830b68a0a650f75b1e194b4d083  XmlCompareCompositeIdentityPolicy.js
+37e3079d7fc7fee1dc6e889b0fe1ee80d8f4e9f6e638756af4f46ab590aa0b4d  XmlCompareIsoNoteEngineeringRules.js
+7721c04300930fa98d12f4dc81873cd6fb5c9b20835d992c6326c0bcdfb8b8f6  XmlCompareIsoNoteIdentityAdapter.js
+3ed22fd4889f28805d6c9e425e3071eaddc38c8a2eaa68f61cfb218c505568f6  XmlCompareIsoNoteTokenPolicy.js
