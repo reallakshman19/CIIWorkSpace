@@ -4,6 +4,7 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
+import {runGeometryNavigation} from './geometry-navigation-browser.mjs';
 import {sampleUxml} from '../ports/uxml-review/sample.mjs';
 import {toUxmlXml} from '../vendor/converters/converters/uxml-cii/uxml-writer.js';
 import {fromUxmlXml} from '../vendor/converters/vendor/from-uxml-xml.js';
@@ -66,4 +67,5 @@ try{
  // New input invalidates all old review mappings, candidates, and download authority.
  await id('fileB').setInputFiles({name:'Replacement-B.uxml',mimeType:'application/xml',buffer:Buffer.from(create('B'))});await panel.getByText('Replacement-B.uxml',{exact:false}).waitFor();assert.equal(await panel.locator('svg line[aria-label="Remove confirmed pair"]').count(),0);
  assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'PASS',compositeRegex:true,dynamicCanvasZoom:true,candidateReceipt:true,explicitApproval:true,registration:true,srss:true,highConfidence:true,staleInvalidation:true,rejectionPersistence:true,explicitRestore:true,recipeScope:true,cancelPreservesRejection:true}));
+ await runGeometryNavigation(browser,url);
 }finally{await browser?.close();server.kill()}
