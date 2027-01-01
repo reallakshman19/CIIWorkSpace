@@ -32,6 +32,9 @@ jobs:
       - run: node --max-old-space-size=6144 tests/workflow-iso-note-scale.mjs 1000
       - run: node --max-old-space-size=6144 tests/workflow-iso-note-scale.mjs 10000
       - run: node --max-old-space-size=6144 tests/workflow-iso-note-scale.mjs 50000
+      - run: node --max-old-space-size=6144 tests/report-canvas-scale.mjs 1000
+      - run: node --max-old-space-size=6144 tests/report-canvas-scale.mjs 10000
+      - run: node --max-old-space-size=6144 tests/report-canvas-scale.mjs 50000
       - run: npm install --no-save --package-lock=false playwright
       - run: npx playwright install --with-deps chromium
       - run: node tests/uxml-review-browser.mjs
@@ -40,7 +43,16 @@ jobs:
       - run: node tests/generic-workflow-browser.mjs
       - run: node tests/multi-join-workflow-browser.mjs
       - run: node tests/report-canvas-browser.mjs
+        env:
+          REPORT_CANVAS_EVIDENCE: ${{ runner.temp }}/report-canvas-evidence
       - run: node tests/report-spatial-browser.mjs
+        env:
+          REPORT_CANVAS_EVIDENCE: ${{ runner.temp }}/report-canvas-evidence
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report-canvas-browser-evidence
+          path: ${{ runner.temp }}/report-canvas-evidence
+      - run: node tests/report-canvas-scale-browser.mjs
       - run: node tests/support-revision-workflow-browser.mjs
       - run: node tests/workflow-warning-browser.mjs
       - run: node tests/iso-note-scale-browser.mjs
