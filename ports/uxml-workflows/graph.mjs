@@ -6,6 +6,7 @@ import {typedDecimal,REPORT_UNITS,dimension} from '../workflow-templates/typed-r
 import {workbookTable} from './xlsx.mjs';
 import {jsonFields} from '../uxml-review/json-fields.mjs';
 import {navisFields,navisOccurrences} from './navis.mjs';
+import {clashFields,clashOccurrences} from './clash.mjs';
 import {parseStagedJson,stagedFields,stagedRole,stagedOccurrences} from './staged.mjs';
 export const GRAPH_SCHEMA='uxml-evidence-graph-v1', GRAPH_PROFILE='CIIWorkSpace.EvidenceGraphProfile/1';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}), MAX=128*1024*1024;
@@ -30,7 +31,7 @@ export async function inspectGraphInput(bytes,format,sheet,delimiter='auto'){
  if(format==='xlsx')return workbookTable(bytes,sheet);
  if(format==='json'){const p=parseStagedJson(dec.decode(bytes));return {jsonRoot:p.bundle?'SupportSteelRelationshipBundle.v1':'Staged model JSON',bundle:p.bundle}}
  if(format==='table'){const p=parseDelimited(dec.decode(bytes),delimiter);return {columns:p.rows[0],rows:p.rows.slice(1).map((cells,i)=>({ordinal:i+2,cells})),diagnostics:[]}}
- if(format==='xml'){const root=parseStrictXml(dec.decode(bytes));return {root:root.name,namespace:root.uri,xmlUnits:root.attributes.units??null}};
+ if(format==='xml'){const root=parseStrictXml(dec.decode(bytes));const kinds=root.children.filter(n=>n.uri===root.uri).map(n=>n.name.split(':').at(-1));return {root:root.name,namespace:root.uri,xmlUnits:root.attributes.units??null,xmlKind:root.name.split(':').at(-1)==='exchange'&&kinds.includes('viewpoints')&&!kinds.includes('batchtest')?'navis':root.name.split(':').at(-1)==='exchange'&&kinds.includes('batchtest')&&!kinds.includes('viewpoints')?'clash':'generic'}};
  throw Error('Unknown graph source format');
 }
 function checkedProfile(value,sources){
@@ -38,23 +39,24 @@ function checkedProfile(value,sources){
  if(p.schema!==GRAPH_PROFILE||!Array.isArray(p.roles)||!p.roles.length||p.roles.length>roleLimit)throw Error('Invalid graph profile roles');
  const seen=new Set(),bySource=new Map(sources.map(s=>[s.id,s]));
  for(const role of p.roles){
-  exactKeys(role,['id','source','type','fields','groupBy','filter','frame','xmlPath','adapter','navisUnit','partition','stagedUnit','worldGeometry'],'role');
+  exactKeys(role,['id','source','type','fields','groupBy','filter','frame','xmlPath','adapter','navisUnit','partition','stagedUnit','worldGeometry','clashUnit'],'role');
   identifier(role.id);identifier(role.source);identifier(role.type);if(seen.has(role.id)||!bySource.has(role.source))throw Error('Duplicate or unknown graph role/source');seen.add(role.id);
-  const src=bySource.get(role.source),isXml=src.format==='xml',isJson=src.format==='json',navis=role.adapter==='navis-tags',staged=role.adapter==='staged-model';
-  if(role.adapter!==undefined&&!navis&&!staged||role.navisUnit!==undefined&&!navis||isJson!==staged||!staged&&(role.partition!==undefined||role.stagedUnit!==undefined||role.worldGeometry!==undefined))throw Error('Unknown evidence adapter');
+  const src=bySource.get(role.source),isXml=src.format==='xml',isJson=src.format==='json',navis=role.adapter==='navis-tags',staged=role.adapter==='staged-model',clash=role.adapter==='clash-observations';
+  if(role.adapter!==undefined&&!navis&&!staged&&!clash||role.clashUnit!==undefined&&!clash||role.navisUnit!==undefined&&!navis||isJson!==staged||!staged&&(role.partition!==undefined||role.stagedUnit!==undefined||role.worldGeometry!==undefined))throw Error('Unknown evidence adapter');
   if(navis&&(!isXml||role.type!=='Annotation'||role.xmlPath!==undefined||role.navisUnit!==undefined&&dimension(role.navisUnit)!=='length'||stableJson(role.fields)!==stableJson(navisFields(role.navisUnit,role.frame))))throw Error('Invalid Navis adapter profile');
+  if(clash&&(!isXml||role.type!=='ClashObservation'||role.xmlPath!==undefined||role.clashUnit!==undefined&&dimension(role.clashUnit)!=='length'||stableJson(role.fields)!==stableJson(clashFields(role.clashUnit,role.frame))))throw Error('Invalid legacy clash observation profile');
   if(staged){if(role.type!==stagedRole(role.source,role.id,role.partition).type||role.stagedUnit!==undefined&&dimension(role.stagedUnit)!=='length'||typeof role.worldGeometry!=='boolean'||role.xmlPath!==undefined||role.filter!==undefined||stableJson(role.fields)!==stableJson(stagedFields(role.stagedUnit,role.frame)))throw Error('Invalid staged model adapter declaration')}
   if(!Array.isArray(role.fields)||role.fields.length>fieldLimit||!Array.isArray(role.groupBy)||role.groupBy.length>16||new Set(role.groupBy).size!==role.groupBy.length)throw Error('Field/group limit');
   if((isXml||isJson)&&(role.filter!==undefined||role.groupBy.length))throw Error('XML uses its real hierarchy, not table groups');
   if(role.xmlPath!==undefined&&(!isXml||!Array.isArray(role.xmlPath)||!role.xmlPath.length||role.xmlPath.length>64||role.xmlPath.some(x=>!Array.isArray(x)||x.length!==2||typeof x[0]!=='string'||!str(x[1],512))))throw Error('Invalid expanded XML path');
-  if(isXml&&!navis&&role.fields.length&&!role.xmlPath)throw Error('Explicit XML path required for typed fields');
+  if(isXml&&!navis&&!clash&&role.fields.length&&!role.xmlPath)throw Error('Explicit XML path required for typed fields');
   if(role.filter!==undefined&&(!Array.isArray(role.filter)||!role.filter.length||role.filter.length>16||role.filter.some(r=>!r||Object.keys(r).length!==2||!Number.isInteger(r.column)||r.column<1||r.column>512||typeof r.equals!=='string')))throw Error('Invalid exact row filter');
   if(role.frame!==undefined&&!str(role.frame,128))throw Error('Invalid frame declaration');
   const ids=new Set(),axes=new Set();
   for(const f of role.fields){
    exactKeys(f,['id','column','selector','kind','unit','axis','header','extract'],'field');identifier(f.id);
    if(ids.has(f.id)||!['text','numeric'].includes(f.kind))throw Error('Invalid duplicate field');ids.add(f.id);
-   if((isXml||isJson)?(f.column!==undefined||!str(f.selector,512)||!(navis&&f.selector.startsWith('navis:')||staged&&f.selector.startsWith('staged:')||f.selector==='#text'||/^@[\w:.-]+$/.test(f.selector)||/^child:[\w:.-]+$/.test(f.selector)||/^data:(?:\/[\w~.:-]+)+$/.test(f.selector))):(!Number.isInteger(f.column)||f.column<1||f.column>512||f.selector!==undefined))throw Error('Invalid explicit field binding');
+   if((isXml||isJson)?(f.column!==undefined||!str(f.selector,512)||!(navis&&f.selector.startsWith('navis:')||staged&&f.selector.startsWith('staged:')||clash&&f.selector.startsWith('clash:')||f.selector==='#text'||/^@[\w:.-]+$/.test(f.selector)||/^child:[\w:.-]+$/.test(f.selector)||/^data:(?:\/[\w~.:-]+)+$/.test(f.selector))):(!Number.isInteger(f.column)||f.column<1||f.column>512||f.selector!==undefined))throw Error('Invalid explicit field binding');
    if(f.extract!==undefined){const e=f.extract;exactKeys(e,['pattern','group'],'field parse');if(isXml||isJson||typeof e.pattern!=='string'||!e.pattern.length||e.pattern.length>200||!Number.isInteger(e.group)||e.group<1||e.group>20)throw Error('Invalid explicit field parse');new RegExp(e.pattern,'d')}
    if(f.header!==undefined&&(isXml||isJson||typeof f.header!=='string'||f.header.length>262144))throw Error('Invalid exact header binding');
    if(f.kind==='numeric'?!dimension(f.unit):f.unit!==undefined)throw Error('Numeric fields require supported explicit units; text has no units');
@@ -119,6 +121,14 @@ export async function buildEvidenceGraph(inputSources,inputProfile){
     if(selected&&!geometry&&role.frame)diagnostics.push({code:'UNRESOLVED_POINT',id});
     add({id,parentId:parent,role:role.id,type:selected?role.type:n.name,label:n.name,witness,raw:{attributes:n.attributes,text:n.text},fields,geometry});
     for(let i=n.children.length-1;i>=0;i--)stack.push({n:n.children[i],parent:id,path:next,occ:p});
+   }
+   if(role.adapter==='clash-observations'){
+    const data=clashOccurrences(raw,role);for(const d of data.diagnostics)diagnostics.push({...d,source:src.id,role:role.id});
+    for(const n of data.occurrences){const id=idOf(src.id,role.id,'clash-observation',n.node.start),witness={...rootWitness,start:n.node.start,end:n.node.end,clashGuid:n.values.clashGuid??null,sourceKind:'LEGACY_CLASH_OBSERVATION'};
+     const fields=Object.fromEntries(role.fields.map(f=>[f.id,fieldValue(f,n.values[f.id],['x','y','z'].includes(f.id)&&n.position?{start:n.position.start,end:n.position.end}:{start:n.node.start,end:n.node.end})]));
+     if(!n.geometryAllowed)for(const a of ['x','y','z'])fields[a]={...fields[a],normalized:null,state:'CLASH_UNIT_UNRESOLVED'};
+     add({id,parentId:idOf(src.id,role.id,'xml',n.test.start),role:role.id,type:'ClashObservation',label:n.values.clashName??'Clash observation',witness,raw:n.raw,fields,geometry:point(role,fields,n.geometryAllowed)});
+    }
    }
    if(role.adapter==='navis-tags'){
     const data=navisOccurrences(raw,role);

@@ -1,0 +1,48 @@
+// Family audit consumes the same G05 graph and candidate engine. Exact member,
+// normalized family root, source-scope and observation occurrence are distinct.
+import {analyzeSupportSteel} from './support-steel.mjs';
+import {familyRoot} from './staged.mjs';
+import {stableJson,immutable} from '../../core/workflow/contracts.mjs';
+const val=(o,k)=>o.fields[k]?.state==='PRESENT'?o.fields[k].raw:null;
+const unique=a=>[...new Set(a)],key=(...v)=>stableJson(v),add=(m,k,x)=>{if(!m.has(k))m.set(k,[]);m.get(k).push(x)};
+const sourcePath=o=>[{id:o.id,kind:null,authority:'SOURCE_OCCURRENCE'}];
+export function auditFamilies(graph,{toleranceMm='25',normalizeIds=false,register=null}={}){
+ const base=analyzeSupportSteel(graph,{toleranceMm,normalizeIds}),objects=graph.objects.filter(o=>o.raw),by=new Map(objects.map(o=>[o.id,o])),members=objects.filter(o=>['SupportMember','SteelMember','SteelGroup'].includes(o.type)),observations=objects.filter(o=>o.type==='ClashObservation'),legacy=objects.filter(o=>o.type==='LegacyObservation');
+ const norm=v=>typeof v==='string'&&v.trim()?normalizeIds?v.trim().replace(/^\//,'').toUpperCase():v.trim():null;
+ const info=new Map(),byIdentity=new Map(),byScoped=new Map(),byCandidate=new Map(),obsByMember=new Map(),registerHits=new Map(),details=[],summaryMap=new Map(),familyScopes=new Map(),ragged=new Set(graph.diagnostics.filter(x=>x.code==='ROW_WIDTH_MISMATCH').map(x=>x.id));
+ for(const o of members){const identity=ragged.has(o.id)?null:val(o,'identity'),scope=ragged.has(o.id)?null:val(o,'scope'),family=val(o,'familyRoot')??familyRoot(identity),exact=norm(identity),scopeKey=norm(scope),group=key(o.witness.source,family??['UNKNOWN',o.id],scopeKey??['UNSCOPED',o.id]);const d={o,identity,scope,family,exact,scopeKey,group};info.set(o.id,d);if(family&&scopeKey){if(!familyScopes.has(family))familyScopes.set(family,new Set());familyScopes.get(family).add(scopeKey)}if(exact)add(byIdentity,exact,d);if(exact&&scopeKey)add(byScoped,key(exact,scopeKey),d)}
+ for(const r of base.rows)if(r.source)add(byCandidate,r.source,r);
+ function match(identity,scope){const id=norm(identity),s=norm(scope);if(!id)return {status:'IDENTITY_UNRESOLVED',hits:[]};const hits=s?byScoped.get(key(id,s))??[]:byIdentity.get(id)??[];return {status:hits.length>1?'AMBIGUOUS_EXACT_MEMBER':hits.length===0?'NO_EXACT_MEMBER':s?'EXACT_SCOPED_MEMBER':'UNSCOPED_EXACT_CANDIDATE_REVIEW',hits}}
+ const obsRows=[];
+ for(const o of observations){const a=match(val(o,'objectA'),val(o,'scopeA')),b=match(val(o,'objectB'),val(o,'scopeB')),valid=val(o,'identityStatus')==='OBSERVATION_SOURCE_ONLY';
+  const approvedA=valid&&a.status==='EXACT_SCOPED_MEMBER'?a.hits[0]:null,approvedB=valid&&b.status==='EXACT_SCOPED_MEMBER'?b.hits[0]:null;
+  for(const d of unique([approvedA?.o.id,approvedB?.o.id].filter(Boolean)))add(obsByMember,d,o.id);
+  const status=!valid?'OBSERVATION_IDENTITY_REVIEW':approvedA&&approvedB?'SCOPED_OBSERVATION_LINKS_REVIEW_ONLY':approvedA||approvedB?'PARTIAL_OBSERVATION_SCOPE_REVIEW':'OBSERVATION_UNRESOLVED';
+  const path=[...(approvedA?sourcePath(approvedA.o):[]),{id:o.id,kind:approvedA?'LEGACY_CLASH_OBSERVATION':null,authority:'IMPORTED_CLASH_EVIDENCE_ONLY'},...(approvedB?[{id:approvedB.o.id,kind:'LEGACY_CLASH_OBSERVATION',authority:'IMPORTED_CLASH_EVIDENCE_ONLY'}]:[])];
+  obsRows.push({id:o.id,grain:'CLASH_OBSERVATION',group:'CLASH_OBSERVATIONS',family:[val(o,'familyA'),val(o,'familyB')].filter(Boolean).join(' | ')||null,scope:[val(o,'scopeA'),val(o,'scopeB')].filter(Boolean).join(' | ')||null,identity:val(o,'clashGuid')??o.label,source:o.witness.source,objectType:o.type,status,registerStatus:'NOT_APPLICABLE',candidateIds:[],observationIds:[o.id],path,notes:[status,a.status,b.status],rawObservation:{sourceStatus:val(o,'clashStatus'),distance:val(o,'rawDistance'),pathA:val(o,'pathA'),pathB:val(o,'pathB'),objectA:val(o,'objectA'),objectB:val(o,'objectB')},matchedMembers:[...a.hits,...b.hits].map(d=>d.o.id)});
+ }
+ const registerRows=[];
+ if(register){const role=graph.header.profile.roles.find(x=>x.id===register.role);if(!role||!role.fields.some(f=>f.id===register.identityField)||register.scopeField&&!role.fields.some(f=>f.id===register.scopeField))throw Error('Explicit register role/field mapping required');
+  for(const o of objects.filter(x=>x.role===role.id&&x.type===role.type)){const ident=ragged.has(o.id)?null:val(o,register.identityField),scope=register.scopeField&&!ragged.has(o.id)?val(o,register.scopeField):null,m=match(ident,scope),status=m.status==='EXACT_SCOPED_MEMBER'?'EXPECTED_MATCH_REVIEW_ONLY':m.status==='NO_EXACT_MEMBER'&&norm(scope)&&norm(ident)?'EXPECTED_MEMBER_NOT_IN_GRAPH':m.status==='UNSCOPED_EXACT_CANDIDATE_REVIEW'||!norm(scope)?'EXPECTED_SCOPE_UNRESOLVED':'EXPECTED_AMBIGUOUS_REVIEW';
+   if(status==='EXPECTED_MATCH_REVIEW_ONLY')add(registerHits,m.hits[0].o.id,o.id);
+   registerRows.push({id:o.id,grain:'REGISTER_OCCURRENCE',group:'REGISTER_INVENTORY',family:familyRoot(ident),scope,identity:ident,source:o.witness.source,objectType:o.type,status,registerStatus:status,candidateIds:[],observationIds:[],path:[...sourcePath(o),...(m.status==='EXACT_SCOPED_MEMBER'?[{id:m.hits[0].o.id,kind:'EXPECTED_EXACT_MEMBER_REVIEW',authority:'REPORT_CANDIDATE_ONLY'}]:[])],notes:[status],matchedMembers:m.hits.map(d=>d.o.id)});
+  }
+ }
+ for(const d of info.values()){const {o,identity,scope,family,exact,scopeKey,group}=d,rs=byCandidate.get(o.id)??[],notes=[],candidateIds=unique(rs.filter(r=>r.target&&['EXPLICIT_REFERENCE','STRUCTURAL_TERMINAL_CANDIDATE','MULTI_HOP_PATH_CANDIDATE'].includes(r.kind)).map(r=>r.target));
+  const duplicates=exact&&scopeKey?(byScoped.get(key(exact,scopeKey))??[]).filter(x=>x.o.witness.source===o.witness.source&&x.o.type===o.type).length:0;
+  if(!family)notes.push('FAMILY_ROOT_UNRESOLVED');if(!exact)notes.push('EXACT_MEMBER_ID_UNRESOLVED');if(!scopeKey)notes.push('SOURCE_SCOPE_UNRESOLVED');if(duplicates>1)notes.push('DUPLICATE_SCOPED_MEMBER');if(val(o,'scopeState')==='SCOPE_CONFLICT')notes.push('OWNER_SCOPE_CONFLICT');if(o.raw.importedReport)notes.push('IMPORTED_REPORT_INVENTORY');
+  const evidence=unique(rs.map(r=>r.status));if(o.type==='SupportMember'&&!candidateIds.length)notes.push(base.complete?'NO_STRUCTURAL_CANDIDATE_IN_EVIDENCE':'STRUCTURAL_SEARCH_INCOMPLETE');if(evidence.some(x=>/AMBIGUOUS|MULTIPLE|CONFLICT|BOUNDARY|INCOMPLETE/.test(x)))notes.push('RELATIONSHIP_REVIEW');
+  const hits=registerHits.get(o.id)??[],registerStatus=!register?'REGISTER_NOT_PROVIDED':hits.length===1?'EXPECTED_MATCH_REVIEW_ONLY':hits.length>1?'DUPLICATE_REGISTER_REVIEW':!scopeKey?'REGISTER_SCOPE_UNRESOLVED':'NO_EXACT_REGISTER_MATCH_REVIEW';
+  if(register&&registerStatus!=='EXPECTED_MATCH_REVIEW_ONLY')notes.push(registerStatus);
+  const witness=rs.find(r=>r.kind==='MULTI_HOP_PATH_CANDIDATE'&&r.target)??rs.find(r=>candidateIds.includes(r.target));const obs=unique(obsByMember.get(o.id)??[]);
+  const item={id:o.id,grain:'MEMBER_OCCURRENCE',group,family,scope,identity,source:o.witness.source,objectType:o.type,status:notes.length?'REVIEW':'SOURCE_INVENTORY_REVIEW_ONLY',registerStatus,candidateIds,observationIds:obs,path:witness?.path??sourcePath(o),notes:unique(notes.concat(evidence)),exactKey:exact,scopeKey,duplicates,matchedMembers:[]};details.push(item);add(summaryMap,group,item);
+ }
+ details.push(...registerRows,...obsRows);
+ for(const o of legacy)details.push({id:o.id,grain:'LEGACY_RELATION_OBSERVATION',group:'LEGACY_RELATION_OBSERVATIONS',family:val(o,'familyRoot'),scope:val(o,'scope'),identity:val(o,'identity'),source:o.witness.source,objectType:o.type,status:'IMPORTED_REPORT_OBSERVATION',registerStatus:'NOT_APPLICABLE',candidateIds:[],observationIds:[o.id],path:sourcePath(o),notes:['IMPORTED_REPORT_OBSERVATION',val(o,'legacyStatus')??'UNKNOWN'],matchedMembers:[]});
+ const summary=[];
+ for(const [group,m] of summaryMap){const first=m[0],ids=new Set(m.filter(x=>x.exactKey).map(x=>key(x.objectType,x.exactKey))),occ=m.length,obs=unique(m.flatMap(x=>x.observationIds)),scopes=familyScopes.get(first.family)??new Set();
+  summary.push({group,family:first.family,scope:first.scope,source:first.source,grain:'SCOPED_FAMILY_SUMMARY',memberOccurrences:occ,distinctExactMembers:ids.size,duplicateRows:m.filter(x=>x.duplicates>1).length,reviewRows:m.filter(x=>x.status==='REVIEW').length,structuralCandidateOccurrences:m.filter(x=>x.candidateIds.length).length,linkedObservationOccurrences:obs.length,familyScopes:scopes.size,registerOccurrences:0,observationOccurrences:0,ids:m.map(x=>x.id),notes:unique(m.flatMap(x=>x.notes))});
+ }
+ for(const groups of [['REGISTER_INVENTORY',registerRows],['CLASH_OBSERVATIONS',obsRows],['LEGACY_RELATION_OBSERVATIONS',details.filter(x=>x.grain==='LEGACY_RELATION_OBSERVATION')]]){const [group,m]=groups;if(m.length)summary.push({group,family:null,scope:null,source:null,grain:group,memberOccurrences:0,distinctExactMembers:0,duplicateRows:0,reviewRows:m.filter(x=>!['EXPECTED_MATCH_REVIEW_ONLY','SCOPED_OBSERVATION_LINKS_REVIEW_ONLY'].includes(x.status)).length,structuralCandidateOccurrences:0,linkedObservationOccurrences:0,familyScopes:0,registerOccurrences:group==='REGISTER_INVENTORY'?m.length:0,observationOccurrences:group==='REGISTER_INVENTORY'?0:m.length,ids:m.map(x=>x.id),notes:unique(m.map(x=>x.status))})}
+ return immutable({schema:'CIIWorkSpace.PSFamilyAudit/1',authority:'REPORT_ONLY',graphSha:graph.sha,complete:base.complete,details,summary,diagnostics:base.diagnostics,counts:{memberOccurrences:members.length,registerOccurrences:registerRows.length,clashObservations:obsRows.length,legacyObservations:legacy.length,scopedFamilyGroups:summaryMap.size}});
+}

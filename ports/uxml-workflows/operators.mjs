@@ -3,6 +3,7 @@
 import {AUTHORITY,TEMPLATE_SCHEMA,exactKeys,identifier,stableJson,hashBytes,makeArtifact,immutable} from '../../core/workflow/contracts.mjs';
 import {operatorRegistry,executeWorkflow,validateTemplate} from '../../core/workflow/runner.mjs';
 import {readEvidenceGraph} from './graph.mjs';
+import {auditFamilies} from './family-audit.mjs';
 import {analyzeSupportSteel} from './support-steel.mjs';
 import {openRelationshipSession,isLiveRelationshipSession} from './relationships.mjs';
 import {macroRegistry} from '../workflow-templates/macro-operators.mjs';
@@ -141,7 +142,27 @@ const supportSteel=op('steel.relationships',[G],T,p=>{exactKeys(p,['toleranceMm'
  return result(table(f,rows,analysis.diagnostics,'SUPPORT_STEEL_CANDIDATE_OR_UNRESOLVED_OCCURRENCE'));
 });
 export function supportSteelTemplate({toleranceMm='25',normalizeIds=false}={}){return {schema:TEMPLATE_SCHEMA,id:'SupportSteel',version:V,label:'Support / Steel relationship evidence',authority:AUTHORITY,inputs:[{id:'graph',kind:G}],steps:[{id:'relationships',op:'steel.relationships',version:V,inputs:['graph'],params:{toleranceMm,normalizeIds}},{id:'report',op:'graph.report',version:V,inputs:['relationships'],params:{columns:supportSteelCols,labels:supportSteelLabels}}],outputs:['relationships','report']}}
-export const graphRegistry=operatorRegistry([extract,audit,pivot,relation,traversal,report,navisExtract,supportSteel,...['macro.transform','macro.lookupText','macro.join','macro.group','macro.groupEvidence','macro.setDifference','macro.compareNumbers','macro.explodeSet'].map(k=>macroRegistry.get(k)).filter(Boolean)]);
+const familyDetailCols=['grain','familyRoot','exactMember','scope','source','objectType','auditStatus','registerStatus','candidateCount','observationCount','notes','witnessedPath','rawObservation','objectId'];
+const familyDetailLabels=['Record Grain','Family Root','Exact Member / Observation','Exact Branch Scope','Source','Object Type','Audit Status','Register Status','Distinct Structural Candidates','Scoped Observation Count','Evidence / Exceptions','Witnessed Path','Raw Clash Observation','Object ID'];
+const familySummaryCols=['grain','familyRoot','scope','source','memberOccurrences','distinctExactMembers','duplicateRows','reviewRows','structuralCandidateOccurrences','linkedObservationOccurrences','familyScopes','registerOccurrences','observationOccurrences','notes'];
+const familySummaryLabels=['Summary Grain','Family Root','Exact Branch Scope','Source','Member Occurrences','Distinct Exact Members','Duplicate Rows','Review Rows','Members With Structural Candidates','Distinct Scoped Observation Links','Family Scopes (root metadata)','Register Occurrences','Observation Occurrences','Evidence / Exceptions'];
+const familyAudit=op('family.audit',[G],'family.audit',p=>{exactKeys(p,['toleranceMm','normalizeIds','register'],'family audit');check(typedDecimal(p.toleranceMm)&&Number(p.toleranceMm)>=0&&typeof p.normalizeIds==='boolean','Declare tolerance and normalization');if(p.register!==null&&p.register!==undefined){exactKeys(p.register,['role','identityField','scopeField'],'register mapping');identifier(p.register.role);identifier(p.register.identityField);if(p.register.scopeField)identifier(p.register.scopeField)}},async([input],p)=>{
+ const g=await graph(input),audit=auditFamilies(g,p);return {status:'REVIEW',data:{...audit,witnesses:Object.fromEntries(g.objects.filter(o=>o.raw).map(o=>[o.id,wFor(g,o)[0]]))},diagnostics:audit.diagnostics};
+});
+const familyDetails=op('family.details',['family.audit'],T,p=>exactKeys(p,[],'family detail'),async([a])=>{
+ check(a.schema==='CIIWorkSpace.PSFamilyAudit/1'&&a.authority===AUTHORITY,'Invalid family audit result');
+ const fs=familyDetailCols.map(id=>['candidateCount','observationCount'].includes(id)?field(id,'decimal','unitless'):field(id));
+ const rows=a.details.map((r,i)=>{const w=refs(unique([r.id,...r.path.map(p=>p.id),...r.candidateIds,...r.observationIds,...r.matchedMembers]).map(id=>a.witnesses[id]).filter(Boolean)),v=x=>x===null||x===undefined?unknown('UNRESOLVED',w):present(x,w);
+ return row('f'+(i+1),{grain:v(r.grain),familyRoot:v(r.family),exactMember:v(r.identity),scope:v(r.scope),source:v(r.source),objectType:v(r.objectType),auditStatus:v(r.status),registerStatus:v(r.registerStatus),candidateCount:v(String(r.candidateIds.length)),observationCount:v(String(r.observationIds.length)),notes:v(r.notes.join(' | ')),witnessedPath:v(stableJson(r.path)),rawObservation:v(r.rawObservation?stableJson(r.rawObservation):null),objectId:v(r.id)},r.notes,[r.id,...r.path.map(x=>x.id)]);});
+ return result(table(fs,rows,a.diagnostics,'FAMILY_AUDIT_EVIDENCE_OCCURRENCE'));
+});
+const familySummaryOp=op('family.summary',['family.audit'],T,p=>exactKeys(p,[],'family summary'),async([a])=>{
+ check(a.schema==='CIIWorkSpace.PSFamilyAudit/1'&&a.authority===AUTHORITY,'Invalid family audit result');const fs=familySummaryCols.map(id=>['grain','familyRoot','scope','source','notes'].includes(id)?field(id):field(id,'decimal','unitless'));
+ const rows=a.summary.map((r,i)=>{const w=r.ids.map(id=>a.witnesses[id]).filter(Boolean),v=x=>x===null||x===undefined?unknown('UNRESOLVED',w):present(String(x),w),cells={grain:v(r.grain),familyRoot:v(r.family),scope:v(r.scope),source:v(r.source),notes:v(r.notes.join(' | '))};for(const k of familySummaryCols.slice(4,-1))cells[k]=v(r[k]);return row('summary'+(i+1),cells,r.notes,r.ids)});
+ return result(table(fs,rows,a.diagnostics,'SCOPED_FAMILY_SUMMARY_AND_SEPARATE_OBSERVATION_INVENTORIES'));
+});
+export function familyAuditTemplate({toleranceMm='25',normalizeIds=false,register=null}={}){return {schema:TEMPLATE_SCHEMA,id:'PSFamilyAudit',version:V,label:'PS / SL family clash evidence audit',authority:AUTHORITY,inputs:[{id:'graph',kind:G}],steps:[{id:'audit',op:'family.audit',version:V,inputs:['graph'],params:{toleranceMm,normalizeIds,register}},{id:'details',op:'family.details',version:V,inputs:['audit'],params:{}},{id:'summary',op:'family.summary',version:V,inputs:['audit'],params:{}},{id:'report',op:'graph.report',version:V,inputs:['details'],params:{columns:familyDetailCols,labels:familyDetailLabels}},{id:'summaryReport',op:'graph.report',version:V,inputs:['summary'],params:{columns:familySummaryCols,labels:familySummaryLabels}}],outputs:['report','summaryReport']}}
+export const graphRegistry=operatorRegistry([extract,audit,pivot,relation,traversal,report,navisExtract,supportSteel,familyAudit,familyDetails,familySummaryOp,...['macro.transform','macro.lookupText','macro.join','macro.group','macro.groupEvidence','macro.setDifference','macro.compareNumbers','macro.explodeSet'].map(k=>macroRegistry.get(k)).filter(Boolean)]);
 export function extractTemplate(graphRole,columns,{auditRequired=[],uniqueKeys=[]}={}){
  const steps=[{id:'extract',op:'graph.extract',version:V,inputs:['graph'],params:{role:graphRole,columns}}];if(auditRequired.length||uniqueKeys.length)steps.push({id:'audit',op:'graph.audit',version:V,inputs:['extract'],params:{required:auditRequired,uniqueKeys}});
  steps.push({id:'report',op:'graph.report',version:V,inputs:[steps.at(-1).id],params:{columns:['objectId','sourceId','objectType','label',...columns.map(x=>x.out),...(auditRequired.length||uniqueKeys.length?['auditStatus']:[])]}});

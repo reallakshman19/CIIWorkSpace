@@ -52,3 +52,19 @@ and one witnessed path per start/target make the result auditable without
 asserting contact, capacity or physical load-path certification. The same
 interactive canvas displays true axes and declared bounds, and report path
 selection highlights exact source occurrences.
+
+## G06 PS/SL family audit slice
+Consumes the same G05 source graph and calls its candidate engine once. Single
+combined staged or legacy bundle source works without a comparison target.
+Optional clash XML is represented as a source-tagged observation with both
+original pathlinks, exact member identities, explicit branch scope and raw
+distance/status; only uniquely scoped exact links are marked as report
+observation links. Conflicts, duplicated GUIDs and unknown scopes remain review.
+An optional register role uses explicitly selected member and branch fields.
+Family root, exact member alias and scoped occurrence remain distinct. Detail
+report retains all member/expected register/observation occurrences; scoped
+summary counts distinct exact members, duplicate rows and observation
+inventories separately, rather than counting path/candidate duplicates as
+members. Report path clicks reuse the shared relationship canvas. Neither
+imported clash status nor inferred support/steel evidence certifies actual
+contact, clearance, capacity or restraint design.
