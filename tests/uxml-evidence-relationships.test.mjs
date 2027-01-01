@@ -55,3 +55,7 @@ test('review receipt is atomic against concurrent stale decisions',async()=>{
  const s=await openRelationshipSession(g.text,recipe()),p=s.page(),[a,b]=ids(s),args={a,b,disposition:'REVIEWED_CANDIDATE',reason:'explicit',expectedRunSha:p.runSha,expectedReceiptSha:p.receiptSha};
  const result=await Promise.allSettled([s.decide(args),s.decide(args)]);assert.equal(result.filter(x=>x.status==='fulfilled').length,1);assert.equal(result.filter(x=>x.status==='rejected').length,1);assert.equal(s.receipt().revision,1);
 });
+test('ragged record does not establish a TEXT identity even when its key is present',async()=>{
+ const g=await graph('P,Pipe,G,0,0,0,0\nP,Steel,G,0,0,0');
+ const s=await openRelationshipSession(g.text,recipe()),p=s.page(),[a,b]=ids(s);assert.equal(p.inventory.candidates,0);assert.equal(s.inspect(a,b).classification,'INCOMPLETE_JOIN_EVIDENCE');
+});

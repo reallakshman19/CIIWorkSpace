@@ -16,11 +16,11 @@ function mmToken(token,unit){
  return n.toString()+'e'+(Number(m[4]??0)-(m[3]?.length??0)+p);
 }
 function model(graph,role){
- const objects=new Map(),fields=new Map(role.fields.map(f=>[f.id,f]));
+ const objects=new Map(),fields=new Map(role.fields.map(f=>[f.id,f])),ragged=new Set(graph.diagnostics.filter(d=>d.code==='ROW_WIDTH_MISMATCH').map(d=>d.id));
  for(const a of ['x','y','z'])fields.set('coord:'+a,{id:'coord:'+a,kind:'numeric',unit:'mm'});
  for(const o of graph.objects){if(o.role!==role.id||o.type!==role.type||!o.raw)continue;
   const fs=new Map();
-  for(const f of role.fields){const v=o.fields[f.id];if(v?.state==='PRESENT')fs.set(f.id,{type:'string',lexeme:v.raw.trim(),value:v.raw,arrayPath:false})}
+  for(const f of role.fields){const v=o.fields[f.id];if(!ragged.has(o.id)&&v?.state==='PRESENT')fs.set(f.id,{type:'string',lexeme:v.raw.trim(),value:v.raw,arrayPath:false})}
   if(o.geometry&&o.geometry.frame===role.frame)for(const a of ['x','y','z']){const f=role.fields.find(f=>f.axis===a),v=f&&o.fields[f.id],text=v&&mmToken(v.raw,f.unit);if(text!==null&&text!==undefined)fs.set('coord:'+a,{type:'number',lexeme:text,value:text,arrayPath:false})}
   objects.set(o.id,{id:o.id,fields:fs,record:o});
  }
