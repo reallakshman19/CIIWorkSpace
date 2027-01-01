@@ -5,6 +5,7 @@ import {parseDelimited,encodeSource,decodeSource} from '../workflow-templates/ta
 import {typedDecimal,REPORT_UNITS,dimension} from '../workflow-templates/typed-report.mjs';
 import {workbookTable} from './xlsx.mjs';
 import {jsonFields} from '../uxml-review/json-fields.mjs';
+import {navisFields,navisOccurrences} from './navis.mjs';
 export const GRAPH_SCHEMA='uxml-evidence-graph-v1', GRAPH_PROFILE='CIIWorkSpace.EvidenceGraphProfile/1';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}), MAX=128*1024*1024;
 const objectLimit=200000, fieldLimit=64, roleLimit=16;
@@ -27,7 +28,7 @@ export async function inspectGraphInput(bytes,format,sheet,delimiter='auto'){
  if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>16*1024*1024)throw Error('Graph source size limit');
  if(format==='xlsx')return workbookTable(bytes,sheet);
  if(format==='table'){const p=parseDelimited(dec.decode(bytes),delimiter);return {columns:p.rows[0],rows:p.rows.slice(1).map((cells,i)=>({ordinal:i+2,cells})),diagnostics:[]}}
- if(format==='xml'){const root=parseStrictXml(dec.decode(bytes));return {root:root.name,namespace:root.uri}};
+ if(format==='xml'){const root=parseStrictXml(dec.decode(bytes));return {root:root.name,namespace:root.uri,xmlUnits:root.attributes.units??null}};
  throw Error('Unknown graph source format');
 }
 function checkedProfile(value,sources){
@@ -35,27 +36,30 @@ function checkedProfile(value,sources){
  if(p.schema!==GRAPH_PROFILE||!Array.isArray(p.roles)||!p.roles.length||p.roles.length>roleLimit)throw Error('Invalid graph profile roles');
  const seen=new Set(),bySource=new Map(sources.map(s=>[s.id,s]));
  for(const role of p.roles){
-  exactKeys(role,['id','source','type','fields','groupBy','filter','frame','xmlPath'],'role');
+  exactKeys(role,['id','source','type','fields','groupBy','filter','frame','xmlPath','adapter','navisUnit'],'role');
   identifier(role.id);identifier(role.source);identifier(role.type);if(seen.has(role.id)||!bySource.has(role.source))throw Error('Duplicate or unknown graph role/source');seen.add(role.id);
-  const src=bySource.get(role.source),isXml=src.format==='xml';
+  const src=bySource.get(role.source),isXml=src.format==='xml',navis=role.adapter==='navis-tags';
+  if(role.adapter!==undefined&&!navis||role.navisUnit!==undefined&&!navis)throw Error('Unknown evidence adapter');
+  if(navis&&(!isXml||role.type!=='Annotation'||role.xmlPath!==undefined||role.navisUnit!==undefined&&dimension(role.navisUnit)!=='length'||stableJson(role.fields)!==stableJson(navisFields(role.navisUnit,role.frame))))throw Error('Invalid Navis adapter profile');
   if(!Array.isArray(role.fields)||role.fields.length>fieldLimit||!Array.isArray(role.groupBy)||role.groupBy.length>16||new Set(role.groupBy).size!==role.groupBy.length)throw Error('Field/group limit');
   if(isXml&&(role.filter!==undefined||role.groupBy.length))throw Error('XML uses its real hierarchy, not table groups');
   if(role.xmlPath!==undefined&&(!isXml||!Array.isArray(role.xmlPath)||!role.xmlPath.length||role.xmlPath.length>64||role.xmlPath.some(x=>!Array.isArray(x)||x.length!==2||typeof x[0]!=='string'||!str(x[1],512))))throw Error('Invalid expanded XML path');
-  if(isXml&&role.fields.length&&!role.xmlPath)throw Error('Explicit XML path required for typed fields');
+  if(isXml&&!navis&&role.fields.length&&!role.xmlPath)throw Error('Explicit XML path required for typed fields');
   if(role.filter!==undefined&&(!Array.isArray(role.filter)||!role.filter.length||role.filter.length>16||role.filter.some(r=>!r||Object.keys(r).length!==2||!Number.isInteger(r.column)||r.column<1||r.column>512||typeof r.equals!=='string')))throw Error('Invalid exact row filter');
   if(role.frame!==undefined&&!str(role.frame,128))throw Error('Invalid frame declaration');
   const ids=new Set(),axes=new Set();
   for(const f of role.fields){
-   exactKeys(f,['id','column','selector','kind','unit','axis','header'],'field');identifier(f.id);
+   exactKeys(f,['id','column','selector','kind','unit','axis','header','extract'],'field');identifier(f.id);
    if(ids.has(f.id)||!['text','numeric'].includes(f.kind))throw Error('Invalid duplicate field');ids.add(f.id);
-   if(isXml?(f.column!==undefined||!str(f.selector,512)||!(f.selector==='#text'||/^@[\w:.-]+$/.test(f.selector)||/^child:[\w:.-]+$/.test(f.selector)||/^data:(?:\/[\w~.:-]+)+$/.test(f.selector))):(!Number.isInteger(f.column)||f.column<1||f.column>512||f.selector!==undefined))throw Error('Invalid explicit field binding');
+   if(isXml?(f.column!==undefined||!str(f.selector,512)||!(navis&&f.selector.startsWith('navis:')||f.selector==='#text'||/^@[\w:.-]+$/.test(f.selector)||/^child:[\w:.-]+$/.test(f.selector)||/^data:(?:\/[\w~.:-]+)+$/.test(f.selector))):(!Number.isInteger(f.column)||f.column<1||f.column>512||f.selector!==undefined))throw Error('Invalid explicit field binding');
+   if(f.extract!==undefined){const e=f.extract;exactKeys(e,['pattern','group'],'field parse');if(isXml||typeof e.pattern!=='string'||!e.pattern.length||e.pattern.length>200||!Number.isInteger(e.group)||e.group<1||e.group>20)throw Error('Invalid explicit field parse');new RegExp(e.pattern,'d')}
    if(f.header!==undefined&&(isXml||typeof f.header!=='string'||f.header.length>262144))throw Error('Invalid exact header binding');
    if(f.kind==='numeric'?!dimension(f.unit):f.unit!==undefined)throw Error('Numeric fields require supported explicit units; text has no units');
    if(f.axis!==undefined){if(!['x','y','z'].includes(f.axis)||axes.has(f.axis)||f.kind!=='numeric'||dimension(f.unit)!=='length')throw Error('Invalid coordinate axis');axes.add(f.axis)}
   }
   if(role.groupBy.some(k=>!ids.has(k)))throw Error('Unknown group field');
   if(axes.size&&(axes.size!==3||!role.frame))throw Error('Geometry needs 3 independent length coordinates and explicit frame');
-  if(new Set(role.fields.filter(f=>f.axis).map(f=>isXml?f.selector:f.column)).size!==axes.size)throw Error('Coordinate bindings must be distinct');
+  if(new Set(role.fields.filter(f=>f.axis).map(f=>isXml?f.selector:stableJson([f.column,f.extract??null]))).size!==axes.size)throw Error('Coordinate bindings must be distinct');
  }
  if(sources.some(s=>!p.roles.some(r=>r.source===s.id)))throw Error('Every source needs an explicit role');
  return immutable(p);
@@ -74,7 +78,11 @@ function point(role,fields,valid){
  if(!valid||!role.frame)return null;const axes=['x','y','z'].map(a=>role.fields.find(f=>f.axis===a));
  if(!axes.every(Boolean))return null;
  if(axes.some(f=>fields[f.id].state!=='PRESENT'))return null;
+ for(let i=0;i<axes.length;i++)for(let j=i+1;j<axes.length;j++){const a=fields[axes[i].id].witness,b=fields[axes[j].id].witness;if(a.column!==undefined&&a.column===b.column&&(!a.capture||!b.capture||a.capture[0]<b.capture[1]&&b.capture[0]<a.capture[1]))return null}
  return {xyz:axes.map(f=>{const n=Number(fields[f.id].raw)*REPORT_UNITS[f.unit].factor;return n===0?0:n}),unit:'mm',frame:role.frame,authority:'DECLARED_REPORT_POINT',witnessFields:axes.map(f=>f.id)};
+}
+function parsedTableField(row,f,witness){
+ const raw=row.cells[f.column-1],state=row.cellStatus?.[f.column];if(!f.extract||state||raw===undefined)return fieldValue(f,raw,witness,state);if(raw.length>4096)return fieldValue(f,raw,witness,'PARSE_LIMIT');const match=new RegExp(f.extract.pattern,'d').exec(raw),capture=match?.indices?.[f.extract.group];if(!capture||capture[0]===capture[1])return fieldValue(f,raw,witness,'PARSE_NO_CAPTURE');return fieldValue(f,match[f.extract.group],{...witness,capture,pattern:f.extract.pattern,group:f.extract.group});
 }
 function xmlValue(n,sel){
  if(sel==='#text')return n.children.length?undefined:n.text;
@@ -109,6 +117,21 @@ export async function buildEvidenceGraph(inputSources,inputProfile){
     add({id,parentId:parent,role:role.id,type:selected?role.type:n.name,label:n.name,witness,raw:{attributes:n.attributes,text:n.text},fields,geometry});
     for(let i=n.children.length-1;i>=0;i--)stack.push({n:n.children[i],parent:id,path:next,occ:p});
    }
+   if(role.adapter==='navis-tags'){
+    const data=navisOccurrences(raw,role);
+    for(const d of data.diagnostics)diagnostics.push({...d,source:src.id,role:role.id});
+    for(const n of data.occurrences){
+     const id=idOf(src.id,role.id,'annotation',n.tag.start),witness={...rootWitness,start:n.tag.start,end:n.tag.end,viewGuid:n.values.viewGuid??null,tagId:n.values.tagId??null,commentId:n.values.commentId??null,sourceKind:'NAVIS_TAG_OCCURRENCE'};
+     const fields=Object.fromEntries(role.fields.map(f=>[f.id,fieldValue(f,n.values[f.id],n.witnesses[f.id]??{start:n.tag.start,end:n.tag.end})]));
+     if(!n.geometryAllowed)for(const a of ['x','y','z'])fields[a]={...fields[a],state:'NAVIS_COORDINATE_AUTHORITY_UNRESOLVED',normalized:null};
+     if(n.status!=='COMMENT_RESOLVED'){fields.rawNote={...fields.rawNote,state:n.status,normalized:null};fields.supportHint={...fields.supportHint,state:n.status,normalized:null}}
+     const geometry=point(role,fields,n.geometryAllowed);if(role.frame&&!geometry)diagnostics.push({code:'UNRESOLVED_POINT',id});
+     add({id,parentId:idOf(src.id,role.id,'xml',n.view.start),role:role.id,type:'Annotation',label:n.values.tagId??'Unresolved tag',witness,raw:{tagAttributes:n.tag.attributes,commentBody:n.values.rawNote??null,commentStatus:n.status},fields,geometry});
+     if(n.comment&&n.bodyNode){const cid=idOf(src.id,role.id,'annotation-comment',n.tag.start,n.comment.start),cw={...rootWitness,start:n.comment.start,end:n.comment.end,bodyStart:n.bodyNode.start,bodyEnd:n.bodyNode.end};add({id:cid,parentId:id,role:role.id,type:'Comment',label:n.values.commentId??'Comment',witness:cw,raw:{attributes:n.comment.attributes,text:n.values.rawNote??null},fields:{},geometry:null});
+      for(const token of n.tokens)add({id:idOf(src.id,role.id,'note-token',n.tag.start,token.offset),parentId:cid,role:role.id,type:'NoteToken',label:token.category,witness:{...cw,textOffset:token.offset,textEnd:token.end},raw:token,fields:{},geometry:null});
+     }
+    }
+   }
   }else{
    const {columns,rows}=raw,groups=new Set();
    if(role.fields.some(f=>f.column>columns.length)||role.filter?.some(f=>f.column>columns.length))throw Error('Profile column not in source header');
@@ -119,7 +142,7 @@ export async function buildEvidenceGraph(inputSources,inputProfile){
     if(role.filter?.some(f=>row.cellStatus?.[f.column]||row.cells[f.column-1]===undefined)){diagnostics.push({code:'UNRESOLVED_ROLE_FILTER',source:src.id,role:role.id,record:row.ordinal});continue}
     if(role.filter&&!role.filter.every(f=>row.cells[f.column-1]===f.equals))continue;
     const witness={...rootWitness,record:row.ordinal,...(src.sheet?{sheet:src.sheet}:{})};
-    const id=idOf(src.id,role.id,'row',row.ordinal),fields=Object.fromEntries(role.fields.map(f=>[f.id,fieldValue(f,row.cells[f.column-1],{column:f.column,header:columns[f.column-1]},row.cellStatus?.[f.column])]));
+    const id=idOf(src.id,role.id,'row',row.ordinal),fields=Object.fromEntries(role.fields.map(f=>[f.id,parsedTableField(row,f,{column:f.column,header:columns[f.column-1]})]));
     let parent=rootId;const parts=[];const valid=row.cells.length===columns.length;
     if(!valid)diagnostics.push({code:'ROW_WIDTH_MISMATCH',id,expected:columns.length,actual:row.cells.length});
     for(const k of role.groupBy){const v=fields[k];parts.push([k,v.state==='PRESENT'?v.normalized:['UNRESOLVED',row.ordinal]]);const gid=idOf(src.id,role.id,'group',parts);
