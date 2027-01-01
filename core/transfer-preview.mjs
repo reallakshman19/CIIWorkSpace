@@ -31,7 +31,7 @@ const stale='Untrusted or stale mapping receipt; regenerate current comparison';
 // are not a generic token-copy operation.
 const nativeScalarFields=new Set(['insulation_thickness','temperature1','temperature2','temperature3','pressure1','insulationDensity','fluidDensity']);
 const scalarCarry=new Set(['insulation_thickness','temperature1','temperature2','temperature3','pressure1']);
-const asciiUniform=t=>/^[\x09\x0A\x0D\x20-\x7E]*$/.test(t)&&!(/\r(?!\n)/.test(t))&&parseSections(t).lines.join(parseSections(t).eol)===t;
+export const asciiUniform=t=>/^[\x09\x0A\x0D\x20-\x7E]*$/.test(t)&&!(/\r(?!\n)/.test(t))&&parseSections(t).lines.join(parseSections(t).eol)===t;
 const nativeScalarStatus=s=>s==='VALUE'||s==='VALUE_ZERO_C_EXPLICIT';
 const sentinel=v=>Math.abs(v+1.0101)<1e-4;
 // Fixed-width lexical decimal admission: Number alone can erase a
