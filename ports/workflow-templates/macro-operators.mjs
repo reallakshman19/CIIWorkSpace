@@ -104,6 +104,10 @@ const resolveIdentity=op('macro.resolveIdentity',[TABLE,TABLE],TABLE,resolveIden
  const identityIx=p.tiers.map(t=>index(b.rows,t.rightKeys));
  const diagLeft=(p.diagnosticContext??[]).map(i=>p.leftContext[i]),diagRight=(p.diagnosticContext??[]).map(i=>p.rightContext[i]),diagIx=p.tiers.map(t=>index(b.rows,[...diagRight,...t.rightKeys]));
  const potentialIx=p.tiers.map(t=>index(b.rows.filter(r=>tuple(r,t.rightKeys)!==null&&tuple(r,p.rightContext)===null),[...p.rightContext,...t.rightKeys]));
+ const sourceContextUnavailable=!a.rows.some(r=>tuple(r,p.leftContext)!==null);
+ const sourcePartial=p.tiers.map(t=>index(a.rows.filter(r=>tuple(r,t.leftKeys)!==null&&tuple(r,p.leftContext)===null),[...p.leftContext,...t.leftKeys]));
+ const unidentifiedSource=index(a.rows.filter(r=>p.tiers.every(t=>tuple(r,t.leftKeys)===null)),p.leftContext);
+ const potentialSource=y=>sourceContextUnavailable||p.tiers.some((t,i)=>tuple(y,[...p.rightContext,...t.rightKeys])!==null&&sourcePartial[i].possible([...p.rightContext,...t.rightKeys].map(k=>val(y,k))))||tuple(y,p.rightContext)!==null&&(unidentifiedSource.map.has(tuple(y,p.rightContext))||unidentifiedSource.possible(p.rightContext.map(k=>val(y,k))));
  const targetUnknownContexts=new Set(b.rows.filter(r=>p.tiers.every(t=>tuple(r,t.rightKeys)===null)).map(r=>tuple(r,p.rightContext)).filter(k=>k!==null));
  const used=new Set(),unresolved=new Set(),unresolvedBuckets=new Set(),edges=[],edgeTiers=[],contextConflicts=[],decisions=[];let complete=true,contextConflictsComplete=true,contextRejectedRows=0;
  for(const x of a.rows){
@@ -133,9 +137,9 @@ const resolveIdentity=op('macro.resolveIdentity',[TABLE,TABLE],TABLE,resolveIden
   decisions.push({x,y,status,basis,warnings});
  }
  for(const bucket of unresolvedBuckets)for(const y of bucket)unresolved.add(y.id);
- const out=[];const add=(x,y,status,basis,warnings=[])=>{const w=[...warnings,...(y&&unresolved.has(y.id)?['POTENTIAL_MEMBER_UNRESOLVED']:[])],r=mergeRow(a,b,x,y,p,status,out.length+1,w);r.cells[p.basisField]=basis?present(basis,r.cells[p.statusField].refs):unknown('IDENTITY_BASIS_UNRESOLVED',r.cells[p.statusField].refs);out.push(r);};
+ const out=[];const add=(x,y,status,basis,warnings=[])=>{const w=[...warnings,...(y&&(unresolved.has(y.id)||potentialSource(y))?['POTENTIAL_MEMBER_UNRESOLVED']:[])],r=mergeRow(a,b,x,y,p,status,out.length+1,w);r.cells[p.basisField]=basis?present(basis,r.cells[p.statusField].refs):unknown('IDENTITY_BASIS_UNRESOLVED',r.cells[p.statusField].refs);out.push(r);};
  for(const d of decisions)add(d.x,d.y,d.status,d.basis,d.warnings);
- for(const y of b.rows)if(!used.has(y.id)){const unknownKey=tuple(y,p.rightContext)===null||p.tiers.every(t=>tuple(y,t.rightKeys)===null),uncertain=unknownKey||unresolved.has(y.id);add(null,y,uncertain?'REVIEW':'B_ONLY',null,uncertain?['UNRESOLVED_RIGHT_ROW']:[]);}
+ for(const y of b.rows)if(!used.has(y.id)){const unknownKey=tuple(y,p.rightContext)===null||p.tiers.every(t=>tuple(y,t.rightKeys)===null),uncertain=unknownKey||unresolved.has(y.id)||potentialSource(y);add(null,y,uncertain?'REVIEW':'B_ONLY',null,uncertain?['UNRESOLVED_RIGHT_ROW',...(sourceContextUnavailable?['SOURCE_CONTEXT_UNAVAILABLE']:[])]:[]);}
  const diagnostics=mergeDiag(a,b);if(!complete)diagnostics.push({code:'RELATIONSHIP_PAGE_DENSITY_REVIEW',edgesRetained:edges.length});if(!contextConflictsComplete)diagnostics.push({code:'CONTEXT_CONFLICT_DENSITY_REVIEW',edgesRetained:contextConflicts.length});
  return output(table([...fields,field(p.basisField)],out,diagnostics,{relation:{leftSha:await tableSha(a),rightSha:await tableSha(b),params:p,edges,edgeTiers,complete,contextConflicts,contextConflictsComplete,contextRejectedRows,cardinality:'many-to-one'}}));
 });
