@@ -1,0 +1,28 @@
+// Reuse native Method C display projection and raster primitives; never invoke
+// its registration, mapping, or transfer operations for report data.
+import {newViews,projectScene,viewport,inside,zoomAt,resolveSpatialHit,ownsPointer} from '../uxml-review/geometry-model.mjs';
+import {buildGeometryRaster,paintGeometryRaster} from '../uxml-review/geometry-raster.mjs';
+const sides=['A','B'],colors={A:'#38bdf8',B:'#f59e0b'};
+export function mountReportSpatial(root,geometry,{select,selected}){
+ root.innerHTML='<div class="ux-toolbar"><button data-rs="oblique">ISO</button><button data-rs="XY">XY</button><button data-rs="XZ">XZ</button><button data-rs="YZ">YZ</button><button data-rs="fit">Fit</button><label>Locate <select data-rs="side"><option>A</option><option>B</option></select><input data-rs="id" placeholder="r1"><button data-rs="locate">Go</button></label></div><p data-rs="status" role="status"></p><canvas data-rs="canvas" style="width:100%;height:440px;touch-action:none;border:1px solid var(--border);display:block" tabindex="0" aria-label="Report coordinate projection; use Locate for exact row"></canvas><p>Display-only projection in mm. Each side fits independently; selected dotted line is a row-pair inspection, not a registration or physical connection. Only explicit endpoints are drawn as segments.</p>';
+ const $=k=>root.querySelector('[data-rs="'+k+'"]'),canvas=$('canvas'),ctx=canvas.getContext('2d');let views=newViews(),camera={projection:'oblique',yaw:35,pitch:25},chosen={...selected},projected={},transforms={},cache={},gesture=null,raf=0,closed=false,W=0,H=440;
+ const scenes=Object.fromEntries(sides.map(s=>[s,{points:geometry[s].points.map(p=>({key:p.row,id:p.row,xyz:p.xyz})),segments:geometry[s].segments.map(x=>[x.from,x.to])}]));
+ const pointIndex=Object.fromEntries(sides.map(s=>[s,new Map(scenes[s].points.map(p=>[p.key,p]))]));
+ function reproject(){for(const s of sides)projected[s]=projectScene(scenes[s],camera);cache={};}
+ function say(extra=''){if(!closed)$('status').textContent=sides.map(s=>`${s}: ${geometry[s].points.length} points, ${geometry[s].segments.length} segments, ${geometry[s].invalid.length} invalid XYZ`).join(' · ')+(extra?' · '+extra:'');}
+ function draw(){raf=0;if(closed)return;const w=Math.max(320,canvas.clientWidth),h=Math.max(240,canvas.clientHeight),dpr=Math.min(2,window.devicePixelRatio||1);if(w!==W||h!==H){W=w;H=h;canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);cache={};}ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);ctx.strokeStyle='#64748b';ctx.beginPath();ctx.moveTo(W/2,0);ctx.lineTo(W/2,H);ctx.stroke();ctx.font='12px sans-serif';
+  for(let i=0;i<sides.length;i++){const s=sides[i],t=viewport(projected[s],views[s],i,W,H);transforms[s]=t;ctx.save();ctx.beginPath();ctx.rect(i*W/2,0,W/2,H);ctx.clip();if(scenes[s].points.length){if(!cache[s])cache[s]=buildGeometryRaster(scenes[s],projected[s],W/2,H,dpr,colors[s],'#64748b');paintGeometryRaster(ctx,cache[s],t);}ctx.fillStyle=colors[s];ctx.fillText(s+' · '+geometry[s].kind,i*W/2+10,18);const p=t.at(chosen[s]);if(p&&inside(p,t.bounds)){ctx.strokeStyle='#f8fafc';ctx.lineWidth=2;ctx.beginPath();ctx.arc(p[0],p[1],7,0,2*Math.PI);ctx.stroke();ctx.fillStyle=colors[s];ctx.fillText(chosen[s],p[0]+9,p[1]-9);}ctx.restore();}
+  const a=transforms.A.at(chosen.A),b=transforms.B.at(chosen.B);if(a&&b&&inside(a,transforms.A.bounds)&&inside(b,transforms.B.bounds)){ctx.save();ctx.setLineDash([4,5]);ctx.strokeStyle='#94a3b8';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.stroke();ctx.restore();}
+ }
+ const schedule=()=>{if(!raf)raf=requestAnimationFrame(draw);},fit=()=>{views=newViews();schedule();};
+ function pos(e){const r=canvas.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];}
+ function sideOf(q){return q[0]<W/2?'A':'B';}
+ canvas.addEventListener('wheel',e=>{e.preventDefault();const q=pos(e),s=sideOf(q);zoomAt(views[s],s==='A'?0:1,W,H,q,e.deltaY);schedule();},{passive:false});
+ canvas.addEventListener('pointerdown',e=>{if(e.button!==0||gesture)return;const q=pos(e);gesture={pointer:e.pointerId,side:sideOf(q),initial:q,last:q,moved:false};canvas.setPointerCapture(e.pointerId);});
+ canvas.addEventListener('pointermove',e=>{if(!ownsPointer(gesture,e))return;const q=pos(e),v=views[gesture.side];if(Math.hypot(q[0]-gesture.initial[0],q[1]-gesture.initial[1])>4)gesture.moved=true;if(gesture.moved){v.x+=q[0]-gesture.last[0];v.y+=q[1]-gesture.last[1];schedule();}gesture.last=q;});
+ canvas.addEventListener('pointerup',e=>{if(!ownsPointer(gesture,e))return;const g=gesture;gesture=null;if(g.moved)return;const q=pos(e),s=sideOf(q);if(s!==g.side||!transforms[s])return;const t=transforms[s],hit=resolveSpatialHit(scenes[s].points.map(p=>({p,q:t.at(p.key)})),q,t.bounds);if(hit.kind==='unique'){chosen[s]=hit.key;select(s,hit.key);schedule();say('Selected '+s+' '+hit.key);}else if(hit.kind==='ambiguous')say('Overlapping projected points: locate the exact row ID instead.');});
+ canvas.addEventListener('pointercancel',()=>{gesture=null;});
+ for(const p of ['oblique','XY','XZ','YZ'])$(p).onclick=()=>{camera.projection=p;reproject();schedule();say(p+' projection');};$('fit').onclick=fit;
+ $('locate').onclick=()=>{const s=$('side').value,k=$('id').value.trim();if(!pointIndex[s].has(k)){say('Row '+k+' has no valid three-coordinate point.');return;}chosen[s]=k;select(s,k);const t=transforms[s],p=t?.at(k);if(p){views[s].x+=t.center[0]-p[0];views[s].y+=t.center[1]-p[1];}say('Located '+s+' '+k);schedule();};
+ const observer=new ResizeObserver(schedule);observer.observe(canvas);reproject();say();schedule();return {select(x){chosen={...x};schedule();},fit,destroy(){closed=true;cancelAnimationFrame(raf);observer.disconnect();root.replaceChildren();}};
+}
