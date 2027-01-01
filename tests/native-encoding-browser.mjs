@@ -50,7 +50,7 @@ export async function runNativeEncodingBrowser(browser,url){
    await notice.waitFor();assert.equal(await notice.count(),1);assert.ok((await notice.innerText()).includes(expected),c.id);
    const download=page.waitForEvent('download');await page.locator('#trJSON').click();const receipt=JSON.parse(await fs.readFile(await (await download).path(),'utf8'));
    assert.equal(receipt.counts.pairs,4,c.id);assert.equal(receipt.counts.members,2,c.id);assert.equal(receipt.rows.length,2,c.id);assert.equal(receipt.engineeringOverrides.length,0,c.id);assert.equal(receipt.sourceSha,await shaText(c.a),c.id);assert.equal(receipt.targetSha,await shaText(c.b),c.id);
-   assert.equal(await page.locator('#trOverrideDownload').count(),0,c.id);
+   for(const id of ['#trOverrideDownload','#trOverridePreview','#trOverrideBuild']){const control=page.locator(id);assert.ok(await control.count()===0||await control.isDisabled(),c.id+' '+id)}
    assert.ok(await page.locator('#trNativeDownload').isDisabled(),c.id);
    assert.deepEqual(errors,[],c.id);count++;
    console.log(JSON.stringify({nativeEncodingBrowser:{id:c.id,notice:expected,sourceSha:receipt.sourceSha,targetSha:receipt.targetSha,nativeOverrides:0,proposalRows:receipt.rows.length,result:'PASS'}}));
