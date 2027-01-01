@@ -17,9 +17,19 @@ jobs:
       - run: python3 fixtures/restore.py
       - run: npm test
       - run: node tests/independent-pr14-replay.mjs
+      - run: sha256sum -c tests/frozen-pr19/SHA256SUMS
+      - run: node tests/engineering-override-frozen-replay.mjs
+        env:
+          EO_FROZEN_OUTPUT: ${{ runner.temp }}/eo-frozen
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eo-frozen-independent
+          path: ${{ runner.temp }}/eo-frozen
       - run: node tests/native-v14-scale.mjs
       - run: node tests/component-compare-scale.mjs
       - run: node tests/transfer-preview-scale.mjs
+      - run: node --max-old-space-size=6144 tests/engineering-override-transaction-scale.mjs 10000
+      - run: node --max-old-space-size=6144 tests/engineering-override-transaction-scale.mjs 50000
       - run: npm install --no-save --package-lock=false playwright
       - run: npx playwright install --with-deps chromium
       - run: node tests/static-browser-smoke.mjs
@@ -37,11 +47,14 @@ jobs:
       - run: node tests/mapping-review-browser.mjs
       - run: node tests/restraint-transfer-review-browser.mjs
       - run: node tests/transfer-preview-browser.mjs
+      - run: node tests/engineering-override-browser.mjs
+        env:
+          EO_FROZEN_OUTPUT: ${{ runner.temp }}/eo-frozen
       - run: node tests/reducer-authority-browser.mjs --v14
       - name: Compare cold and warm tabs against exact deployed baseline
         run: |
           set -o pipefail
-          git worktree add --detach "$RUNNER_TEMP/cii-ui-baseline" 5846546d5596cbdcb1af7d54b2a19689eb112ca5
+          git worktree add --detach "$RUNNER_TEMP/cii-ui-baseline" 1bb52b59c85d98ba4746aa5c149d6580264db11e
           node tests/tab-performance-browser.mjs "$RUNNER_TEMP/cii-ui-baseline" | tee tab-performance.json
       - uses: actions/upload-artifact@v4
         with:

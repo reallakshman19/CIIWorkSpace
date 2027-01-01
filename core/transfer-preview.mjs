@@ -1,10 +1,11 @@
 // Read-only reviewed property proposals and a private, bounded new-copy
 // transaction. No general writer, IEL allocation, or engineering authority.
 import {inspectNativeProfile,shaText,parseSections,FAMILIES} from './native-profile.mjs';
+import {nativeIdentityIndex,mappedIdentityHold,mappedIdentityReason} from './native-identity.mjs';
 import {FIELD_INDEX,NATIVE_FIELD_BASIS} from './engineering-fields.mjs';
 import {hangerInventory} from './hanger-inventory.mjs';
-import {restraintIndex,reviewRestraints,restraintNodeCoexistenceAdmission} from './restraint-transfer-review.mjs';
-import {frictionCandidates,frictionNativeScope,frictionAxisReview,restraintLawCandidates,restraintLawAdmission} from './restraint-transfer-postimage.mjs';
+import {restraintIndex,reviewRestraints,restraintNodeCoexistenceAdmission,incomingRestraintReferences} from './restraint-transfer-review.mjs';
+import {frictionCandidates,frictionNativeScope,frictionAxisReview,restraintLawCandidates,restraintLawAdmission,restraintStiffnessTransitionHold,exactNativeRestraintToken} from './restraint-transfer-postimage.mjs';
 export const TRANSFER_PROPERTIES=Object.freeze([
  {id:'nodeName',scope:'node',label:'Node name'},
  {id:'nodeAttachments',scope:'node',label:'Node attachments · restraint transfer + raw fitting/hanger evidence'},
@@ -30,7 +31,7 @@ const stale='Untrusted or stale mapping receipt; regenerate current comparison';
 // are not a generic token-copy operation.
 const nativeScalarFields=new Set(['insulation_thickness','temperature1','temperature2','temperature3','pressure1','insulationDensity','fluidDensity']);
 const scalarCarry=new Set(['insulation_thickness','temperature1','temperature2','temperature3','pressure1']);
-const asciiUniform=t=>/^[\x09\x0A\x0D\x20-\x7E]*$/.test(t)&&!(/\r(?!\n)/.test(t))&&parseSections(t).lines.join(parseSections(t).eol)===t;
+export const asciiUniform=t=>/^[\x09\x0A\x0D\x20-\x7E]*$/.test(t)&&!(/\r(?!\n)/.test(t))&&parseSections(t).lines.join(parseSections(t).eol)===t;
 const nativeScalarStatus=s=>s==='VALUE'||s==='VALUE_ZERO_C_EXPLICIT';
 const sentinel=v=>Math.abs(v+1.0101)<1e-4;
 // Fixed-width lexical decimal admission: Number alone can erase a
@@ -101,7 +102,7 @@ export function reviewedNativeCandidates(preview){
  return (preview?.rows??[]).flatMap((r,i)=>r.nativeTransfer?.eligible?[{row:i,kind:r.nativeTransfer.kind,property:r.property,source:r.source,target:r.target,before:r.before.value,proposed:r.proposed.value}]:[]);
 }
 export function createWorkerTransferAuthority(){
- const trusted=new Map(),epochs=new Map([['A',0],['C',0],['RECONCILE',0]]),issued=new Map(),pending=new Map();
+ const overrideIssued=new WeakMap(),trusted=new Map(),epochs=new Map([['A',0],['C',0],['RECONCILE',0]]),issued=new Map(),pending=new Map();
  const epoch=method=>epochs.get(method);
  const invalidate=(method='ALL')=>{need(method==='ALL'||epochs.has(method),'Invalid mapping method');for(const k of method==='ALL'?['A','C','RECONCILE']:method==='RECONCILE'?['RECONCILE']:[method,'RECONCILE']){trusted.delete(k);issued.delete(k);pending.delete(k);epochs.set(k,epoch(k)+1)}};
  const assertCurrent=x=>{need(x&&trusted.get(x.method)===x&&epoch(x.method)===x.epoch,stale);return x};
@@ -139,7 +140,22 @@ export function createWorkerTransferAuthority(){
   need(receipt.receiptSha256===approval.digest,'Exact current issued transfer preview required');
   // The only native postimage entry point is this closure after a current
   // issuance and exact rebuilt digest have been checked, never a client receipt.
-  const output=combined?await buildCombinedPostimage(textA,textB,receipt,selection):await buildFrictionPostimage(textA,textB,receipt,selection);
+  let output;
+  if(combined&&selection?.overrideSelections!==undefined){
+   const fingerprint=JSON.stringify([selection.overrideSelections,selection.commonGlobalAxesReviewed===true]);
+   if(selection.overridePhase==='preview'){
+    const id=crypto.randomUUID(),entry={id,fingerprint};overrideIssued.set(approval,entry);
+    const computed=await buildEngineeringOverrideCopy(textA,textB,receipt,{...selection,overrideAcknowledged:true});
+    assertPreviewCurrent(approval);need(overrideIssued.get(approval)===entry,'Stale engineering override plan');
+    entry.postSha256=computed.postSha256;
+    // No CII bytes nor fixed postimage records before explicit approval.
+    output={schema:'cii-engineering-override-plan-v1',status:'PREVIEW_ONLY',overridePlanId:id,previewSha:receipt.receiptSha256,postSha256:computed.postSha256,wallChanges:computed.wallChanges.map(({kind,element,before,after})=>({kind,element,before,after})),slotChanges:computed.slotChanges.map(({id,action,node,ownerElement,slot})=>({id,action,node,ownerElement,slot})),restraintCustody:computed.restraintUndo?{control:{oldCount:computed.restraintUndo.control.oldCount,newCount:computed.restraintUndo.control.newCount},pointerEdits:computed.restraintUndo.pointerEdits.map(({element,oldPointer,newPointer})=>({element,oldPointer,newPointer})),opaquePreservation:computed.restraintUndo.opaquePreservation}:null,warning:'Engineering validation not performed. Explicit approval required before native copy.'};
+   }else{
+    const entry=overrideIssued.get(approval);need(entry?.postSha256&&selection.overridePlanId===entry.id&&entry.fingerprint===fingerprint,'Current exact engineering override plan required');
+    output=await buildEngineeringOverrideCopy(textA,textB,receipt,selection);
+    assertPreviewCurrent(approval);need(overrideIssued.get(approval)===entry&&output.postSha256===entry.postSha256,'Stale or changed engineering override plan');
+   }
+  }else output=combined?await buildCombinedPostimage(textA,textB,receipt,selection):await buildFrictionPostimage(textA,textB,receipt,selection);
   assertPreviewCurrent(approval);
   return {receipt:output,token,approval};
  }
@@ -219,6 +235,7 @@ async function buildPreview(textA,textB,{sourceSha,targetSha,mappingReceipt,conf
  need(pairs.length*nodesSelected.length+members.length*memberSelected.length<=100000,'Proposal row budget exceeded; select fewer properties or mappings');
  await authorize();const mappingHold=transferMappingHold(mappingReceipt);need(!mappingHold,mappingHold);
  const ea=new Map(a.elements.map(x=>[x.index,x])),eb=new Map(b.elements.map(x=>[x.index,x])),oa=ownersBy(a),ob=ownersBy(b),forward=direction==='A_TO_B',rows=[],warnings=[],wa=nativeWitnessIndex(a,textA,memberSelected),wb=nativeWitnessIndex(b,textB,memberSelected);
+ const identitiesA=nativeIdentityIndex(a,parseSections(textA)),identitiesB=nativeIdentityIndex(b,parseSections(textB)),sourceIdentity=forward?identitiesA:identitiesB,targetIdentity=forward?identitiesB:identitiesA;
  const wantsRestraints=nodesSelected.some(id=>id==='nodeRestraints'||id==='nodeAttachments');
  const nativeCopyScope=wantsRestraints?frictionNativeScope(a,b,textA,textB):null;
  let restraints=null,restraintWarning=null;if(wantsRestraints)try{restraints={a:restraintIndex(a),b:restraintIndex(b)}}catch(e){restraintWarning=e.message;}
@@ -234,7 +251,7 @@ async function buildPreview(textA,textB,{sourceSha,targetSha,mappingReceipt,conf
   else if(id==='nodeRestraints'&&!restraints){rows.push({kind:'NODE_RESTRAINT_REVIEW',property:id,source,target,before:{value:null},proposed:{value:null},status:'UNASSESSED',warnings:['Native restraint decode unavailable: '+restraintWarning],writeAuthority:'NONE'});}
   else if(id==='nodeRestraints'){
    const r=reviewRestraints({sourceModel:forward?a:b,targetModel:forward?b:a,sourceIndex:forward?restraints.a:restraints.b,targetIndex:forward?restraints.b:restraints.a,sourceNode:src.id,targetNode:tgt.id,frameStatus:mappingReceipt.transform?.status??'UNQUALIFIED'});
-   const axis=frictionAxisReview(mappingReceipt,p,x,y);
+   const axis=mappedIdentityHold(sourceIdentity,targetIdentity,source,target)?{eligible:false,reason:mappedIdentityReason(sourceIdentity,targetIdentity,source,target)}:frictionAxisReview(mappingReceipt,p,x,y);
    r.proposed.nativeCopy={eligible:nativeCopyScope.eligible&&axis.eligible,scope:nativeCopyScope,axis};
    if(!nativeCopyScope.eligible)r.warnings.push('Native restraint review copy HOLD: '+nativeCopyScope.reason);
    if(!axis.eligible)r.warnings.push('Native restraint review copy HOLD: '+axis.reason);
@@ -246,7 +263,7 @@ async function buildPreview(textA,textB,{sourceSha,targetSha,mappingReceipt,conf
    const row={kind:'NODE_RAW_EVIDENCE',property:id,source,target,before:{owners:targetOwners,hangerAuthority:to.hangerAuthority},proposed:{owners:sourceOwners,hangerAuthority:so.hangerAuthority},status:'UNASSESSED',warnings:[],basis:'Native raw owner records; no cross-file pointer meaning.',writeAuthority:'NONE'};
    if(restraints){
     const r=reviewRestraints({sourceModel:forward?a:b,targetModel:forward?b:a,sourceIndex:forward?restraints.a:restraints.b,targetIndex:forward?restraints.b:restraints.a,sourceNode:src.id,targetNode:tgt.id,frameStatus:mappingReceipt.transform?.status??'UNQUALIFIED'});
-    const axis=frictionAxisReview(mappingReceipt,p,x,y);
+    const axis=mappedIdentityHold(sourceIdentity,targetIdentity,source,target)?{eligible:false,reason:mappedIdentityReason(sourceIdentity,targetIdentity,source,target)}:frictionAxisReview(mappingReceipt,p,x,y);
     r.proposed.nativeCopy={eligible:nativeCopyScope.eligible&&axis.eligible,scope:nativeCopyScope,axis};
     const changes=r.proposed.actions.filter(a=>a.status==='CONDITIONAL_EXISTING_SLOT_CHANGE'),qualified=changes.filter(a=>!restraintLawAdmission(a.source,a.target,a.changedFields)&&r.proposed.nativeCopy.eligible&&(a.changedFields.every(f=>f==='friction')||nativeCopyScope.lawUnits)),held=r.proposed.actions.filter(a=>a.status.startsWith('HOLD')).length+changes.length-qualified.length;
     const other=sourceOwners.filter(o=>!['RESTRANT','NODENAME'].includes(o.family));
@@ -278,11 +295,12 @@ async function buildPreview(textA,textB,{sourceSha,targetSha,mappingReceipt,conf
  const transferScope={ascii,scalar:ascii&&a.profile==='V14'&&b.profile==='V14'&&same(a.units,b.units)};
  const oldNames=new Map();for(const n of target.nodes)if(n.nodeName){if(!oldNames.has(n.nodeName))oldNames.set(n.nodeName,[]);oldNames.get(n.nodeName).push(n.id);}
  for(const r of rows)if(r.property!=='nodeRestraints'){
-  r.nativeTransfer=candidateMeta(r,source,target,transferScope,oldNames);
+  r.nativeTransfer=mappedIdentityHold(sourceIdentity,targetIdentity,r.source,r.target)?unavailable(mappedIdentityReason(sourceIdentity,targetIdentity,r.source,r.target)):candidateMeta(r,source,target,transferScope,oldNames);
   if(temperatureProperty(r.property)&&r.nativeTransfer.eligible)r.warnings.push('Absolute lower bound checked in native units; material/catalogue and upper operating range UNASSESSED. Review copy only.');
  }
  const recordHashes=new Map();for(const row of rows)for(const side of ['before','proposed']){const q=row[side],records=[...(q?.aliases??[]),...(q?.fieldWitness?[q.fieldWitness]:[]),...(q?.fieldWitness?.carryForward?.origin?[q.fieldWitness.carryForward.origin]:[])];for(const w of records){if(typeof w.record!=='string')continue;if(!recordHashes.has(w.record))recordHashes.set(w.record,await shaText(w.record));w.recordSha256=recordHashes.get(w.record);}}
- const receipt={schema:'cii-reviewed-transfer-preview-v1',status:'READ_ONLY_PROPOSAL_LEDGER',previewIssueId,sourceSha:aHash,targetSha:bHash,direction,fromSha:forward?aHash:bHash,toSha:forward?bHash:aHash,sourceProfile:forward?a.profile:b.profile,targetProfile:forward?b.profile:a.profile,mappingMethod:mappingReceipt.method,nativeCopyScope,mappingReceiptSha:await shaText(JSON.stringify(mappingReceipt)),confirmedPairs:pairs,confirmedMembers:members,memberCandidates:possible,properties,reviewAuthority,warnings,rows,counts:{pairs:pairs.length,members:members.length,rows:rows.length,byStatus:Object.fromEntries([...new Set(rows.map(q=>q.status))].map(s=>[s,rows.filter(q=>q.status===s).length]))},write_authority:'NONE',sourceUnchanged:true,targetUnchanged:true};
+ const engineeringOverrides=engineeringOverrideCandidates(rows,source,target,textA,textB,mappingReceipt,forward,pairs,restraints,sourceIdentity,targetIdentity);
+ const receipt={engineeringOverrides,schema:'cii-reviewed-transfer-preview-v1',status:'READ_ONLY_PROPOSAL_LEDGER',previewIssueId,sourceSha:aHash,targetSha:bHash,direction,fromSha:forward?aHash:bHash,toSha:forward?bHash:aHash,sourceProfile:forward?a.profile:b.profile,targetProfile:forward?b.profile:a.profile,mappingMethod:mappingReceipt.method,nativeCopyScope,mappingReceiptSha:await shaText(JSON.stringify(mappingReceipt)),confirmedPairs:pairs,confirmedMembers:members,memberCandidates:possible,properties,reviewAuthority,warnings,rows,counts:{pairs:pairs.length,members:members.length,rows:rows.length,byStatus:Object.fromEntries([...new Set(rows.map(q=>q.status))].map(s=>[s,rows.filter(q=>q.status===s).length]))},write_authority:'NONE',sourceUnchanged:true,targetUnchanged:true};
  const receiptSha256=await shaText(JSON.stringify(receipt));await authorize();return {...receipt,receiptSha256};
 }
 
@@ -306,8 +324,10 @@ async function buildCombinedPostimage(a,b,preview,{previewSha,selectedRows=[],se
  }
  if(members.length){
   const S=inspectNativeProfile(source),T=inspectNativeProfile(output),p=parseSections(output),q=parseSections(source),edits=[];
+  const si=nativeIdentityIndex(S,q),ti=nativeIdentityIndex(T,p);
   need(S.ok&&T.ok&&S.geometryOk&&T.geometryOk&&S.profile==='V14'&&T.profile==='V14'&&same(S.units,T.units)&&asciiUniform(source)&&asciiUniform(output),'Native member dialect/units/encoding not qualified');
   for(const r of members){
+   need(!mappedIdentityHold(si,ti,r.source,r.target),mappedIdentityReason(si,ti,r.source,r.target));
    const i=FIELD_INDEX[r.property],x=S.elements[r.source.element],y=T.elements[r.target.element],w=r.proposed.fieldWitness,z=r.before.fieldWitness;
    need(nativeScalarFields.has(r.property)&&nativeScalarStatus(x?.engineeringProperties[r.property]?.status)&&nativeScalarStatus(y?.engineeringProperties[r.property]?.status),'Explicit native operating property required');
    need(!T.elements[y.index+1]||!sentinel(T.elements[y.index+1].rawFields[i]),'Downstream native carry-forward dependency HOLD');
@@ -330,6 +350,8 @@ async function buildCombinedPostimage(a,b,preview,{previewSha,selectedRows=[],se
   const {loadNameSource,generateNodal,validateNodal}=await import('../ports/names/core.mjs');
   need(asciiUniform(source)&&asciiUniform(output),'Name transfer native encoding/line ending HOLD');
   const before=inspectNativeProfile(output),target=await loadNameSource(new TextEncoder().encode(output));
+  const si=nativeIdentityIndex(inspectNativeProfile(source),parseSections(source)),ti=nativeIdentityIndex(before,parseSections(output));
+  for(const r of names)need(!mappedIdentityHold(si,ti,r.source,r.target),mappedIdentityReason(si,ti,r.source,r.target));
   const rows=names.map((r,i)=>({id:'transfer-name-'+i,findInfo:r.before.value??'',findNode:r.target.node,replaceName:r.proposed.value}));
   const plan=await generateNodal(target,rows);
   const held=plan.records.filter(r=>r.status!=='READY'||r.infoMismatch);need(!held.length,'Native name writer HOLD: '+held.slice(0,8).map(r=>r.node+' '+(r.infoMismatch?'old name mismatch':r.reason)).join('; '));
@@ -400,6 +422,7 @@ async function buildFrictionPostimage(a,b,preview,{previewSha,selectedPairs,comm
  const S=inspectNativeProfile(source),T=inspectNativeProfile(target);
  const scope=frictionNativeScope(S,T,source,target);need(scope.eligible,scope.reason);
  const section=parseSections(target);
+ const sourceIdentity=nativeIdentityIndex(S,parseSections(source)),targetIdentity=nativeIdentityIndex(T,section);
  const si=restraintIndex(S),ti=restraintIndex(T),candidates=new Map(restraintLawCandidates(preview).map(x=>[key(x.sourceNode,x.targetNode),x]));
  const usedSource=new Set(),usedTarget=new Set(),changes=[],offsets=new Map();let cursor=0;
  const header=section.headers.get('RESTRANT');need(Number.isInteger(header),'Missing restraint section');
@@ -407,6 +430,7 @@ async function buildFrictionPostimage(a,b,preview,{previewSha,selectedPairs,comm
  for(const p of selectedPairs){
   need(typeof p?.sourceNode==='string'&&typeof p?.targetNode==='string'&&p.confirmed===true&&!usedSource.has(p.sourceNode)&&!usedTarget.has(p.targetNode),'Duplicate or unreviewed selection');
   const c=candidates.get(key(p.sourceNode,p.targetNode));need(c,'Selection outside qualified existing restraint scope (native profile, signed-axis or mapping HOLD)');
+  need(!mappedIdentityHold(sourceIdentity,targetIdentity,{node:p.sourceNode},{node:p.targetNode}),mappedIdentityReason(sourceIdentity,targetIdentity,{node:p.sourceNode},{node:p.targetNode}));
   const fields=p.fields??['friction'];need(Array.isArray(fields)&&same(fields,c.fields.map(f=>f.property)),'Explicit reviewed restraint law fields must exactly match the current candidate');
   const sourceSlots=si.get(c.sourceNode)??[],targetSlots=ti.get(c.targetNode)??[],coexistence=restraintNodeCoexistenceAdmission(si,ti,c.sourceNode,c.targetNode);need(!coexistence,coexistence);
   const s=sourceSlots.filter(x=>x.type===14),t=targetSlots.filter(x=>x.type===14);
@@ -435,5 +459,279 @@ async function buildFrictionPostimage(a,b,preview,{previewSha,selectedPairs,comm
  need(matched===changes.length,'Missing native postimage witness');
  let restored='',prev=0;for(const x of changes){restored+=output.slice(prev,x.byteOffset)+x.oldToken;prev=x.byteOffset+13;}restored+=output.slice(prev);need(restored===target,'Undo not byte-exact');
  const receipt={schema:'cii-friction-transfer-review-copy-v1',status:'REVIEW_COPY_ONLY',write_authority:'NEW_COPY_ONLY_NOT_ENGINEERING_RELEASE',sourceSha:preview.fromSha,targetSha:preview.toSha,previewSha,mappingReceiptSha:preview.mappingReceiptSha,previewIssueId:preview.previewIssueId,direction:preview.direction,changes,suppressed:restraintLawCandidates(preview).length-selectedPairs.length,postSha256:await shaText(output),undoSha256:await shaText(restored),originalUnchanged:true,output_text:output};
+ return {...receipt,receiptSha256:await shaText(JSON.stringify(receipt))};
+}
+
+// Separate opt-in engineering review authority. Existing writers and their
+// frozen admission predicates are unchanged. Candidate IDs are rebuilt from
+// native bytes inside the same worker-issued preview transaction.
+const ovId=(...v)=>JSON.stringify(v);
+const copyToken=(s,i,t)=>s.slice(0,2+13*i)+t+s.slice(15+13*i);
+// Preserve established ordinary decimal output; otherwise use an exact
+// source spelling or shortest scientific decimal with the same decimal key.
+const ovToken=(n,witness=String(n))=>{
+ const key=decimalKey(witness);
+ for(const form of [String(n),String(witness).trim(),n.toExponential().replace('e+','E').replace('e','E')]){
+  const t=form.padStart(13,' ');
+  if(t.length===13&&rawNumeric(t)===n&&decimalKey(t)===key&&!sentinel(n))return t;
+ }
+ throw Error('Value not exactly representable in a native 13-character field');
+};
+// Exact decimal section authority, independently resolved in native row
+// order. An invalid origin or near-sentinel is propagated, never rounded
+// into a new valid origin. These fields have already verified mm units.
+function ovSectionIndex(model,parsed){
+ const rows=parsed.sections.get('ELEMENTS')??[],carry=[null,null,null];
+ return model.elements.map(e=>[5,6,8].map((idx,j)=>{
+  const row=rows[e.index*15+Math.floor(idx/6)],start=2+13*(idx%6),raw=row?.slice(start,start+13)??'',n=rawNumeric(raw);
+  if(sentinel(e.rawFields[idx])){
+   if(raw.length!==13||decimalKey(raw)!==decimalKey('-1.0101'))carry[j]=null;
+  }else carry[j]=raw.length===13&&Number.isFinite(n)&&n===e.rawFields[idx]?{raw,n,origin:e.index}:null;
+  return carry[j];
+ }));
+}
+function ovDecimalCompare(a,b,mult=1){
+ const coeff=t=>{const [c,p]=decimalKey(t).split('e');return [BigInt(c),Number(p??0)]};
+ const [x,p]=coeff(a),[y,q]=coeff(b),m=Math.min(p,q);
+ // Native fixed-width tokens that pass rawNumeric are normal finite doubles.
+ const l=BigInt(mult)*x*10n**BigInt(p-m),r=y*10n**BigInt(q-m);
+ return l<r?-1:l>r?1:0;
+}
+function ovWallDomain(fields,raw){
+ if(!fields?.every(Boolean)||!Number.isFinite(rawNumeric(raw)))return false;
+ const [od,,cor]=fields;
+ return ovDecimalCompare(raw,'0')>0&&ovDecimalCompare(cor.raw,'0')>=0&&ovDecimalCompare(cor.raw,raw)<0&&ovDecimalCompare(raw,od.raw,2)<0;
+}
+const ovSectionValid=(e,f)=>!!e&&f?.every(Boolean)&&f[0].n===e.od&&f[1].n===e.wall&&f[2].n===e.engineeringProperties.corrosion_allowance.value&&ovWallDomain(f,f[1].raw);
+const ovScope=(s,t,a,b)=>s.profile===t.profile&&['V11','V14'].includes(s.profile)&&same(s.units,t.units)&&s.izup===t.izup&&asciiUniform(a)&&asciiUniform(b);
+const ovNativeNumber=(t,n)=>exactNativeRestraintToken(t,n);
+const ovEmptyText=t=>typeof t==='string'&&/^ {7} *0 *$/.test(t);
+const ovLaw=r=>r&&r.physical&&r.incidentOwner&&r.ownerElements.length===1&&r.cnode===null&&r.rawRows.length===4&&r.rawRows[0].slice(0,2).trim()===''&&r.rawRows[0].slice(80).trim()===''&&r.rawRows[1].slice(0,2).trim()===''&&r.rawRows[1].slice(41).trim()===''&&r.rawRows.slice(2).every(ovEmptyText)&&r.rawFields.every((x,i)=>ovNativeNumber(x,[Number(r.node),r.type,r.stiffness,r.gap,r.friction,0][i]))&&r.cos.every((v,i)=>ovNativeNumber(r.rawRows[1].slice(2+13*i,15+13*i),v))&&r.stiffness>=0&&r.gap>=0&&r.friction>=0&&(r.type===14&&same(r.cos,[0,1,0])||r.type===8&&r.friction===0&&[[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]].some(v=>same(v,r.cos)));
+const ovSlotKey=r=>ovId(r.type,r.cos);
+const ovTerms=r=>[r.stiffness,r.gap,r.friction];
+const ovLawText=r=>r?'Type '+r.type+' ('+r.cos.join(',')+') · k '+r.stiffness+' · gap '+r.gap+' · μ '+r.friction:'—';
+const ovValidBlock=(rows)=>rows.length===24;
+// The only approved exact inactive templates are the byte patterns observed
+// in the sealed native V11/V14 fixtures. A zero primary node is not evidence
+// that the other numeric/text fields or direction rows are blank.
+const ovTemplates={
+ V11:[
+ ['       0.000000     0.000000 1.751270E+12     0.000000     0.000000     0.000000','       0.000000     0.000000     0.000000',('           0'+' '.repeat(101)),('           0'+' '.repeat(101))],
+ ['       0.000000     0.000000     0.000000     0.000000     0.000000     0.000000','       0.000000     0.000000     0.000000','           0 ','           0 ']
+ ],
+ V14:[['   0.000000E+00 0.000000E+00 0.000000E+00 0.000000E+00 0.000000E+00 0.000000E+00','   0.000000E+00 0.000000E+00 0.000000E+00','           0 ','           0 ']]
+};
+const ovSlotInactive=(rows,profile)=>rows?.length===4&&ovTemplates[profile]?.some(t=>t.every((r,i)=>r===rows[i]))===true;
+const ovSlots=rows=>Array.from({length:6},(_,i)=>rows.slice(i*4,i*4+4));
+const ovPrimary=rows=>rawNumeric(rows[0]?.slice(2,15)??'');
+const ovOpaque=(rows,profile)=>!ovSlotInactive(rows,profile)&&!(Number.isSafeInteger(ovPrimary(rows))&&ovPrimary(rows)>0);
+function ovBlockIndex(model,aux){
+ const blocks=Array.from({length:model.counts[9]},(_,i)=>({old:i+1,rows:aux.slice(i*24,i*24+24),owners:[]}));
+ for(const o of model.owners)if(o.family==='RESTRANT')blocks[o.pointer-1]?.owners.push(o.element);
+ const byOwner=new Map(),byPointer=new Map();
+ for(const x of blocks){byPointer.set(x.old,x);for(const e of x.owners)byOwner.set(e,x)}
+ return {blocks,byOwner,byPointer};
+}
+function ovAdditionSite(incident,byOwner,dst,profile){
+ const local=[...new Set(incident.map(e=>byOwner.get(e)).filter(Boolean))];
+ const unique=local.filter(x=>x.owners.length===1&&ovValidBlock(x.rows));
+ const active=unique.filter(x=>ovSlots(x.rows).some(r=>ovPrimary(r)===Number(dst)));
+ const empty=unique.filter(x=>ovSlots(x.rows).every(r=>ovSlotInactive(r,profile)));
+ // Prefer existing owner, then unique exact-empty block; never rebind an
+ // ambiguous existing owner (including another endpoint on the incident IEL).
+ if(active.length>1)return null;
+ for(const candidates of [active,empty]){
+  if(candidates.length>1)return null;
+  if(candidates.length!==1)continue;
+  const block=candidates[0],slot=ovSlots(block.rows).findIndex(r=>ovSlotInactive(r,profile));
+  if(slot>=0)return {block,at:slot*4};
+ }
+ if(local.some(x=>x.owners.length!==1))return null;
+ // New block only on a previously unowned IEL; stable native row ordering.
+ const owner=incident.find(i=>!byOwner.has(i));
+ return owner===undefined?null:{owner};
+}
+function ovFullFrame(mapping,pair,a,b){
+ const y=frictionAxisReview(mapping,pair,a,b);if(!y.eligible)return false;
+ const identity=r=>!r||Array.isArray(r.rotation)&&r.rotation.length===3&&r.rotation.every((v,i)=>Array.isArray(v)&&v.length===3&&v.every((x,j)=>Number.isFinite(x)&&Math.abs(x-(i===j?1:0))<=Math.sin(0.01*Math.PI/180)));
+ const applies=r=>r?.sourceComponent===a.component&&r?.targetComponent===b.component;
+ const ra=r=>(r?.registrations??(r?[r]:[])).filter(applies).every(identity);
+ if(mapping.method==='C')return identity(mapping.transform);
+ if(mapping.method==='A')return ra(mapping.registration);
+ return ra(mapping.frictionRegistrationEvidence?.A)&&identity(mapping.frictionRegistrationEvidence?.C?.transform);
+}
+function engineeringOverrideCandidates(rows,source,target,a,b,mapping,forward,pairs,restraints,sourceIdentity,targetIdentity){
+ if(!rows.some(r=>r.property==='wall_thickness'||r.property==='nodeAttachments'||r.property==='nodeRestraints')||!ovScope(source,target,a,b))return [];
+ const result=[],seen=new Set(),sNodes=new Map(source.nodes.map(n=>[n.id,n])),tNodes=new Map(target.nodes.map(n=>[n.id,n]));
+ const pairBy=new Map(pairs.map(p=>[forward?p.nodeA:p.nodeB,p]));
+ const sIx=forward?restraints?.a:restraints?.b,tIx=forward?restraints?.b:restraints?.a;
+ const sourceText=forward?a:b,targetText=forward?b:a;
+ const sp=parseSections(sourceText),tp=parseSections(targetText),sourceAux=sIx?(sp.sections.get('RESTRANT')??[]):[],targetAux=tIx?(tp.sections.get('RESTRANT')??[]):[];
+ const sourceSections=ovSectionIndex(source,sp),targetSections=ovSectionIndex(target,tp),targetBlocks=tIx?ovBlockIndex(target,targetAux):null;
+ const canBlank=aux=>{for(let i=0;i+3<aux.length;i+=4)if(ovSlotInactive(aux.slice(i,i+4),target.profile))return true;return false};
+ const blankAvailable=canBlank(targetAux)||canBlank(sourceAux);
+ for(let i=0;i<rows.length;i++){
+  const r=rows[i];
+  if(mappedIdentityHold(sourceIdentity,targetIdentity,r.source,r.target)){const reason=mappedIdentityReason(sourceIdentity,targetIdentity,r.source,r.target);r.warnings.push((reason.includes('COORDS')||reason.includes('ELEMENTS'))?'Override HOLD: '+reason:'Override HOLD: exact native decimal endpoint or coordinate identity unavailable.');continue;}
+  if(r.property==='wall_thickness'){
+   const x=source.elements[r.source.element],y=target.elements[r.target.element],v=r.proposed.value,w=r.before.value;
+   const xf=sourceSections[x?.index],yf=targetSections[y?.index];
+   if(!ovSectionValid(x,xf)||!ovSectionValid(y,yf)||!['VALUE','CARRY_FORWARD'].includes(r.before.status)||!['VALUE','CARRY_FORWARD'].includes(r.proposed.status)||!ovWallDomain(yf,xf[1].raw)||x.pointers[12]||y.pointers[12]){r.warnings.push('Override HOLD: exact native OD/wall/corrosion or reducer authority unavailable. Retain original.');continue;}
+   const sw=r.proposed.fieldWitness?.carryForward?.origin??r.proposed.fieldWitness;
+   if(!sw||rawNumeric(sw.raw)!==v)continue;
+   try{ovToken(v,xf[1].raw);}catch{r.warnings.push('Override HOLD: native wall token not exactly representable.');continue;}
+   result.push({id:ovId('wall',r.target.element),row:i,kind:'wall',source:r.source,target:r.target,before:w,proposed:v,actions:v===w?['custom']:['source','custom'],confidence:!protectedOwner(x)&&!protectedOwner(y)&&x.od===y.od&&Number.isSafeInteger(x.resolvedProperties.materialId)&&x.resolvedProperties.materialId>0&&x.resolvedProperties.materialId===y.resolvedProperties.materialId&&Math.abs(Math.hypot(...x.delta)-Math.hypot(...y.delta))<=1&&r.before.status==='VALUE'&&r.proposed.status==='VALUE'&&!(target.elements[y.index+1]&&sentinel(target.elements[y.index+1].rawFields[6]))?'HIGH':'REVIEW',warning:'Section change; fitting/catalogue and stress validation not performed'});
+  } else if(['nodeAttachments','nodeRestraints'].includes(r.property)&&sIx&&tIx&&source.izup===0){
+   const src=r.source.node,dst=r.target.node,p=pairBy.get(src),sn=sNodes.get(src),tn=tNodes.get(dst);
+   if(seen.has(dst)||!p||!sn||!tn||!ovFullFrame(mapping,p,forward?sn:tn,forward?tn:sn))continue;
+   seen.add(dst);
+   const ss=sIx.get(src)??[],tt=tIx.get(dst)??[];
+   if(incomingRestraintReferences(sIx,src).length||incomingRestraintReferences(tIx,dst).length){r.warnings.push('Override HOLD: incoming or unresolved opaque CNODE association requires separate coupling review.');continue;}
+   if([...ss,...tt].some(x=>!ovLaw(x))||new Set(ss.map(ovSlotKey)).size!==ss.length||new Set(tt.map(ovSlotKey)).size!==tt.length||ss.filter(x=>x.type===14).length>1||tt.filter(x=>x.type===14).length>1||ss.filter(x=>x.type===8).length>1||tt.filter(x=>x.type===8).length>1)continue;
+   // Only the observed SI(mm) factor records are admitted for raw restraint laws. Dialect V11 is checked against the same exact unit factor evidence.
+   const lawScope=frictionNativeScope({...source,profile:'V14'},{...target,profile:'V14'},sourceText,targetText);
+   const v11LawUnits=source.profile==='V11'&&same(source.units.slice(0,4).map(x=>x.trim()),[
+    '25.4000      4.44822     0.453592     0.112985     0.112985      6.89476',
+    '0.555556     -17.7778      6.89476      6.89476 2.768000E-02 2.768000E-02',
+    '2.768000E-02      1.75127     0.112985      1.75127      1.00000      6.89476',
+    '2.540000E-02      25.4000      25.4000      25.4000'])&&source.units[4]?.trim()==='SI (mm)'&&source.units[19]?.trim()==='N./cm.'&&source.engineeringUnits.length.verified;
+   if(!lawScope.eligible||!(lawScope.lawUnits||v11LawUnits))continue;
+   for(const s of ss){
+    const old=tt.find(t=>ovSlotKey(t)===ovSlotKey(s));
+    if(old&&same(ovTerms(old),ovTerms(s)))continue;
+    // No conflicting signed guide/rest duplicate; no rigid-to-finite implicit swap.
+    if(!old&&tt.some(t=>t.type===s.type))continue;
+    if(old&&restraintStiffnessTransitionHold(s,old)){r.warnings.push('Override HOLD: zero/rigid/default stiffness transition requires separate law authority.');continue;}
+    if(!old&&(!tp.headers.has('RESTRANT')||!blankAvailable||!ovAdditionSite(tn.incident,targetBlocks.byOwner,dst,target.profile))){r.warnings.push('Override HOLD: no unambiguous incident restraint owner or exact blank slot capacity.');continue;}
+    const action=old?'replace':'add';
+    result.push({id:ovId('slot',dst,s.pointer,s.slot,action),row:i,kind:'restraint',source:r.source,target:r.target,sourceSlot:s,targetSlot:old??null,before:ovLawText(old),proposed:ovLawText(s),actions:[action],confidence:'REVIEW',warning:'Explicit restraint '+action+'; common signed axes and engineering effect require review'});
+   }
+   for(const t of tt.filter(t=>!ss.some(s=>ovSlotKey(s)===ovSlotKey(t)))){
+    const block=targetBlocks.byPointer.get(t.pointer);
+    if(!blankAvailable||!block||block.owners.length!==1||ovSlots(block.rows).some(r=>ovOpaque(r,target.profile))){r.warnings.push('Override HOLD: deletion could affect unselected opaque native slot or ambiguous ownership.');continue;}
+    result.push({id:ovId('slot',dst,t.pointer,t.slot,'delete'),row:i,kind:'restraint',source:r.source,target:r.target,targetSlot:t,before:ovLawText(t),proposed:'Remove selected slot',actions:['delete'],confidence:'REVIEW',warning:'Explicit deletion only; never selected by bulk approval'});}
+  }
+ }
+ return result;
+}
+// This postimage builder is private to the authenticated worker. All request
+// IDs are checked against the exact current rebuilt receipt, not caller records.
+async function buildEngineeringOverrideCopy(a,b,preview,request){
+ const {previewSha,overrideSelections,overrideAcknowledged,commonGlobalAxesReviewed}=request;
+ need(previewSha===preview.receiptSha256&&overrideAcknowledged===true,'Explicit current engineering override approval required');
+ need(!(request.selectedRows?.length||request.selectedPairs?.length),'Engineering override review is a separate explicit transaction; do not combine legacy selections');
+ need(Array.isArray(overrideSelections)&&overrideSelections.length>0&&overrideSelections.length<=60000,'Select explicit engineering overrides');
+ const original=preview.direction==='A_TO_B'?b:a,source=preview.direction==='A_TO_B'?a:b;
+ need(await shaText(original)===preview.toSha&&await shaText(source)===preview.fromSha,'Stale override revisions');
+ const T=inspectNativeProfile(original),S=inspectNativeProfile(source),p=parseSections(original),sp=parseSections(source);
+ need(ovScope(S,T,source,original)&&S.geometryOk&&T.geometryOk,'Engineering override native profile or unit custody HOLD');
+ const sourceSections=ovSectionIndex(S,sp),targetSections=ovSectionIndex(T,p),sourceIdentity=nativeIdentityIndex(S,sp),targetIdentity=nativeIdentityIndex(T,p);
+ const si=overrideSelections.some(v=>v?.action!=='source'&&v?.action!=='custom')?restraintIndex(S):null,ti=si?restraintIndex(T):null;
+ const lookup=new Map((preview.engineeringOverrides??[]).map(c=>[c.id,c])),unique=new Set(),edits=[],slots=[],walls=new Map();
+ for(const v of overrideSelections){
+  const c=lookup.get(v?.id);need(c&&!unique.has(v.id)&&c.actions.includes(v.action),'Unqualified or duplicate engineering override selection');unique.add(v.id);
+  need(!mappedIdentityHold(sourceIdentity,targetIdentity,c.source,c.target),mappedIdentityReason(sourceIdentity,targetIdentity,c.source,c.target));
+  if(c.kind==='wall'){
+   need(!walls.has(c.target.element),'Duplicate target wall selection');
+   const n=v.action==='source'?c.proposed:Number(v.value);
+   need(v.action==='source'||typeof v.value==='string'&&v.value.trim()!==''&&rawNumeric(v.value)===n,'Custom wall must be an exact finite native decimal');
+   const e=T.elements[c.target.element],x=S.elements[c.source.element],xf=sourceSections[x.index],yf=targetSections[e.index],token=v.action==='source'?xf?.[1]?.raw:v.value;
+   need(ovSectionValid(x,xf)&&ovSectionValid(e,yf)&&ovWallDomain(yf,token)&&rawNumeric(token)===n,'Exact OD/wall/corrosion authority HOLD: wall must exceed corrosion allowance and be less than half of OD');
+   walls.set(e.index,{value:n,token:ovToken(n,token),id:c.id,action:v.action,original:e.wall});
+  }else{need(commonGlobalAxesReviewed===true,'Explicit common signed global axes approval required');need(!incomingRestraintReferences(si,c.source.node).length&&!incomingRestraintReferences(ti,c.target.node).length,'Incoming or unresolved opaque CNODE association HOLD');slots.push({c,action:v.action});}
+ }
+ // Preserve every unselected effective wall value. Materialize a downstream
+ // inherited token only when needed to restore the original effective value.
+ let carried=null;const expectedWall=T.elements.map(e=>walls.get(e.index)?.value??e.wall),eAt=p.headers.get('ELEMENTS')+1;
+ if(walls.size)for(const e of T.elements){
+  const row=eAt+15*e.index+1,old=p.lines[row],raw=old.slice(2,15),desired=expectedWall[e.index],selected=walls.get(e.index),oldRaw=rawNumeric(raw);
+  let token=raw;
+  if(selected)token=selected.token;
+  else if(sentinel(oldRaw)&&carried!==desired){need(targetSections[e.index]?.[1]?.n===desired&&Number.isFinite(desired)&&desired>0,'Unresolved inherited wall dependency');token=ovToken(desired,targetSections[e.index][1].raw);}
+  if(token!==raw){p.lines[row]=copyToken(old,0,token);edits.push({kind:selected?'wall':'preserve-inherited-wall',element:e.index,before:e.wall,after:desired,line:row+1,oldLine:old,newLine:p.lines[row]});}
+  carried=sentinel(rawNumeric(token))?carried:rawNumeric(token);
+ }
+ const aux=p.sections.get('RESTRANT')??[],sAux=sp.sections.get('RESTRANT')??[];
+ const {blocks,byOwner:blockByOwner,byPointer:byOld}=ovBlockIndex(T,aux);
+ const expectedSlots=new Map();
+ if(ti)for(const [node,arr] of ti)expectedSlots.set(node,arr.map(r=>({rows:r.rawRows,owner:r.ownerElements.map(o=>o.element)})));
+ let blank=null;for(const list of [aux,sAux])for(let i=0;i+3<list.length&&!blank;i+=4)if(ovSlotInactive(list.slice(i,i+4),T.profile))blank=list.slice(i,i+4);
+ const nodeMap=new Map(T.nodes.map(n=>[n.id,n])),slotChanges=[];
+ const touchedSlots=new Set(),touchedBlocks=new Set(),originalBlocks=new Map(blocks.map(x=>[x,x.rows.slice()]));
+ for(const {c,action} of slots){
+  const dst=c.target.node,old=c.targetSlot,s=c.sourceSlot,arr=expectedSlots.get(dst)??[];
+  const owner=old?old.ownerElements[0].element:null;
+  let block,at,newRows;
+  if(old){
+   const k=ovId(old.pointer,old.slot);need(!touchedSlots.has(k),'Conflicting selected restraint operation');touchedSlots.add(k);
+   block=byOld.get(old.pointer);at=(old.slot-1)*4;need(block?.owners.length===1&&same(block.rows.slice(at,at+4),old.rawRows),'Stale target restraint slot');
+   if(action==='delete'){need(blank&&!ovSlots(block.rows).some(r=>ovOpaque(r,T.profile)),'Unselected opaque inactive native slot; deletion HOLD');newRows=blank.slice();}
+  }
+  if(action!=='delete'){
+   need(ovLaw(s)&&(!old||!restraintStiffnessTransitionHold(s,old)),'Unsupported source restraint law or zero/rigid/default stiffness transition');
+   newRows=s.rawRows.slice();newRows[0]=copyToken(newRows[0],0,ovToken(Number(dst)));
+   if(action==='add'){
+    need(blank,'No exact inactive slot template');
+    // Prefer a reviewed existing target-owned block and an actual inactive
+    // slot; otherwise allocate a fresh block on an unoccupied incident IEL.
+    const site=ovAdditionSite(nodeMap.get(dst).incident,blockByOwner,dst,T.profile);
+    need(site,'No unambiguous incident IEL owner or exact inactive slot for restraint addition');
+    if(site.block){block=site.block;at=site.at;}
+    else {block={old:null,rows:Array.from({length:6},()=>blank.slice()).flat(),owners:[site.owner]};blocks.push(block);blockByOwner.set(site.owner,block);at=0;}
+   }
+  }
+  need(block&&ovValidBlock(block.rows)&&newRows.length===4,'Invalid target restraint block');
+  const prior=block.rows.slice(at,at+4);touchedBlocks.add(block);block.rows.splice(at,4,...newRows);
+  if(old){const j=arr.findIndex(v=>same(v.rows,old.rawRows)&&same(v.owner,[owner]));need(j!==-1,'Target restraint ownership changed');arr.splice(j,1);}
+  if(action!=='delete')arr.push({rows:newRows,owner:block.owners.slice()});
+  expectedSlots.set(dst,arr);
+  slotChanges.push({id:c.id,action,node:dst,ownerElement:block.owners[0],oldPointer:block.old,slot:at/4+1,oldRows:prior,newRows});
+ }
+ let restraintUndo=null,expectedRestraintOwners=null;
+ if(slots.length){
+  // Compact completely emptied blocks. Other native active slots and
+  // reference identities remain byte-for-byte; remap IEL ordinals only.
+  const kept=blocks.filter(x=>!touchedBlocks.has(x)||!ovSlots(x.rows).every(r=>ovSlotInactive(r,T.profile)));
+  // Compare every unselected four-row record, including node-zero opaque
+  // data, to original bytes before ordinal remapping. Only known empty
+  // templates may disappear during compaction.
+  const keptSet=new Set(kept),changedSlots=new Set(slotChanges.filter(c=>c.oldPointer!==null).map(c=>ovId(c.oldPointer,c.slot)));
+  for(const [block,originalRows] of originalBlocks){
+   for(let j=0;j<6;j++){
+    if(changedSlots.has(ovId(block.old,j+1)))continue;
+    const prior=originalRows.slice(j*4,j*4+4);
+    need(same(prior,block.rows.slice(j*4,j*4+4)),'Unselected native slot bytes changed');
+    need(keptSet.has(block)||ovSlotInactive(prior,T.profile),'Unselected opaque native slot discarded');
+   }
+  }
+  const ownerToPointer=new Map();kept.forEach((x,i)=>x.owners.forEach(e=>{need(!ownerToPointer.has(e),'Ambiguous restraint owner');ownerToPointer.set(e,i+1)}));
+  expectedRestraintOwners=[...ownerToPointer].sort((a,b)=>a[0]-b[0]);
+  const ctl=p.headers.get('CONTROL')+2,oldCtl=p.lines[ctl],newCtl=copyToken(oldCtl,3,String(kept.length).padStart(13,' '));p.lines[ctl]=newCtl;
+  const pointerEdits=[];
+  for(const e of T.elements){
+   const old=e.pointers[3],fresh=ownerToPointer.get(e.index)??0;if(old===fresh)continue;
+   const rows=[9,12].map(i=>eAt+15*e.index+i),fits=rows.filter(i=>{try{return /^[\s\d]+$/.test(p.lines[i])&&Array.from({length:6},(_,k)=>Number(p.lines[i].slice(2+k*13,15+k*13))).every((x,k)=>x===e.pointers[k])}catch{return false}});
+   need(fits.length===1,'Ambiguous exact IEL pointer row');const line=fits[0],oldLine=p.lines[line],newLine=copyToken(oldLine,3,String(fresh).padStart(13,' '));p.lines[line]=newLine;pointerEdits.push({line:line+1,element:e.index,oldPointer:old,newPointer:fresh,oldLine,newLine});
+  }
+  const header=p.headers.get('RESTRANT');need(Number.isInteger(header),'No native restraint section available for insertion');
+  const oldRows=p.lines.slice(header+1,header+1+aux.length),newRows=kept.flatMap(x=>x.rows);
+  need(same(oldRows,aux),'Native restraint block boundary mismatch');p.lines.splice(header+1,aux.length,...newRows);
+  restraintUndo={line:header+2,oldRows,newRows,control:{line:ctl+1,oldCount:T.counts[9],newCount:kept.length,oldLine:oldCtl,newLine:newCtl},pointerEdits,opaquePreservation:{policy:'EXACT_UNSELECTED_SLOT_BYTES_OR_HOLD',preserved:blocks.reduce((n,b)=>n+ovSlots(b.rows).filter(r=>ovOpaque(r,T.profile)).length,0),compacted:blocks.filter(b=>!keptSet.has(b)).map(b=>b.old)}};
+  need(same(parseSections(p.lines.join(p.eol)).sections.get('RESTRANT')??[],newRows),'Raw restraint inventory postimage differs');
+ }
+ const output=p.lines.join(p.eol),N=inspectNativeProfile(output);
+ need(N.ok&&N.geometryOk&&same(N.frames,T.frames)&&same(N.seeds,T.seeds)&&same(N.units,T.units)&&same(N.miscState,T.miscState),'Override postimage native topology or metadata invariant HOLD');
+ const strip=e=>{const v=structuredClone(e);delete v.wall;delete v.rawWt;delete v.rawFields[6];delete v.engineeringProperties.wall_thickness;delete v.resolvedProperties.wall_thickness;delete v.pointers[3];return v};
+ need(N.elements.length===T.elements.length&&N.elements.every((e,i)=>same(strip(e),strip(T.elements[i]))&&e.wall===expectedWall[i]&&e.engineeringProperties.wall_thickness.value===expectedWall[i]),'Unselected native member property changed');
+ need(same(N.owners.filter(o=>o.family!=='RESTRANT'),T.owners.filter(o=>o.family!=='RESTRANT')),'Unselected native auxiliary owner changed');
+ const stripNode=n=>{const v={...n};delete v.wall;return v};need(same(N.nodes.map(stripNode),T.nodes.map(stripNode)),'Unselected node geometry changed');
+ if(slots.length){need(N.counts[9]===restraintUndo.control.newCount&&same(N.owners.filter(o=>o.family==='RESTRANT').map(o=>[o.element,o.pointer]).sort((a,b)=>a[0]-b[0]),expectedRestraintOwners),'Native postimage logical restraint owner inventory changed');const ix=restraintIndex(N),actual=new Map([...ix].map(([n,arr])=>[n,arr.map(r=>({rows:r.rawRows,owner:r.ownerElements.map(o=>o.element)}))]));const norm=m=>[...m].filter(([,v])=>v.length).sort(([a],[b])=>a.localeCompare(b)).map(([n,v])=>[n,v.map(x=>JSON.stringify(x)).sort()]);need(same(norm(actual),norm(expectedSlots)),'Unselected restraint slot, law or logical IEL owner changed');}
+ else need(same(N.owners,T.owners),'Unselected restraint owner changed');
+ // Actually reverse exact structural insertion/removal and each modified
+ // fixed field, not just compare hashes of a retained original.
+ const inv=parseSections(output);if(restraintUndo){const u=restraintUndo;need(same(inv.lines.splice(u.line-1,u.newRows.length,...u.oldRows),u.newRows),'Restraint inverse mismatch');for(const e of [u.control,...u.pointerEdits]){need(inv.lines[e.line-1]===e.newLine,'IEL inverse mismatch');inv.lines[e.line-1]=e.oldLine}}
+ for(const e of edits){need(inv.lines[e.line-1]===e.newLine,'Wall inverse mismatch');inv.lines[e.line-1]=e.oldLine}
+ const restored=inv.lines.join(inv.eol);need(restored===original,'Engineering override inverse not byte-exact');
+ const receipt={schema:'cii-engineering-override-copy-v1',status:'REVIEW_COPY_ONLY',write_authority:'NEW_COPY_ONLY_NOT_ENGINEERING_RELEASE',previewSha,previewIssueId:preview.previewIssueId,sourceSha:preview.fromSha,targetSha:preview.toSha,overrideSelections,wallChanges:edits,slotChanges,restraintUndo,postSha256:await shaText(output),undoSha256:await shaText(restored),originalUnchanged:true,output_text:output};
  return {...receipt,receiptSha256:await shaText(JSON.stringify(receipt))};
 }

@@ -107,12 +107,13 @@ export function restraintCoexistenceAdmission(sourceSlots,targetSlots){
  return null;
 }
 export function restraintSlotAdmission(s,t){return !simple(s)||!simple(t)?'Unsupported restraint slot, auxiliary text, native numeric token, owner or signed axis':null;}
+export const restraintStiffnessTransitionHold=(s,t)=>s.stiffness!==t.stiffness&&(!(s.stiffness>0&&t.stiffness>0)||s.stiffness>=1751200000000*(1-5e-8)||t.stiffness>=1751200000000*(1-5e-8));
 export function restraintLawAdmission(s,t,fields){
  const slot=restraintSlotAdmission(s,t);if(slot)return slot;
  if(!Array.isArray(fields)||!fields.length||new Set(fields).size!==fields.length||!fields.every(f=>LAW_FIELDS.includes(f)&&s[f]!==t[f]))return 'Invalid explicit law field selection';
  // Known native rigid-rest sentinel must not be converted into a finite
  // spring (or vice versa) without a separate stiffness authority.
- if(fields.includes('stiffness')&&(!(s.stiffness>0&&t.stiffness>0)||s.stiffness>=1751200000000*(1-5e-8)||t.stiffness>=1751200000000*(1-5e-8)))return 'Zero/rigid/default stiffness transition requires separate engineering authority';
+ if(fields.includes('stiffness')&&restraintStiffnessTransitionHold(s,t))return 'Zero/rigid/default stiffness transition requires separate engineering authority';
  return null;
 }
 export function restraintLawCandidates(preview){
