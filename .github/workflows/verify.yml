@@ -35,6 +35,9 @@ jobs:
       - run: node --max-old-space-size=6144 tests/report-canvas-scale.mjs 1000
       - run: node --max-old-space-size=6144 tests/report-canvas-scale.mjs 10000
       - run: node --max-old-space-size=6144 tests/report-canvas-scale.mjs 50000
+      - run: node --max-old-space-size=6144 tests/multi-input-macro-scale.mjs 1000
+      - run: node --max-old-space-size=6144 tests/multi-input-macro-scale.mjs 10000
+      - run: node --max-old-space-size=6144 tests/multi-input-macro-scale.mjs 50000
       - run: npm install --no-save --package-lock=false playwright
       - run: npx playwright install --with-deps chromium
       - run: node tests/uxml-review-browser.mjs
@@ -53,6 +56,13 @@ jobs:
           name: report-canvas-browser-evidence
           path: ${{ runner.temp }}/report-canvas-evidence
       - run: node tests/report-canvas-scale-browser.mjs
+      - run: node tests/multi-input-macro-browser.mjs
+        env:
+          MULTI_MACRO_EVIDENCE: ${{ runner.temp }}/multi-macro-evidence
+      - uses: actions/upload-artifact@v4
+        with:
+          name: multi-input-macro-browser-evidence
+          path: ${{ runner.temp }}/multi-macro-evidence
       - run: node tests/support-revision-workflow-browser.mjs
       - run: node tests/workflow-warning-browser.mjs
       - run: node tests/iso-note-scale-browser.mjs
