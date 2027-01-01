@@ -10,8 +10,12 @@ Field ledger shows before/proposed, exact lexical number tokens (receipt), layer
 
 Synthetic pair sample: four route components, five route anchors, an elbow, and one independently owned REST at the exact midspan of the first pipe. It is not a physical engineering benchmark. Actual BM V11/V14 CII-derived UXML imports exercise source custody and native original-only recovery. Tests cover malformed/duplicate JSON, invalid numeric syntax, stale input, semantic arrays, type alias mapping, 50k grid candidates, native source protection, and actual UI file input / mapping / download / undo. The existing CII Prepare/Compare/Transfer/Converters behavior is unchanged except the added explicit review-copy regeneration hold.
 
+## Stage 3 connected interval evidence (separate draft)
+
+Physical member interval review uses a newly fitted current registration plus explicitly reviewed endpoint-anchor pairs. It traverses only owner-verified straight pipe segments connected by shared identity or reciprocal, coincident port links. Geometrically coincident unconnected endpoints do not join. It records signed source stations, target member orientation, full or incomplete coverage, exact section evidence, ambiguity and target reuse. Both comparison directions are explicit. This is deliberately strict collinearity (1e-6 mm numerical witness, not a design tolerance); registration residual or partial mapping may hold the row, and no mapping or transfer rights are inferred. It exports a separate read-only receipt.
+
 ## Remaining UX06 / advanced acceptance
 - Additional field family policies for compound/source-backed support directions/gaps/friction/stiffness, material/section/DTXR, component lengths and fitting owners: source authority, units, semantic owner and dependent reconciliation before writes.
-- One-to-many physical interval/object correspondence, split/merge and explicit branch/port remapping; duplicate/unknown array roles stay review-only. No automatic load or mass duplication.
+- Transfer qualification for one-to-many physical interval/object correspondence, explicit branch/port remapping, and duplicate/unknown array roles remains review-only. No automatic load or mass duplication.
 - Broader schema-specific geometry adapters (generic XML attributes are review evidence, no inferred units) and richer CAD interaction, complete independent engineering review. Full browser/Windows and licensed CAESAR validation are separate.
 - No merge/deploy of this draft without owner's approval.

@@ -18,7 +18,7 @@ jobs:
       - run: npm test
       - run: node tests/independent-pr14-replay.mjs
       - run: sha256sum -c tests/frozen-uxml-r3/SHA256SUMS
-      - run: node tests/uxml-r3-frozen-replay.mjs 16
+      - run: node tests/uxml-r3-frozen-replay.mjs 17
         env:
           UXML_R3_EVIDENCE: ${{ runner.temp }}/uxml-r3-frozen
       - uses: actions/upload-artifact@v4
@@ -26,7 +26,7 @@ jobs:
           name: uxml-r3-frozen
           path: ${{ runner.temp }}/uxml-r3-frozen
       - run: sha256sum -c tests/frozen-uxml-r4/SHA256SUMS
-      - run: node tests/uxml-r4-frozen-replay.mjs 16
+      - run: node tests/uxml-r4-frozen-replay.mjs 17
         env:
           UXML_R4_EVIDENCE:  ${{ runner.temp }}/uxml-r4-frozen
       - run: node tests/native-v14-scale.mjs
@@ -42,6 +42,7 @@ jobs:
         with:
           name: uxml-r4-frozen
           path:  ${{ runner.temp }}/uxml-r4-frozen
+      - run: node tests/uxml-interval-browser.mjs
       - run: node tests/static-browser-smoke.mjs
       - run: node tests/pipeline-workspace-browser.mjs
       - run: node tests/xml-builder-workspace-browser.mjs

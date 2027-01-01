@@ -34,3 +34,12 @@ test('R11 exact station bound, signed squared inequality, diagonal and large-ori
  assert.equal(exactStationReview(A,c,point('150.0000010000001','200'),f('250')).ok,false);
  assert.deepEqual(exactPointCell(point('-0.00000001')),[-1n,0n,0n]);
 });
+test('R12 malformed catalogue ownership map never implies authored authority',async()=>{
+ const {catalogueAuthority}=await import('../ports/uxml-review/catalogue-authority.mjs');
+ for(const rawAttributes of [null,[],[{'CATALOGUE-FIELD-SOURCES':{odMm:{sourceValue:114.3}}}],'{}',0,true]){
+  // Validate the original parsed object without serializer normalization.
+  assert.equal(catalogueAuthority({value:{rawAttributes}},'odMm').held,true);
+ }
+ assert.equal(catalogueAuthority({value:{rawAttributes:{}}},'odMm').held,false);
+ assert.equal(catalogueAuthority({value:{}},'odMm').held,false);
+});

@@ -64,5 +64,5 @@ test('R13 unrelated clean support stays eligible when both conflicting point cla
  await check(colliding,b,false);
 });
 test('R5 sealed actual-worker matrix',()=>{
- const root=fileURLToPath(new URL('..',import.meta.url)),r=spawnSync(process.execPath,['tests/uxml-r5-frozen-replay.mjs','16'],{cwd:root,encoding:'utf8',maxBuffer:4*1024*1024});assert.equal(r.status,0,r.stderr);const rows=JSON.parse(r.stdout);assert.equal(rows.length,36);assert.ok(rows.every(x=>x.pass));
+ const root=fileURLToPath(new URL('..',import.meta.url)),r=spawnSync(process.execPath,['tests/uxml-r5-frozen-replay.mjs','17'],{cwd:root,encoding:'utf8',maxBuffer:4*1024*1024});assert.equal(r.status,0,r.stderr);const rows=JSON.parse(r.stdout);assert.equal(rows.length,36);assert.ok(rows.every(x=>x.pass));
 });

@@ -77,10 +77,10 @@ try{
   await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');await id(panel,'generate').click();
   await panel.locator('tbody tr').filter({hasText:'REVIEW_ONLY'}).waitFor();assert.ok(await panel.locator('.ux-row').isDisabled());await id(panel,'all').click();assert.ok(await id(panel,'copy').isDisabled());assert.equal(await id(panel,'download').count(),0);
  }
- await replayR4(page,16);
- await replayR5(page,16);
- await replayR6(page,16);
- await replayR7(page,16);
- await replayR8(page,16);
+ await replayR4(page,17);
+ await replayR5(page,17);
+ await replayR6(page,17);
+ await replayR7(page,17);
+ await replayR8(page,17);
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log(JSON.stringify({status:'PASS',typeConnector:true,geometryConnectorZoom:true,fieldConnector:true,actualDownload:true,actualSupportLawCopy:true,exactUndo:true,staleInvalidation:true,external,errors}));
 }finally{await browser?.close();server.kill()}
