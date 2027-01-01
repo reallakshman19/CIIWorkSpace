@@ -99,5 +99,6 @@ export async function openRelationshipSession(graphText,inputRecipe){
   for(const d of decisions.values())if(visibleA.has(d.a)&&visibleB.has(d.b)&&!pairs.has(pairKey(d.a,d.b)))visible.push({a:d.a,b:d.b,classification:'MANUAL_REPORT_ONLY',decision:d.disposition});
   return {a,b,edges:visible,runSha,receiptSha,complete,inventory:{source:A.objects.size,target:B.objects.size,candidates:edges.length,invalidKeys:invalidCount,decisions:decisions.size},roles:{source:source.id,target:target.id,frameA:source.frame??null,frameB:target.frame??null},authority:'REPORT_ONLY'};
  }
- return {page,inspect,decide,receipt};
+ function candidateSnapshot(){return immutable({graphSha:g.sha,runSha,recipe,complete,sourceIds:[...A.objects.keys()],targetIds:[...B.objects.keys()],sourceStatus:found.rows.map(r=>[r.source,r.status]),invalidTargets:found.invalidTarget.map(r=>r.target),uncertainTargets:[...uncertainTargets],edges:edges.map(([a,b])=>({a,b,kind:recipe.kind,classification:classify(a,b),authority:'CANDIDATE_EVIDENCE_ONLY'}))})}
+ return {page,inspect,decide,receipt,candidateSnapshot};
 }

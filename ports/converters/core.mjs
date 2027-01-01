@@ -26,7 +26,7 @@ function held(name,message,outputs=[]){
   return {ok:false,blocked:true,reviewOnly:true,reason:String(message),outputs:[...outputs,audit(stem(name)+'.workbench-hold.audit.json',info({releaseBlocked:true,message:String(message)}))],logs:{stdout:[],stderr:[String(message)]}};
 }
 function evidenceGraphRoot(root){
-  return root.attributes?.schemaVersion==='uxml-evidence-graph-v1'||root.attributes?.profile==='UXML-EVIDENCE-GRAPH'||root.children.some(n=>['GraphSources','GraphObjects','GraphRelations','GraphDiagnostics'].includes(n.name.split(':').at(-1)));
+  return ['uxml-evidence-graph-v1','uxml-evidence-report-v1'].includes(root.attributes?.schemaVersion)||['UXML-EVIDENCE-GRAPH','UXML-EVIDENCE-REPORT'].includes(root.attributes?.profile)||root.children.some(n=>['GraphSources','GraphObjects','GraphRelations','GraphDiagnostics','EvidenceReportRows','EvidenceReportDiagnostics'].includes(n.name.split(':').at(-1)));
 }
 function checkXml(text){
   if(/<!\s*(DOCTYPE|ENTITY)\b/i.test(text))throw Error('DTD and entity declarations are not accepted.');
