@@ -8,7 +8,7 @@ const profile=(role,fields)=>({schema:PROFILE_SCHEMA,id:role,role,version:v,grou
 const source=(slot,fields)=>[step(slot+'Uxml','table.reportUxml',[slot],{profile:profile(slot,fields)}),step(slot+'Table','macro.fromReport',[slot+'Uxml'])];
 const transform=(id,src,columns)=>step(id,'macro.transform',[src],{columns});
 const capture=(out,source,pattern,capture=1,kind='text',unit,required=true)=>({out,mode:'regex',source,pattern,capture,kind,...(unit?{unit}:{}),required});
-const tokenSet=(out,source,rules)=>({out,source,mode:'set',rules,required:true});
+const tokenSet=(out,source,rules)=>({out,source,mode:'set',rules,reviewPattern:'\\b(?:ANCHOR|HANGER|SPRING|SNUBBER|DAMPER|TBD|TBC|UNKNOWN|UNVERIFIED|VERIFY)\\b',required:true});
 const token=(label,pattern,exclude)=>({label,pattern,ignoreCase:true,...(exclude?{exclude}:{})});
 const join=(id,A,B,leftKeys,rightKeys,prefix,statusField,mode='full',cardinality='one-to-one')=>step(id,'macro.join',[A,B],{leftKeys,rightKeys,prefix,statusField,mode,cardinality});
 const group=(id,src,keys,source,out)=>step(id,'macro.group',[src],{keys,sets:[{source,out}]});
@@ -35,7 +35,7 @@ export function psMappingMacro({allowUnitlessGaps=false}={}){
  return make('ps-mapping-macro','PS Mapping · component and group evidence',slots,steps,['modelUxml','referenceUxml','modelFields','referenceFields','componentPairs','componentEvidence','groupEvidence','missingEvents','componentsCsv','groupsCsv','missingCsv']);
 }
 export function psnmMacro({allowUnitlessBore=false}={}){
- const slots=['ps','nodes','diameter','mandatoryPs','mandatoryNodes'],num='([+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+))',coord='^\\s*'+num+'\\s*mm\\.?\\s*$',borePattern='^\\s*'+num+(allowUnitlessBore?'(?:\\s*mm\\.?)?':'\\s*mm\\.?')+'\\s*$';
+ const slots=['ps','nodes','diameter','mandatoryPs','mandatoryNodes'],num='([+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+))',coord='^\\s*'+num+'\\s*mm\\.?\\s*$',borePattern='^\\s*'+gapNum+(allowUnitlessBore?'(?:\\s*mm\\.?)?':'\\s*mm\\.?')+'\\s*$';
  const steps=[...source('ps',[f('psName','PS NAME'),f('position','Position'),f('bore','p1bore',false),f('mandatoryRaw','Mandatory',false)]),
  ...source('nodes',[f('node','Node'),f('rawX','X'),f('rawY','Y'),f('rawZ','Z'),f('bore','Bore',false),f('mandatoryRaw','Mandatory',false)]),
  ...source('diameter',[f('node','Node'),f('od','Dia(mm)')]),...source('mandatoryPs',[f('name','Mandatory PS Name')]),...source('mandatoryNodes',[f('name','Mandatory Node No')]),
