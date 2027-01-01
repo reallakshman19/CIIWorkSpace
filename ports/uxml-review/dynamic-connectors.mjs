@@ -1,7 +1,8 @@
 // Field-driven correspondence candidates, never engineering or writer authority.
 import {objectPair} from './core.mjs';
 import {dynamicRecipeKey} from './dynamic-recipe.mjs';
-const unitScale={mm:[1n,0],m:[1n,3],in:[254n,-1],ft:[3048n,-1],unitless:[1n,0]};
+const unitScale={mm:[1n,0],m:[1n,3],in:[254n,-1],ft:[3048n,-1],N:[1n,0],kN:[1n,3],Nm:[1n,0],kNm:[1n,3],unitless:[1n,0]};
+const unitDimension=u=>['mm','m','in','ft'].includes(u)?'length':['N','kN'].includes(u)?'force':['Nm','kNm'].includes(u)?'moment':u==='unitless'?'unitless':null;
 const MAX_HITS=20,MAX_COMPARISONS=1000000;
 function decimal(token){
  if(typeof token!=='string'||token.length>256)return null;
@@ -38,7 +39,7 @@ function validateSide(doc,type,side,mode,dimension){
  if(!side||!Array.isArray(side.paths)||side.paths.length<1||side.paths.length>(mode==='string'?4:dimension)||mode!=='string'&&side.paths.length!==dimension)throw Error('Select the required key fields on both sides');
  if(side.paths.some(p=>typeof p!=='string'||!type.fields.has(p))||mode!=='string'&&new Set(side.paths).size!==side.paths.length)throw Error('Missing, unknown or duplicated key field');
  if(mode!=='string'){
-  if(!Object.hasOwn(unitScale,side.unit)||dimension===3&&side.unit==='unitless')throw Error('Choose explicit compatible units');
+  if(!Object.hasOwn(unitScale,side.unit)||dimension===3&&unitDimension(side.unit)!=='length')throw Error('Choose explicit compatible units');
   return {...side,unit:side.unit};
  }
  if(typeof side.separator!=='string'||side.separator.length>40||typeof side.pattern!=='string'||side.pattern.length>200||!Number.isInteger(side.group)||side.group<0||side.group>20)throw Error('Invalid string key transform');
@@ -70,7 +71,7 @@ export function dynamicCandidates(a,b,rule,recipe,prior=[]){
  if(!['string','numeric','srss'].includes(mode))throw Error('Select key comparison mode');
  const sa=validateSide(a,ta,recipe.A,mode,dim),sb=validateSide(b,tb,recipe.B,mode,dim);
  const tol=mode==='string'?null:decimal(recipe.tolerance);
- if(mode!=='string'&&(!tol||tol.n<=0n||((sa.unit==='unitless')!==(sb.unit==='unitless'))))throw Error('Use a positive tolerance and compatible units');
+ if(mode!=='string'&&(!tol||tol.n<=0n||unitDimension(sa.unit)!==unitDimension(sb.unit)))throw Error('Use a positive tolerance and compatible units');
  const index=new Map(),invalidTarget=[],rows=[],targetCounts=new Map(),usedA=new Map(prior.map(p=>[p.source,p.target])),usedB=new Map(prior.map(p=>[p.target,p.source]));
  for(const k of tb.objects){
   const o=b.objects.get(k),s=signature(o,sb,mode);
@@ -103,19 +104,19 @@ export function dynamicCandidates(a,b,rule,recipe,prior=[]){
 }
 // Separate report-only AND join: select the smallest COMPLETE index bucket,
  // then evaluate every predicate, never intersect the truncated display hits.
-export function multiJoinCandidates(a,b,rule,recipes){
+export function multiJoinCandidates(a,b,rule,recipes,{graph=false}={}){
  const ta=a.types.get(rule.source),tb=b.types.get(rule.target);
  if(!ta||!tb||rule.cardinality!=='1:1'||!Array.isArray(recipes)||recipes.length<1||recipes.length>6)throw Error('Select 1–6 join rules');
  const plans=recipes.map(recipe=>{
   const mode=recipe.mode,dim=mode==='srss'?3:1;
   if(!['string','numeric','srss'].includes(mode))throw Error('Invalid join mode');
   const sa=validateSide(a,ta,recipe.A,mode,dim),sb=validateSide(b,tb,recipe.B,mode,dim),tol=mode==='string'?null:decimal(recipe.tolerance);
-  if(mode!=='string'&&(!tol||tol.n<=0n||((sa.unit==='unitless')!==(sb.unit==='unitless'))))throw Error('Use a positive tolerance and compatible units');
+  if(mode!=='string'&&(!tol||tol.n<=0n||unitDimension(sa.unit)!==unitDimension(sb.unit)))throw Error('Use a positive tolerance and compatible units');
   const sigA=new Map(ta.objects.map(k=>[k,signature(a.objects.get(k),sa,mode)])),sigB=new Map(tb.objects.map(k=>[k,signature(b.objects.get(k),sb,mode)])),index=new Map();
   for(const [k,s] of sigB)if(!s.error){const key=mode==='string'?s.key:s.values.map(x=>cell(x,tol)).join(',');if(!index.has(key))index.set(key,[]);index.get(key).push(k);}
   return {mode,tol,sigA,sigB,buckets(s){return (mode==='string'?[s.key]:neighbors(s.values.map(x=>cell(x,tol))).map(x=>x.join(','))).map(k=>index.get(k)??[]);},evaluate(x,y){if(y.error)return null;return mode==='string'?(x.key===y.key?{distance:0,highConfidence:true}:null):metric(x.values,y.values,tol);}};
  });
- const invalidTarget=[],invalidSource=[],rows=[],counts=new Map(),allTargets=new Set(),uncertainA=new Set(),uncertainB=new Set();let budget=MAX_COMPARISONS,limited=false;
+ const invalidTarget=[],invalidSource=[],rows=[],counts=new Map(),allTargets=new Set(),uncertainA=new Set(),uncertainB=new Set(),adjacency=graph?[]:null;let budget=MAX_COMPARISONS,limited=false;
  for(const k of tb.objects){const errors=plans.flatMap((p,i)=>p.sigB.get(k).error?[{rule:i+1,reason:p.sigB.get(k).error}]:[]);if(errors.length)invalidTarget.push({target:k,reason:'INVALID_JOIN_KEY',errors});}
  for(const k of ta.objects){
   const signs=plans.map(p=>p.sigA.get(k)),errors=signs.flatMap((s,i)=>s.error?[{rule:i+1,reason:s.error}]:[]),hits=[];
@@ -125,7 +126,7 @@ export function multiJoinCandidates(a,b,rule,recipes){
    if((budget-=plans.length)<0){limited=true;break scan;}
    const evidence=[];for(let i=0;i<plans.length;i++){const p=plans[i],y=p.sigB.get(target),x=signs[i],e=p.evaluate(x,y);if(!e)break;evidence.push({rule:i+1,sourceRaw:x.raw,targetRaw:y.raw,...(p.mode==='string'?{sourceKey:x.key,targetKey:y.key}:{}),...e});}
    if(evidence.length!==plans.length)continue;
-   count++;counts.set(target,(counts.get(target)??0)+1);allTargets.add(target);
+   count++;if(adjacency)adjacency.push([k,target]);counts.set(target,(counts.get(target)??0)+1);allTargets.add(target);
    if(hits.length<MAX_HITS)hits.push({target,rules:evidence,highConfidence:evidence.every(e=>e.highConfidence)});
   }
   rows.push({source:k,hits,hitCount:count,status:limited?'CANDIDATE_DENSITY_REVIEW':count===0?'UNMAPPED':count===1?'CANDIDATE_REVIEW':'AMBIGUOUS'});
@@ -140,7 +141,23 @@ export function multiJoinCandidates(a,b,rule,recipes){
  if(!limited){outer:for(const source of invalidSource)for(const target of tb.objects){possible(source,target);if(limited)break outer;}}
  if(!limited){const invalidA=new Set(invalidSource);outer:for(const {target} of invalidTarget)for(const source of ta.objects){if(invalidA.has(source))continue;possible(source,target);if(limited)break outer;}}
  for(const row of rows)if(limited)row.status='CANDIDATE_DENSITY_REVIEW';else if(row.status==='CANDIDATE_REVIEW'&&counts.get(row.hits[0].target)>1)row.status='AMBIGUOUS_TARGET_REUSE';else if(['UNMAPPED','CANDIDATE_REVIEW'].includes(row.status)&&(uncertainA.has(row.source)||row.hits.some(h=>uncertainB.has(h.target))))row.status='INCOMPLETE_JOIN_EVIDENCE';
- return {schema:'CIIWorkSpace.ReportMultiJoin/1',aSha:a.sha,bSha:b.sha,rule:rule.id,recipes:structuredClone(recipes),combine:'AND',rows,invalidTarget,matchedTargetIds:[...allTargets],uncertainTargetIds:[...uncertainB],limited,authority:'CANDIDATE_EVIDENCE_ONLY'};
+ return {schema:'CIIWorkSpace.ReportMultiJoin/1',aSha:a.sha,bSha:b.sha,rule:rule.id,recipes:structuredClone(recipes),combine:'AND',rows,invalidTarget,matchedTargetIds:[...allTargets],uncertainTargetIds:[...uncertainB],...(graph?{graph:{edges:adjacency,reverseCounts:[...counts],complete:!limited}}:{}),limited,authority:'CANDIDATE_EVIDENCE_ONLY'};
+}
+// Inspector evaluates the exact same signatures / metric against a chosen
+// pair, including failed predicates. It never changes the candidate graph.
+export function inspectJoinPair(a,b,rule,recipes,source,target){
+ const ta=a.types.get(rule.source),tb=b.types.get(rule.target);
+ if(!ta?.objects.includes(source)||!tb?.objects.includes(target))throw Error('Unknown report pair');
+ return recipes.map((recipe,i)=>{
+  const mode=recipe.mode,dim=mode==='srss'?3:1,sa=validateSide(a,ta,recipe.A,mode,dim),sb=validateSide(b,tb,recipe.B,mode,dim);
+  const x=signature(a.objects.get(source),sa,mode),y=signature(b.objects.get(target),sb,mode),base={rule:i+1,mode,sourceRaw:x.raw??null,targetRaw:y.raw??null};
+  if(x.error||y.error)return {...base,status:'REVIEW',sourceReason:x.error??null,targetReason:y.error??null};
+  if(mode==='string')return {...base,status:x.key===y.key?'MATCH':'MISMATCH',sourceKey:x.key,targetKey:y.key,resultType:'TEXT'};
+  const t=decimal(recipe.tolerance),p=Math.min(t.p,...x.values.map(v=>v.p),...y.values.map(v=>v.p));
+  const delta=x.values.map((v,i)=>scale(y.values[i],p)-scale(v,p)),d2=delta.reduce((sum,v)=>sum+v*v,0n),bound=scale(t,p);
+  const digits=d2.toString(),dist=d2===0n?0:Math.sqrt(Number(digits[0]+'.'+digits.slice(1,16)))*10**((digits.length-1+2*p)/2);
+  return {...base,resultType:'NUMERIC',status:d2<=bound*bound?'MATCH':'MISMATCH',unitA:sa.unit,unitB:sb.unit,tolerance:recipe.tolerance,deltaExact:delta.map(v=>v.toString()+'e'+p),squaredExact:d2.toString()+'e'+(2*p),distance:Number.isFinite(dist)?dist:null};
+ });
 }
 // Compare the displayed evidence, not just a source key. Occupancy is checked
 // separately against current reviewed pairs (a removed pair can be reviewed again).
