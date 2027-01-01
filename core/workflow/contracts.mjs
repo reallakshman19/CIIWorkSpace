@@ -17,5 +17,5 @@ export const jsonCopy=v=>JSON.parse(stableJson(v));
 const idPattern=/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 export function identifier(id,label='identifier'){if(typeof id!=='string'||!idPattern.test(id)||['constructor','prototype','__proto__'].includes(id))throw Error('Invalid '+label);return id;}
 export function exactKeys(obj,allowed,label){if(!obj||typeof obj!=='object'||Array.isArray(obj)||Object.keys(obj).some(k=>!allowed.includes(k)))throw Error('Invalid '+label);return obj;}
-export async function makeArtifact(kind,payload){identifier(kind,'artifact kind');const data=jsonCopy(payload);return immutable({schema:ARTIFACT_SCHEMA,kind,authority:AUTHORITY,sha:await hashBytes(stableJson([kind,data])),data});}
+export async function makeArtifact(kind,payload){identifier(kind,'artifact kind');const canonical=stableJson([kind,payload]);const data=JSON.parse(canonical)[1];return immutable({schema:ARTIFACT_SCHEMA,kind,authority:AUTHORITY,sha:await hashBytes(canonical),data});}
 export async function verifyArtifact(a,kind){exactKeys(a,['schema','kind','authority','sha','data'],'artifact');if(a.schema!==ARTIFACT_SCHEMA||a.authority!==AUTHORITY||a.kind!==kind)throw Error('Unexpected artifact kind or authority');const rebuilt=await makeArtifact(kind,a.data);if(rebuilt.sha!==a.sha)throw Error('Artifact digest mismatch');return rebuilt;}
