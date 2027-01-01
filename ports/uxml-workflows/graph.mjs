@@ -6,6 +6,7 @@ import {typedDecimal,REPORT_UNITS,dimension} from '../workflow-templates/typed-r
 import {workbookTable} from './xlsx.mjs';
 import {jsonFields} from '../uxml-review/json-fields.mjs';
 import {navisFields,navisOccurrences} from './navis.mjs';
+import {parseStagedJson,stagedFields,stagedRole,stagedOccurrences} from './staged.mjs';
 export const GRAPH_SCHEMA='uxml-evidence-graph-v1', GRAPH_PROFILE='CIIWorkSpace.EvidenceGraphProfile/1';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}), MAX=128*1024*1024;
 const objectLimit=200000, fieldLimit=64, roleLimit=16;
@@ -15,7 +16,7 @@ const item=v=>'<Item data="'+xmlJson(v)+'"/>';
 const graphItem=v=>'<Item>'+stableJson(v).replace(/[\ufffe\uffff]/g,c=>'\\u'+c.charCodeAt(0).toString(16)).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')+'</Item>';
 const idOf=(...parts)=>stableJson(parts); // unambiguous scope and occurrence tuple
 export async function graphSource(bytes,{id,name,format,sheet,delimiter='auto'}){
- identifier(id);if(!str(name)||!['table','xml','xlsx'].includes(format))throw Error('Invalid graph source');
+ identifier(id);if(!str(name)||!['table','xml','xlsx','json'].includes(format))throw Error('Invalid graph source');
  if(typeof bytes==='string')bytes=enc.encode(bytes);
  if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>16*1024*1024)throw Error('Graph source size limit');
  if(format==='xlsx'&&!str(sheet))throw Error('Specify exact worksheet name');
@@ -27,6 +28,7 @@ export async function inspectGraphInput(bytes,format,sheet,delimiter='auto'){
  if(typeof bytes==='string')bytes=enc.encode(bytes);
  if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>16*1024*1024)throw Error('Graph source size limit');
  if(format==='xlsx')return workbookTable(bytes,sheet);
+ if(format==='json'){const p=parseStagedJson(dec.decode(bytes));return {jsonRoot:p.bundle?'SupportSteelRelationshipBundle.v1':'Staged model JSON',bundle:p.bundle}}
  if(format==='table'){const p=parseDelimited(dec.decode(bytes),delimiter);return {columns:p.rows[0],rows:p.rows.slice(1).map((cells,i)=>({ordinal:i+2,cells})),diagnostics:[]}}
  if(format==='xml'){const root=parseStrictXml(dec.decode(bytes));return {root:root.name,namespace:root.uri,xmlUnits:root.attributes.units??null}};
  throw Error('Unknown graph source format');
@@ -36,13 +38,14 @@ function checkedProfile(value,sources){
  if(p.schema!==GRAPH_PROFILE||!Array.isArray(p.roles)||!p.roles.length||p.roles.length>roleLimit)throw Error('Invalid graph profile roles');
  const seen=new Set(),bySource=new Map(sources.map(s=>[s.id,s]));
  for(const role of p.roles){
-  exactKeys(role,['id','source','type','fields','groupBy','filter','frame','xmlPath','adapter','navisUnit'],'role');
+  exactKeys(role,['id','source','type','fields','groupBy','filter','frame','xmlPath','adapter','navisUnit','partition','stagedUnit','worldGeometry'],'role');
   identifier(role.id);identifier(role.source);identifier(role.type);if(seen.has(role.id)||!bySource.has(role.source))throw Error('Duplicate or unknown graph role/source');seen.add(role.id);
-  const src=bySource.get(role.source),isXml=src.format==='xml',navis=role.adapter==='navis-tags';
-  if(role.adapter!==undefined&&!navis||role.navisUnit!==undefined&&!navis)throw Error('Unknown evidence adapter');
+  const src=bySource.get(role.source),isXml=src.format==='xml',isJson=src.format==='json',navis=role.adapter==='navis-tags',staged=role.adapter==='staged-model';
+  if(role.adapter!==undefined&&!navis&&!staged||role.navisUnit!==undefined&&!navis||isJson!==staged||!staged&&(role.partition!==undefined||role.stagedUnit!==undefined||role.worldGeometry!==undefined))throw Error('Unknown evidence adapter');
   if(navis&&(!isXml||role.type!=='Annotation'||role.xmlPath!==undefined||role.navisUnit!==undefined&&dimension(role.navisUnit)!=='length'||stableJson(role.fields)!==stableJson(navisFields(role.navisUnit,role.frame))))throw Error('Invalid Navis adapter profile');
+  if(staged){if(role.type!==stagedRole(role.source,role.id,role.partition).type||role.stagedUnit!==undefined&&dimension(role.stagedUnit)!=='length'||typeof role.worldGeometry!=='boolean'||role.xmlPath!==undefined||role.filter!==undefined||stableJson(role.fields)!==stableJson(stagedFields(role.stagedUnit,role.frame)))throw Error('Invalid staged model adapter declaration')}
   if(!Array.isArray(role.fields)||role.fields.length>fieldLimit||!Array.isArray(role.groupBy)||role.groupBy.length>16||new Set(role.groupBy).size!==role.groupBy.length)throw Error('Field/group limit');
-  if(isXml&&(role.filter!==undefined||role.groupBy.length))throw Error('XML uses its real hierarchy, not table groups');
+  if((isXml||isJson)&&(role.filter!==undefined||role.groupBy.length))throw Error('XML uses its real hierarchy, not table groups');
   if(role.xmlPath!==undefined&&(!isXml||!Array.isArray(role.xmlPath)||!role.xmlPath.length||role.xmlPath.length>64||role.xmlPath.some(x=>!Array.isArray(x)||x.length!==2||typeof x[0]!=='string'||!str(x[1],512))))throw Error('Invalid expanded XML path');
   if(isXml&&!navis&&role.fields.length&&!role.xmlPath)throw Error('Explicit XML path required for typed fields');
   if(role.filter!==undefined&&(!Array.isArray(role.filter)||!role.filter.length||role.filter.length>16||role.filter.some(r=>!r||Object.keys(r).length!==2||!Number.isInteger(r.column)||r.column<1||r.column>512||typeof r.equals!=='string')))throw Error('Invalid exact row filter');
@@ -51,15 +54,15 @@ function checkedProfile(value,sources){
   for(const f of role.fields){
    exactKeys(f,['id','column','selector','kind','unit','axis','header','extract'],'field');identifier(f.id);
    if(ids.has(f.id)||!['text','numeric'].includes(f.kind))throw Error('Invalid duplicate field');ids.add(f.id);
-   if(isXml?(f.column!==undefined||!str(f.selector,512)||!(navis&&f.selector.startsWith('navis:')||f.selector==='#text'||/^@[\w:.-]+$/.test(f.selector)||/^child:[\w:.-]+$/.test(f.selector)||/^data:(?:\/[\w~.:-]+)+$/.test(f.selector))):(!Number.isInteger(f.column)||f.column<1||f.column>512||f.selector!==undefined))throw Error('Invalid explicit field binding');
-   if(f.extract!==undefined){const e=f.extract;exactKeys(e,['pattern','group'],'field parse');if(isXml||typeof e.pattern!=='string'||!e.pattern.length||e.pattern.length>200||!Number.isInteger(e.group)||e.group<1||e.group>20)throw Error('Invalid explicit field parse');new RegExp(e.pattern,'d')}
-   if(f.header!==undefined&&(isXml||typeof f.header!=='string'||f.header.length>262144))throw Error('Invalid exact header binding');
+   if((isXml||isJson)?(f.column!==undefined||!str(f.selector,512)||!(navis&&f.selector.startsWith('navis:')||staged&&f.selector.startsWith('staged:')||f.selector==='#text'||/^@[\w:.-]+$/.test(f.selector)||/^child:[\w:.-]+$/.test(f.selector)||/^data:(?:\/[\w~.:-]+)+$/.test(f.selector))):(!Number.isInteger(f.column)||f.column<1||f.column>512||f.selector!==undefined))throw Error('Invalid explicit field binding');
+   if(f.extract!==undefined){const e=f.extract;exactKeys(e,['pattern','group'],'field parse');if(isXml||isJson||typeof e.pattern!=='string'||!e.pattern.length||e.pattern.length>200||!Number.isInteger(e.group)||e.group<1||e.group>20)throw Error('Invalid explicit field parse');new RegExp(e.pattern,'d')}
+   if(f.header!==undefined&&(isXml||isJson||typeof f.header!=='string'||f.header.length>262144))throw Error('Invalid exact header binding');
    if(f.kind==='numeric'?!dimension(f.unit):f.unit!==undefined)throw Error('Numeric fields require supported explicit units; text has no units');
    if(f.axis!==undefined){if(!['x','y','z'].includes(f.axis)||axes.has(f.axis)||f.kind!=='numeric'||dimension(f.unit)!=='length')throw Error('Invalid coordinate axis');axes.add(f.axis)}
   }
   if(role.groupBy.some(k=>!ids.has(k)))throw Error('Unknown group field');
   if(axes.size&&(axes.size!==3||!role.frame))throw Error('Geometry needs 3 independent length coordinates and explicit frame');
-  if(new Set(role.fields.filter(f=>f.axis).map(f=>isXml?f.selector:stableJson([f.column,f.extract??null]))).size!==axes.size)throw Error('Coordinate bindings must be distinct');
+  if(new Set(role.fields.filter(f=>f.axis).map(f=>isXml||isJson?f.selector:stableJson([f.column,f.extract??null]))).size!==axes.size)throw Error('Coordinate bindings must be distinct');
  }
  if(sources.some(s=>!p.roles.some(r=>r.source===s.id)))throw Error('Every source needs an explicit role');
  return immutable(p);
@@ -98,7 +101,7 @@ export async function buildEvidenceGraph(inputSources,inputProfile){
  const sources=[],parsed=new Map();let total=0;
  for(const s of inputSources){exactKeys(s,['id','name','format','sheet','delimiter','sha','bytesBase64'],'graph source');const bytes=decodeSource(s.bytesBase64);if((total+=bytes.length)>64*1024*1024)throw Error('Combined source size limit');const verified=await graphSource(bytes,s);
   if(stableJson(verified)!==stableJson(s)||parsed.has(s.id))throw Error('Source digest or identity mismatch');
-  sources.push(verified);parsed.set(s.id,s.format==='xml'?parseStrictXml(dec.decode(bytes)):await inspectGraphInput(bytes,s.format,s.sheet,s.delimiter));
+  sources.push(verified);parsed.set(s.id,s.format==='xml'?parseStrictXml(dec.decode(bytes)):s.format==='json'?parseStagedJson(dec.decode(bytes)):await inspectGraphInput(bytes,s.format,s.sheet,s.delimiter));
  }
  const profile=checkedProfile(inputProfile,sources),objects=[],edges=[],diagnostics=[];
  const add=(o)=>{if(objects.length>=objectLimit)throw Error('Evidence graph object limit');objects.push({...o,authority:AUTHORITY});if(o.parentId!==null)edges.push({kind:'CONTAINS',from:o.parentId,to:o.id,authority:'SOURCE_HIERARCHY',witnessObject:o.id})};
@@ -132,6 +135,16 @@ export async function buildEvidenceGraph(inputSources,inputProfile){
      }
     }
    }
+  }else if(src.format==='json'){
+   const data=stagedOccurrences(raw,role);
+   for(const d of data.diagnostics)diagnostics.push({...d,source:src.id,role:role.id});
+   for(const n of data.occurrences){const id=idOf(src.id,role.id,'staged',n.path),witness={...rootWitness,jsonPath:n.path,ancestorPaths:n.ancestors,sourceKind:n.bundle?'IMPORTED_REPORT_OBSERVATION':'STAGED_SOURCE_OCCURRENCE'};
+    const fields=Object.fromEntries(role.fields.map(f=>[f.id,fieldValue(f,n.values[f.id],n.witnesses[f.id]??{jsonPath:n.path})]));
+    if(n.bundle)for(const a of ['x','y','z'])fields[a]={...fields[a],state:'IMPORTED_DERIVED_POSITION',normalized:null};
+    const geometry=point(role,fields,n.geometryAllowed);
+    add({id,parentId:rootId,role:role.id,type:role.type,label:n.values.identity??n.values.label??role.type,witness,raw:n.raw,fields,geometry,...(n.shape?{shape:n.shape}:{})});
+    if(role.frame&&!geometry&&role.type!=='LegacyObservation')diagnostics.push({code:'STAGED_POINT_UNRESOLVED',id});
+   }
   }else{
    const {columns,rows}=raw,groups=new Set();
    if(role.fields.some(f=>f.column>columns.length)||role.filter?.some(f=>f.column>columns.length))throw Error('Profile column not in source header');
@@ -154,6 +167,9 @@ export async function buildEvidenceGraph(inputSources,inputProfile){
    }
   }
  }
+ const stagedObjects=objects.filter(o=>o.witness.jsonPath&&Array.isArray(o.witness.ancestorPaths)),occByPath=new Map();
+ for(const o of stagedObjects){const k=idOf(o.witness.source,o.witness.jsonPath);if(!occByPath.has(k))occByPath.set(k,[]);occByPath.get(k).push(o)}
+ for(const o of stagedObjects){for(const p of [...o.witness.ancestorPaths].reverse()){const parent=occByPath.get(idOf(o.witness.source,p));if(!parent?.length)continue;for(const other of parent)edges.push({kind:'CONTAINS',from:other.id,to:o.id,authority:o.witness.sourceKind==='IMPORTED_REPORT_OBSERVATION'?'IMPORTED_REPORT_HIERARCHY':'SOURCE_HIERARCHY',witnessObject:o.id});break}}
  const header={schema:GRAPH_SCHEMA,authority:AUTHORITY,analysisRelease:'BLOCKED',profile,profileSha:await hashBytes(stableJson(profile)),sourceCount:sources.length,objectCount:objects.length,edgeCount:edges.length};
  const text='<?xml version="1.0" encoding="UTF-8"?>\n<UXML schemaVersion="'+GRAPH_SCHEMA+'" profile="UXML-EVIDENCE-GRAPH">\n<Header data="'+xmlJson(header)+'"/>\n<GraphSources>'+sources.map(item).join('')+'</GraphSources>\n<GraphObjects>\n'+objects.map(graphItem).join('\n')+'\n</GraphObjects>\n<GraphRelations>\n'+edges.map(graphItem).join('\n')+'\n</GraphRelations>\n<GraphDiagnostics>\n'+diagnostics.map(graphItem).join('\n')+'\n</GraphDiagnostics>\n</UXML>\n';
  if(enc.encode(text).length>MAX)throw Error('Evidence UXML size limit');

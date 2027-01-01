@@ -3,6 +3,7 @@
 import {AUTHORITY,TEMPLATE_SCHEMA,exactKeys,identifier,stableJson,hashBytes,makeArtifact,immutable} from '../../core/workflow/contracts.mjs';
 import {operatorRegistry,executeWorkflow,validateTemplate} from '../../core/workflow/runner.mjs';
 import {readEvidenceGraph} from './graph.mjs';
+import {analyzeSupportSteel} from './support-steel.mjs';
 import {openRelationshipSession,isLiveRelationshipSession} from './relationships.mjs';
 import {macroRegistry} from '../workflow-templates/macro-operators.mjs';
 import {typedDecimal} from '../workflow-templates/typed-report.mjs';
@@ -129,7 +130,18 @@ export async function navisReviewedReport(graphText,session,config){
  const reportResult=await report.run([t],p);
  return {report:reportResult.data,receipt:{schema:'CIIWorkSpace.NavisReviewedReport/1',authority:AUTHORITY,graphSha:g.sha,relationshipRunSha:snap.runSha,relationshipReceiptSha:receipt.receiptSha,registration:receipt.registration??null,reviewRevision:receipt.revision,outputSha:reportResult.data.sha,config}};
 }
-export const graphRegistry=operatorRegistry([extract,audit,pivot,relation,traversal,report,navisExtract,...['macro.transform','macro.lookupText','macro.join','macro.group','macro.groupEvidence','macro.setDifference','macro.compareNumbers','macro.explodeSet'].map(k=>macroRegistry.get(k)).filter(Boolean)]);
+const supportSteelCols=['supportFamilyId','supportMemberId','steelMemberId','scope','relationKind','relationshipStatus','evidenceClass','contactEvidenceStatus','distanceMm','basis','path','alternate','sourceObject','targetObject'];
+const supportSteelLabels=['Support Family','Exact Support Member','Exact Steel/Member','Source Branch Scope','Relationship Kind','Relationship Status','Evidence Class','Contact Evidence Status','Distance mm (bounds)','Basis','Witnessed Path','Alternatives','Source Object','Target Object'];
+const supportSteel=op('steel.relationships',[G],T,p=>{exactKeys(p,['toleranceMm','normalizeIds'],'Support Steel parameters');check(typedDecimal(p.toleranceMm)&&Number(p.toleranceMm)>=0&&typeof p.normalizeIds==='boolean','Explicit nonnegative tolerance and normalization')},async([input],p)=>{
+ const g=await graph(input),analysis=analyzeSupportSteel(g,p),by=new Map(g.objects.map(o=>[o.id,o])),get=(o,k)=>o?.fields[k]?.state==='PRESENT'?o.fields[k].raw:null;
+ const f=supportSteelCols.map(k=>k==='distanceMm'?field(k,'decimal','mm'):field(k));
+ const rows=analysis.rows.map((r,i)=>{const a=by.get(r.source),b=by.get(r.target),w=refs(r.path.flatMap(n=>by.has(n.id)?wFor(g,by.get(n.id)):[])),cell=(v,reason='NOT_EVALUATED')=>v===null||v===undefined?unknown(reason,w):present(v,w);
+  return row('s'+(i+1),{supportFamilyId:cell(get(a,'familyRoot')),supportMemberId:cell(get(a,'identity')),steelMemberId:cell(b?get(b,'identity'):get(a,'structureRef')??get(a,'steelRef')),scope:cell(get(a,'scope')),relationKind:cell(r.kind),relationshipStatus:cell(r.status),evidenceClass:cell(r.kind==='LEGACY_OBSERVATION'?'IMPORTED_REPORT_ONLY':r.kind==='EXPLICIT_REFERENCE'?'DECLARED_REFERENCE_EVIDENCE':'CANDIDATE_EVIDENCE_ONLY'),contactEvidenceStatus:cell('PHYSICAL_CONTACT_NOT_EVALUATED'),distanceMm:cell(r.distanceMm===null?null:String(r.distanceMm)),basis:cell(r.basis),path:cell(stableJson(r.path)),alternate:cell(stableJson(r.alternates)),sourceObject:cell(r.source),targetObject:cell(r.target)},[r.status],r.path.map(x=>x.id));
+ });
+ return result(table(f,rows,analysis.diagnostics,'SUPPORT_STEEL_CANDIDATE_OR_UNRESOLVED_OCCURRENCE'));
+});
+export function supportSteelTemplate({toleranceMm='25',normalizeIds=false}={}){return {schema:TEMPLATE_SCHEMA,id:'SupportSteel',version:V,label:'Support / Steel relationship evidence',authority:AUTHORITY,inputs:[{id:'graph',kind:G}],steps:[{id:'relationships',op:'steel.relationships',version:V,inputs:['graph'],params:{toleranceMm,normalizeIds}},{id:'report',op:'graph.report',version:V,inputs:['relationships'],params:{columns:supportSteelCols,labels:supportSteelLabels}}],outputs:['relationships','report']}}
+export const graphRegistry=operatorRegistry([extract,audit,pivot,relation,traversal,report,navisExtract,supportSteel,...['macro.transform','macro.lookupText','macro.join','macro.group','macro.groupEvidence','macro.setDifference','macro.compareNumbers','macro.explodeSet'].map(k=>macroRegistry.get(k)).filter(Boolean)]);
 export function extractTemplate(graphRole,columns,{auditRequired=[],uniqueKeys=[]}={}){
  const steps=[{id:'extract',op:'graph.extract',version:V,inputs:['graph'],params:{role:graphRole,columns}}];if(auditRequired.length||uniqueKeys.length)steps.push({id:'audit',op:'graph.audit',version:V,inputs:['extract'],params:{required:auditRequired,uniqueKeys}});
  steps.push({id:'report',op:'graph.report',version:V,inputs:[steps.at(-1).id],params:{columns:['objectId','sourceId','objectType','label',...columns.map(x=>x.out),...(auditRequired.length||uniqueKeys.length?['auditStatus']:[])]}});

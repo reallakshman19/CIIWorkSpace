@@ -53,6 +53,7 @@ jobs:
       - run: node tests/uxml-evidence-relationships-browser.mjs
       - run: node tests/uxml-evidence-operators-browser.mjs
       - run: node tests/uxml-navis-template-browser.mjs
+      - run: node tests/uxml-support-steel-browser.mjs
       - run: node tests/uxml-review-browser.mjs
       - run: node tests/uxml-dynamic-browser.mjs
       - run: node tests/iso-note-workflow-browser.mjs

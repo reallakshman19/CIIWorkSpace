@@ -35,3 +35,20 @@ ISONOTE column; unresolved/ambiguous alternatives retain proposed raw text,
 with existing note separate. Route directives are not interpreted as automated
 physical propagation; any later bounded route association must use explicit
 reviewed source relationships, not guessed topology. No native writes.
+
+## G05 Support/Steel slice
+Combined staged JSON is a single source with four selectable logical partitions
+(carrier, support member, steel group, steel member); separate files are optional.
+The source bytes and exact JSON paths are retained. Source parent/child evidence
+becomes containment, not physical connectivity. Legacy
+SupportSteelRelationshipBundle.v1 is imported as observations and scoped member
+inventories, not replayed as source-certified contact. Source world bounds/axes
+require explicit frame, unit and world-geometry declaration. True steel axis
+endpoints and source support/steel bounds are required for proximity candidates.
+Same-source, same branch, scoped family and frame are required for member-chain
+candidates. Name references are explicit candidates; conflicting/duplicate
+references and owner/scope conflicts remain REVIEW. Bounded interval indexing
+and one witnessed path per start/target make the result auditable without
+asserting contact, capacity or physical load-path certification. The same
+interactive canvas displays true axes and declared bounds, and report path
+selection highlights exact source occurrences.
