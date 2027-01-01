@@ -39,6 +39,7 @@ jobs:
       - run: node tests/iso-note-workflow-browser.mjs
       - run: node tests/generic-workflow-browser.mjs
       - run: node tests/multi-join-workflow-browser.mjs
+      - run: node tests/report-canvas-browser.mjs
       - run: node tests/support-revision-workflow-browser.mjs
       - run: node tests/workflow-warning-browser.mjs
       - run: node tests/iso-note-scale-browser.mjs
