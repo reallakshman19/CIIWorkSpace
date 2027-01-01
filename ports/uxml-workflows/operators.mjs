@@ -3,7 +3,7 @@
 import {AUTHORITY,TEMPLATE_SCHEMA,exactKeys,identifier,stableJson,hashBytes,makeArtifact,immutable} from '../../core/workflow/contracts.mjs';
 import {operatorRegistry,executeWorkflow,validateTemplate} from '../../core/workflow/runner.mjs';
 import {readEvidenceGraph} from './graph.mjs';
-import {openRelationshipSession} from './relationships.mjs';
+import {openRelationshipSession,isLiveRelationshipSession} from './relationships.mjs';
 import {macroRegistry} from '../workflow-templates/macro-operators.mjs';
 import {typedDecimal} from '../workflow-templates/typed-report.mjs';
 import {encodeSource} from '../workflow-templates/table-source.mjs';
@@ -90,15 +90,46 @@ async function xlsx(headers,body){
  const sheet='<worksheet xmlns="'+ns+'"><sheetData>'+[headers,...body].map((row,i)=>'<row r="'+(i+1)+'">'+row.map((v,j)=>'<c r="'+excelCol(j)+(i+1)+'" t="inlineStr"><is><t xml:space="preserve">'+xesc(v)+'</t></is></c>').join('')+'</row>').join('')+'</sheetData></worksheet>';
  return zip(new Map(Object.entries({'[Content_Types].xml':'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>','_rels/.rels':'<Relationships xmlns="'+p+'"><Relationship Id="rId1" Type="'+r+'/officeDocument" Target="xl/workbook.xml"/></Relationships>','xl/workbook.xml':'<workbook xmlns="'+ns+'" xmlns:r="'+r+'"><sheets><sheet name="Report" sheetId="1" r:id="rId1"/></sheets></workbook>','xl/_rels/workbook.xml.rels':'<Relationships xmlns="'+p+'"><Relationship Id="rId1" Type="'+r+'/worksheet" Target="worksheets/sheet1.xml"/></Relationships>','xl/worksheets/sheet1.xml':sheet}).map(([k,v])=>[k,encode(v)])));
 }
-const report=op('graph.report',[T],'evidence.report',p=>{exactKeys(p,['columns'],'report');ids(p.columns,1,64)},async([t],p)=>{
- const fs=fields(t,p.columns),headers=[...p.columns,'Review status','Source lineage'],body=t.rows.map(r=>[...p.columns.map(k=>display(val(r,k))),r.review.join(' | '),stableJson(r.lineage)]);
+const report=op('graph.report',[T],'evidence.report',p=>{exactKeys(p,['columns','labels'],'report');ids(p.columns,1,64);if(p.labels!==undefined){check(Array.isArray(p.labels)&&p.labels.length===p.columns.length&&new Set(p.labels).size===p.labels.length&&p.labels.every(x=>typeof x==='string'&&x.length>0&&x.length<128&&!['Review status','Source lineage'].includes(x)),'Invalid output labels')}},async([t],p)=>{
+ const fs=fields(t,p.columns),headers=[...(p.labels??p.columns),'Review status','Source lineage'],body=t.rows.map(r=>[...p.columns.map(k=>display(val(r,k))),r.review.join(' | '),stableJson(r.lineage)]);
  const safe=(v,kind)=>kind==='decimal'&&typedDecimal(String(v))?v:/^\s*[=+\-@\t\r]/.test(String(v))?"'"+v:v;
  const csv=[headers.map(h=>quote(safe(h,'text'))).join(','),...body.map(r=>r.map((v,i)=>quote(safe(v,fs[i]?.kind??'text'))).join(','))].join('\r\n')+'\r\n';
- let bytes=null,xlsxWarning=null;try{bytes=await xlsx(headers,body)}catch(e){xlsxWarning=e.message}const header={schema:'uxml-evidence-report-v1',authority:AUTHORITY,analysisRelease:'BLOCKED',grain:t.grain??'REPORT_TABLE',columns:fs,rowCount:t.rows.length,sourceTableSha:await hashBytes(stableJson(t))};
+ let bytes=null,xlsxWarning=null;try{bytes=await xlsx(headers,body)}catch(e){xlsxWarning=e.message}const header={schema:'uxml-evidence-report-v1',authority:AUTHORITY,analysisRelease:'BLOCKED',grain:t.grain??'REPORT_TABLE',columns:fs,labels:headers,rowCount:t.rows.length,sourceTableSha:await hashBytes(stableJson(t))};
  const uxml='<?xml version="1.0" encoding="UTF-8"?>\n<UXML schemaVersion="uxml-evidence-report-v1" profile="UXML-EVIDENCE-REPORT">\n<Header data="'+xmlAttribute(stableJson(header).replace(/[\ufffe\uffff]/g,c=>'\\u'+c.charCodeAt(0).toString(16)))+'"/>\n<EvidenceReportRows>\n'+t.rows.map(r=>'<Item>'+jesc(r)+'</Item>').join('\n')+'\n</EvidenceReportRows>\n<EvidenceReportDiagnostics>'+jesc(t.diagnostics)+'</EvidenceReportDiagnostics>\n</UXML>\n';
  return {status:t.rows.some(r=>r.review.length)||t.diagnostics.length||xlsxWarning?'REVIEW':'PASS',data:{header,rows:t.rows.length,preview:body.slice(0,50),headers,csv,uxml,xlsxBase64:bytes?encodeSource(bytes):null,sha:{csv:await hashBytes(csv),uxml:await hashBytes(uxml),xlsx:bytes?await hashBytes(bytes):null},diagnostics:[...t.diagnostics,...(xlsxWarning?[{code:'XLSX_NOT_EVALUATED',message:xlsxWarning}]:[])]}};
 });
-export const graphRegistry=operatorRegistry([extract,audit,pivot,relation,traversal,report,...['macro.transform','macro.lookupText','macro.join','macro.group','macro.groupEvidence','macro.setDifference','macro.compareNumbers','macro.explodeSet'].map(k=>macroRegistry.get(k)).filter(Boolean)]);
+const navisCols=['viewGuid','viewName','tagId','commentId','supportHint','rawNote','SupportISONOTE','confidence','basis','x','y','z'];
+const navisLabels=['Navis View GUID','Navis View Name','Navis Tag ID','Navis Comment ID','Support Text Hint','Raw Comment','Support ISONOTE','confidence','Basis','X','Y','Z'];
+const navisExtract=op('navis.extract',[G],T,p=>{exactKeys(p,['role'],'Navis role');identifier(p.role)},async([input],p)=>{
+ const g=await graph(input),r=g.header.profile.roles.find(r=>r.id===p.role);check(r?.adapter==='navis-tags','Choose a declared Navis Annotation role');
+ const cols=navisCols.map(k=>{const f=r.fields.find(f=>f.id===k);return field(k,f?.kind==='numeric'?'decimal':'text',f?.unit)});
+ const out=[];for(const o of select(g,p.role,'Annotation')){const w=wFor(g,o),cells={},raw=o.fields.rawNote,ready=raw?.state==='PRESENT'&&o.fields.noteStatus?.raw==='COMMENT_RESOLVED';
+  for(const k of ['viewGuid','viewName','tagId','commentId','supportHint','rawNote','x','y','z']){const v=o.fields[k];cells[k]=v?.state==='PRESENT'?present(v.raw,wFor(g,o,k)):k==='rawNote'&&o.raw.commentBody!==null?present(o.raw.commentBody,wFor(g,o,k)):unknown(v?.state??'UNAVAILABLE',wFor(g,o,k))}
+  cells.SupportISONOTE=ready?present(raw.raw,wFor(g,o,'rawNote')):unknown('COMMENT_LINK_REVIEW',w);cells.confidence=present(ready?'COMMENT_RESOLVED_REPORT_ONLY':'REVIEW',w);cells.basis=present('View-scoped exact tag/comment occurrence; no model support association or native restraint assertion',w);
+  out.push(row('navis'+(out.length+1),cells,ready?[]:['COMMENT_LINK_REVIEW'],[o.id]));}
+ return result(table(cols,out,g.diagnostics.filter(d=>d.source===r.source&&d.role===r.id),'ONE_NAVIS_TAG_OCCURRENCE'));
+});
+export function navisTemplate(roleId){return {schema:TEMPLATE_SCHEMA,id:'NavisTagISONOTE',version:V,label:'Navis Tag → ISONOTE (single-source extraction)',authority:AUTHORITY,inputs:[{id:'graph',kind:G}],steps:[{id:'notes',op:'navis.extract',version:V,inputs:['graph'],params:{role:roleId}},{id:'report',op:'graph.report',version:V,inputs:['notes'],params:{columns:navisCols,labels:navisLabels}}],outputs:['notes','report']}}
+export async function navisReviewedReport(graphText,session,config){
+ check(isLiveRelationshipSession(session),'Live relationship session required; imported receipts cannot issue note associations');exactKeys(config,['supportId','pipe','existingNote'],'support field mapping');identifier(config.supportId);for(const k of ['pipe','existingNote'])if(config[k])identifier(config[k]);
+ const g=await readEvidenceGraph(graphText),snap=session.candidateSnapshot(),receipt=session.receipt();check(snap.graphSha===g.sha&&receipt.runSha===snap.runSha&&receipt.graphSha===g.sha,'Stale graph relationship receipt');
+ const source=g.header.profile.roles.find(r=>r.id===snap.recipe.sourceRole),target=g.header.profile.roles.find(r=>r.id===snap.recipe.targetRole);check(source?.adapter==='navis-tags'&&target?.adapter!=='navis-tags','Choose Navis Annotation as source and support role as target');
+ for(const k of ['supportId','pipe','existingNote'])if(config[k])check(target.fields.some(f=>f.id===config[k]),'Explicit target field not declared');
+ const by=new Map(g.objects.map(o=>[o.id,o])),byTarget=new Map(),accepted=new Map();for(const e of snap.edges){if(!byTarget.has(e.b))byTarget.set(e.b,[]);byTarget.get(e.b).push(e)}
+ for(const d of receipt.decisions)if(d.disposition==='REVIEWED_CANDIDATE'||d.disposition==='MANUAL_REPORT_ONLY'){if(!accepted.has(d.b))accepted.set(d.b,[]);accepted.get(d.b).push(d)}
+ const cols=['supportId','pipe','existingNote','SupportISONOTE','proposedNote','confidence','basis','viewGuid','tagId','commentId','alternate','targetObject'].map(k=>field(k));
+ const rows=[];for(const id of snap.targetIds){const o=by.get(id),w=wFor(g,o),candidates=byTarget.get(id)??[],decisions=accepted.get(id)??[],d=decisions.length===1?decisions[0]:null,tag=d?by.get(d.a):null,note=tag?.fields.rawNote;
+  const targetV=k=>{const f=config[k]&&o.fields[config[k]];return f?.state==='PRESENT'?present(f.raw,wFor(g,o,config[k])):unknown('TARGET_FIELD_UNRESOLVED',w)};
+  const qualified=snap.complete&&candidates.length===1&&d?.disposition==='REVIEWED_CANDIDATE'&&d.classification==='ELIGIBLE_CANDIDATE_REVIEW'&&candidates[0].a===d.a&&note?.state==='PRESENT'&&o.fields[config.supportId]?.state==='PRESENT';
+  const tw=tag?wFor(g,tag,'rawNote'):[],tagV=k=>tag?.fields[k]?.state==='PRESENT'?present(tag.fields[k].raw,wFor(g,tag,k)):unknown('NO_REVIEWED_TAG',w);
+  const status=qualified?'REVIEWED_REPORT_ASSOCIATION':candidates.length>1?'AMBIGUOUS_TAGS_REVIEW':!snap.complete?'INCOMPLETE_SEARCH':d?'MANUAL_OR_UNRESOLVED_REVIEW':'NO_REVIEWED_ASSOCIATION';
+  rows.push(row('assoc'+(rows.length+1),{supportId:targetV('supportId'),pipe:targetV('pipe'),existingNote:targetV('existingNote'),SupportISONOTE:qualified?present(note.raw,tw):unknown(status,w),proposedNote:note?.state==='PRESENT'?present(note.raw,tw):unknown(status,w),confidence:present(status,w),basis:present((d?d.reason+' · ':'')+'Report association; no native restraint edits',w),viewGuid:tagV('viewGuid'),tagId:tagV('tagId'),commentId:tagV('commentId'),alternate:present(stableJson(candidates.map(e=>({annotation:e.a,classification:e.classification}))),w),targetObject:present(id,w)},qualified?[]:[status],[id,...(tag?[tag.id]:[])]));
+ }
+ const t=table(cols,rows,[],'ONE_TARGET_SUPPORT_OCCURRENCE'),p={columns:cols.map(c=>c.id),labels:['Name of the element','PIPE','ISOMETRIC NOTES','Support ISONOTE','Proposed Note','confidence','Basis','Navis View GUID','Navis Tag ID','Navis Comment ID','Alternate Match','Target Object']};
+ const reportResult=await report.run([t],p);
+ return {report:reportResult.data,receipt:{schema:'CIIWorkSpace.NavisReviewedReport/1',authority:AUTHORITY,graphSha:g.sha,relationshipRunSha:snap.runSha,relationshipReceiptSha:receipt.receiptSha,registration:receipt.registration??null,reviewRevision:receipt.revision,outputSha:reportResult.data.sha,config}};
+}
+export const graphRegistry=operatorRegistry([extract,audit,pivot,relation,traversal,report,navisExtract,...['macro.transform','macro.lookupText','macro.join','macro.group','macro.groupEvidence','macro.setDifference','macro.compareNumbers','macro.explodeSet'].map(k=>macroRegistry.get(k)).filter(Boolean)]);
 export function extractTemplate(graphRole,columns,{auditRequired=[],uniqueKeys=[]}={}){
  const steps=[{id:'extract',op:'graph.extract',version:V,inputs:['graph'],params:{role:graphRole,columns}}];if(auditRequired.length||uniqueKeys.length)steps.push({id:'audit',op:'graph.audit',version:V,inputs:['extract'],params:{required:auditRequired,uniqueKeys}});
  steps.push({id:'report',op:'graph.report',version:V,inputs:[steps.at(-1).id],params:{columns:['objectId','sourceId','objectType','label',...columns.map(x=>x.out),...(auditRequired.length||uniqueKeys.length?['auditStatus']:[])]}});

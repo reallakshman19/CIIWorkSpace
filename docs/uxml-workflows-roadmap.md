@@ -16,3 +16,22 @@ input is required. Existing UXML Compare and Transfer remain independent.
 ## G01 contract
 `uxml-evidence-graph-v1` contains a source registry with original byte payload and SHA-256, explicit source/profile declaration, object occurrence IDs scoped by source and role, source hierarchy `CONTAINS` edges, raw cells or XML element attributes/text, normalized lexical field values, numeric unit declaration, and optional report-display point with three named field witnesses. Field witness is relative to the parent object's source occurrence; the object's witness provides the source SHA and row or XML offsets. Group containers are report groupings, not engineering ownership. No inferred relationships or geometry. A row with malformed coordinates stays auditable as table evidence.
 Whole artifact is serialized deterministically and re-open requires byte-exact reconstruction from source and profile. Native converter gates refuse this envelope and its graph sections. No native-write or analysis authority. The XLSX intake is limited to UTF-8 OOXML ZIP32, exact worksheet name, row 1 headers, stored/deflated internal parts, explicit Excel row/cell witnesses; formulas are never evaluated, their raw cached tokens are retained and flagged UNVERIFIED, and error cells are diagnostic-only. Unsupported archives/types report a clear error, and no external links or macros execute. Header names optionally bind exactly; duplicate headers retain column ordinal. Current design limits: 8 sources, 16 roles, 16 MiB per source, 64 MiB aggregate sources, 64 profile fields per role, 16 group levels, 64 XML levels, 200,000 objects, 128 MiB serialized graph.
+
+## G04 Navis slice
+The Navis adapter consumes exchange/viewpoints/view/comments/comment/body and
+redlines/rltag/pos3d/pos3f from the original XML. Within-document tag/comment
+occurrences are explicit scoped identities; raw comment and parsed note tokens
+are evidence, not support-law changes. Bounds-only occurrence is table-only.
+An explicitly declared frame and source length unit are required for XYZ.
+Support tables can declare three disjoint regex capture bindings within a POS
+cell (original source and capture offsets remain available). The single-input
+Navis extract emits comment text, not a model-support match. An optional support
+association uses the same role connector canvas. Differing frames require
+explicit paired anchors: one translation with parallel axes declared, or
+three or more noncollinear proper rigid anchors with residual tolerance.
+Registration is report display only; boundary uncertainty remains REVIEW.
+Only a unique eligible live-reviewed pair can emit an associated Support
+ISONOTE column; unresolved/ambiguous alternatives retain proposed raw text,
+with existing note separate. Route directives are not interpreted as automated
+physical propagation; any later bounded route association must use explicit
+reviewed source relationships, not guessed topology. No native writes.
