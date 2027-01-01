@@ -25,6 +25,9 @@ const info=(report={})=>({sourceCommit:SOURCE_COMMIT,analysisRelease:'HOLD',...r
 function held(name,message,outputs=[]){
   return {ok:false,blocked:true,reviewOnly:true,reason:String(message),outputs:[...outputs,audit(stem(name)+'.workbench-hold.audit.json',info({releaseBlocked:true,message:String(message)}))],logs:{stdout:[],stderr:[String(message)]}};
 }
+function evidenceGraphRoot(root){
+  return root.attributes?.schemaVersion==='uxml-evidence-graph-v1'||root.attributes?.profile==='UXML-EVIDENCE-GRAPH'||root.children.some(n=>['GraphSources','GraphObjects','GraphRelations','GraphDiagnostics'].includes(n.name.split(':').at(-1)));
+}
 function checkXml(text){
   if(/<!\s*(DOCTYPE|ENTITY)\b/i.test(text))throw Error('DTD and entity declarations are not accepted.');
 }
@@ -172,7 +175,7 @@ function transferReviewOrigin(text){
 }
 async function uxmlToXml(bytes,name,options){
   const text=decode(bytes);
-  checkXml(text);parseStrictXml(text);
+  checkXml(text);if(evidenceGraphRoot(parseStrictXml(text)))return held(name,'Evidence graph UXML is report-only; native XML regeneration is unavailable.');
   const doc=fromUxmlXml(text);
   const builder=builderOrigin(doc);
   const inputXml=doc.sources.filter(s=>s.id==='INPUTXML-ORIGINAL'||s.format==='CAESARII_INPUTXML'&&typeof s.sourceText==='string');
@@ -239,7 +242,7 @@ async function uxmlToCii(bytes,name,options){
   if(/\.zip$/i.test(name))files=await (await import('../../vendor/converters/tabs/model-converters/history/run.js')).unpackProject(files[0]);
   else if(options.historyBytes)files.push(input(options.historyName||'external.ciihistory.zip',await bytesOf(options.historyBytes),'history'));
   const primary=files.find(f=>f.role==='primary'),text=decode(primary.bytes);
-  checkXml(text);parseStrictXml(text);
+  checkXml(text);if(evidenceGraphRoot(parseStrictXml(text)))return held(name,'Evidence graph UXML is report-only; native CII generation is unavailable.');
   const {isPtsReviewArchive,ptsOriginalSource}=await import('../../vendor/converters/tabs/model-converters/history/pts-review-source.js');
   const pts=isPtsReviewArchive(text),inner=pts?ptsOriginalSource(text):text;if(pts)parseStrictXml(inner);const doc=fromUxmlXml(inner);
   for(const source of doc.sources||[])if(psiSource(source)&&typeof source.sourceText==='string'&&await hash(utf8.encode(source.sourceText))!==source.hash)return held(name,'Embedded PSI116 source hash mismatch; no native write.');

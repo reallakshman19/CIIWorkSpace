@@ -5,6 +5,7 @@ export const PORTS=Object.freeze({
  pipeline:{label:'Pipeline 3D Model',description:'Sheet transforms, grade profile, marker and pipeline geometry',load:()=>import('../ports/pipeline/index.mjs')},
  'uxml-compare':{label:'UXML Compare',description:'Independent UXML type, object and field review',load:()=>import('../ports/uxml-review/compare.mjs')},
  'uxml-transfer':{label:'UXML Transfer',description:'Reviewed UXML field transfer and new-copy metadata export',load:()=>import('../ports/uxml-review/transfer.mjs')},
+ 'uxml-workflows':{label:'UXML Workflows',description:'Single or multi-source report-only evidence graph',load:()=>import('../ports/uxml-workflows/workspace.mjs')},
  converters:{label:'Converters',description:'CII dialect, XML and lossless UXML conversion routes',load:()=>import('../ports/converters/index.mjs')}
 });
 export function artifactPayload(value){

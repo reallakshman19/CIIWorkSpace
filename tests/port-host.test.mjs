@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {PORTS,artifactPayload,artifactName,convertedArtifact,toDownloadBlob} from '../core/port-host.mjs';
 test('All six native utility mount routes are explicit and independently addressable',()=>{
- assert.deepEqual(Object.keys(PORTS),['names','xml-builder','pipeline','uxml-compare','uxml-transfer','converters']);
+ assert.deepEqual(Object.keys(PORTS),['names','xml-builder','pipeline','uxml-compare','uxml-transfer','uxml-workflows','converters']);
  const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
  for(const key of Object.keys(PORTS))assert.match(html,new RegExp('data-tab="'+key+'"'));
  assert.doesNotMatch(html,/<iframe\b/i);
