@@ -25,14 +25,15 @@ export function psMappingMacro({allowUnitlessGaps=false}={}){
  join('componentPairs','modelFields','referenceFields',['support','lineKey'],['support','lineKey'],'ref_','identity','full'),
  step('componentEvidence','macro.compareNumbers',['componentPairs'],{rules:[{out:'guideGapStatus',left:'gapMm',right:'ref_guideGap',whenField:'provided',whenValue:'GUIDE',tolerance:'0'},{out:'stopGapStatus',left:'gapMm',right:'ref_stopGap',whenField:'provided',whenValue:'LINE_STOP',tolerance:'0'},{out:'restClearanceStatus',left:'gapMm',right:'ref_restClearance',whenField:'provided',whenValue:'REST',tolerance:'0'}]}),
  group('referenceGroups','referenceFields',['lineKey','node'],'required','requiredSet'),
- group('modelGroups','componentPairs',['lineKey','ref_node'],'provided','providedSet'),
- join('groupPairs','referenceGroups','modelGroups',['lineKey','node'],['lineKey','ref_node'],'model_','groupIdentity','full'),
+ step('referenceParticipants','macro.selectRelationSide',['componentPairs'],{side:'target'}),
+ group('modelGroups','referenceParticipants',['ref_lineKey','ref_node'],'provided','providedSet'),
+ join('groupPairs','referenceGroups','modelGroups',['lineKey','node'],['ref_lineKey','ref_node'],'model_','groupIdentity','full'),
  step('groupEvidence','macro.setDifference',['groupPairs'],{required:'requiredSet',provided:'model_providedSet',missing:'missing',extra:'extra',status:'coverage'}),
  step('missingEvents','macro.explodeSet',['groupEvidence'],{source:'missing',out:'missingToken'}),
  csv('missingCsv','missingEvents',[['lineKey','Line key'],['node','Reference node'],['missingToken','Missing evidence token (not a model row)'],['coverage','Group evidence']]),
  csv('componentsCsv','componentEvidence',[['support','Model support'],['ref_support','Reference support'],['ref_node','Reference node'],['pipe','Model line'],['ref_line','Reference line'],['identity','Correspondence'],['dtxr','Model DTXR'],['ref_note','Reference ISONOTE'],['gap','Raw model gap'],['gapMm','Model gap (declared mm)'],['guideGapStatus','Guide gap evidence'],['stopGapStatus','Line stop gap evidence'],['restClearanceStatus','REST clearance evidence']]),
  csv('groupsCsv','groupEvidence',[['lineKey','Line key'],['node','Reference node'],['requiredSet','Required tokens'],['model_providedSet','Provided component tokens'],['missing','Missing tokens (review)'],['extra','Extra tokens (review)'],['coverage','Group coverage evidence']])];
- return make('ps-mapping-macro','PS Mapping · component and group evidence',slots,steps,['modelUxml','referenceUxml','modelFields','referenceFields','componentPairs','componentEvidence','groupEvidence','missingEvents','componentsCsv','groupsCsv','missingCsv']);
+ return make('ps-mapping-macro','PS Mapping · component and group evidence',slots,steps,['modelUxml','referenceUxml','modelFields','referenceFields','componentPairs','referenceParticipants','componentEvidence','groupEvidence','missingEvents','componentsCsv','groupsCsv','missingCsv']);
 }
 export function psnmMacro({allowUnitlessBore=false}={}){
  const slots=['ps','nodes','diameter','mandatoryPs','mandatoryNodes'],num='([+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+))',coord='^\\s*'+num+'\\s*mm\\.?\\s*$',borePattern='^\\s*'+gapNum+(allowUnitlessBore?'(?:\\s*mm\\.?)?':'\\s*mm\\.?')+'\\s*$';
