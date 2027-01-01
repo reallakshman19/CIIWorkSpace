@@ -1,3 +1,4 @@
+import {runNativeEncodingBrowser} from './native-encoding-browser.mjs';
 import {createRequire} from 'node:module';
 import {spawn,execFileSync} from 'node:child_process';
 import os from 'node:os';
@@ -153,4 +154,5 @@ try{
  assert.equal(deltaDenied,44);assert.equal(deltaMixed,44);assert.equal(deltaCopies,72);
  console.log(JSON.stringify({deltaBrowserDenials:deltaDenied,deltaMixedAtomicDenials:deltaMixed,deltaExactCopies:deltaCopies}));
  assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'PASS',rows:r.counts.rows,selected:n,wall:copy.wallChanges.length,slots:copy.slotChanges.length,previewApprovalSeparated:true,compactEvidence:true,download:copy.postSha256,undo:copy.undoSha256}));
+ await runNativeEncodingBrowser(browser,url);
 }finally{if(browser)await browser.close();server.kill()}
