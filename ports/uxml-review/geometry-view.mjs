@@ -93,7 +93,9 @@ export function mountGeometry(root,{state,rule,links,connect,handleLink}){
   svg.setPointerCapture(e.pointerId);
  });
  svg.addEventListener('pointermove',e=>{
-  if(!ownsPointer(gesture,e)||gesture.key&&!gesture.orbit)return;
+  if(!ownsPointer(gesture,e))return;
+  if(!svg.hasPointerCapture(e.pointerId)){cancelGesture();return}
+  if(gesture.key&&!gesture.orbit)return;
   if(container.clientWidth!==viewWidth){cancelGesture();schedule();return}
   const q=local(e),dx=q[0]-gesture.q[0],dy=q[1]-gesture.q[1];gesture.q=q;
   if(gesture.orbit){camera.yaw=(camera.yaw+dx*.4)%360;camera.pitch=Math.max(-89,Math.min(89,camera.pitch+dy*.4));reproject();syncCamera()}
@@ -101,6 +103,7 @@ export function mountGeometry(root,{state,rule,links,connect,handleLink}){
  });
  svg.addEventListener('pointerup',e=>{
   if(!ownsPointer(gesture,e))return;
+  if(!svg.hasPointerCapture(e.pointerId)){cancelGesture();return}
   const g=gesture;cancelGesture();if(g.orbit||!g.key){queueRefine();return}if(container.clientWidth!==viewWidth)return;
   flush();const q=local(e),s=side(q),h=hit(q,s);
   if(h.kind==='ambiguous'){warnAmbiguous();return}

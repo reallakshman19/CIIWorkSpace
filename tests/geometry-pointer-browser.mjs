@@ -42,10 +42,17 @@ export async function runPointerCustody(browser,url){
    await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[t1,{...t2,x:t2.x+12,y:t2.y+12}]});
    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();assert.equal(new Set((await h.svg.getAttribute('data-test-touch-ids')).split(',').filter(Boolean)).size,2);await noPair(h);
    selected=await h.pos('A','A-1');target=await h.pos('B','B-0');
-   // Force real capture loss between mouse down and release; no stale drag may commit.
+   // Release pending capture before the first captured move. No lost-capture event
+   // is guaranteed in Chromium here; the stale gesture must still never commit.
    await h.svg.evaluate(svg=>svg.addEventListener('pointerdown',e=>{svg.dataset.testPointer=String(e.pointerId)},{once:true,capture:true}));
-   await h.svg.evaluate(svg=>{svg.dataset.testLost='0';svg.addEventListener('lostpointercapture',()=>{svg.dataset.testLost='1'},{once:true})});
    await h.page.mouse.move(selected.x,selected.y);await h.page.mouse.down();
+   await h.svg.evaluate(e=>{const id=Number(e.dataset.testPointer);if(!e.hasPointerCapture(id))throw Error('Pending pointer capture was not acquired');e.releasePointerCapture(id)});
+   await h.page.mouse.move(target.x,target.y,{steps:5});await h.page.mouse.up();await noPair(h);
+   // Separately require real got/lostpointercapture after a captured move.
+   selected=await h.pos('A','A-1');target=await h.pos('B','B-0');
+   await h.svg.evaluate(svg=>{svg.dataset.testGot='0';svg.dataset.testLost='0';svg.addEventListener('pointerdown',e=>{svg.dataset.testPointer=String(e.pointerId)},{once:true,capture:true});svg.addEventListener('gotpointercapture',()=>{svg.dataset.testGot='1'},{once:true});svg.addEventListener('lostpointercapture',()=>{svg.dataset.testLost='1'},{once:true})});
+   await h.page.mouse.move(selected.x,selected.y);await h.page.mouse.down();await h.page.mouse.move(selected.x+1,selected.y+1);
+   assert.equal(await h.svg.getAttribute('data-test-got'),'1');
    await h.svg.evaluate(e=>{const id=Number(e.dataset.testPointer);if(!e.hasPointerCapture(id))throw Error('Pointer capture was not acquired');e.releasePointerCapture(id)});
    await h.page.mouse.move(target.x,target.y,{steps:5});await h.page.mouse.up();assert.equal(await h.svg.getAttribute('data-test-lost'),'1');await noPair(h);
    selected=await h.pos('A','A-1');const box=await h.svg.boundingBox();await drag(h.page,selected,{x:Math.min(1439,box.x+box.width+2),y:box.y+20});await noPair(h);
@@ -57,7 +64,7 @@ export async function runPointerCustody(browser,url){
    await h.id('projection').selectOption('XY');await h.scroll();
    selected=await h.pos('A','A-1');target=await h.pos('B','B-0');await drag(h.page,selected,target);
    const r=await h.receipt();assert.equal(r.pairs.length,1);assert.equal(r.pairs[0].source,selected.key);assert.equal(r.pairs[0].target,target.key);
-   assert.deepEqual(h.errors,[]);results.push({pointsPerSide:n,ambiguousDragDenied:true,ambiguousClickDenied:true,exactFilter:true,secondaryPointerNoMapping:true,lostCaptureNoMapping:true,outsideReleaseNoMapping:true,projectionChangeNoMapping:true,uniqueDragExactPair:true});
+   assert.deepEqual(h.errors,[]);results.push({pointsPerSide:n,ambiguousDragDenied:true,ambiguousClickDenied:true,exactFilter:true,secondaryPointerNoMapping:true,pendingCaptureReleaseNoMapping:true,lostCaptureNoMapping:true,outsideReleaseNoMapping:true,projectionChangeNoMapping:true,uniqueDragExactPair:true});
   }finally{await h.page.close()}
  }
  console.log(JSON.stringify({geometryPointerCustody:results,status:'PASS'}));

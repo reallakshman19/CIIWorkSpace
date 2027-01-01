@@ -49,7 +49,6 @@ async function panTimes(page,h){
  return samples;
 }
 export async function runGeometryNavigation(browser,url){
- await runPointerCustody(browser,url);
  const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true});page.setDefaultTimeout(180000);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  const fixture=n=>Object.fromEntries(['A','B'].map(s=>[s,Buffer.from(physicalFixture(s,n))]));
@@ -108,4 +107,5 @@ export async function runGeometryNavigation(browser,url){
  }finally{await oldPage?.close();await newPage?.close();server?.kill();try{execFileSync('git',['worktree','remove','--force',base],{cwd,stdio:'ignore'})}catch{}await fs.rm(dir,{recursive:true,force:true});await page.close()}
  assert.deepEqual(errors,[]);
  console.log(JSON.stringify({status:'PASS',geometryNavigation:{projectionModes:5,registrationCounts:[3,8,16,32],receiptInvariant:true,firstAnchorPreserved:true,narrowViewport:true,denseIdentity:true,performance:timings,performanceTargetMet:timings.every(x=>x.zoomReductionPct>=20&&x.panReductionPct>=20)}}));
+ await runPointerCustody(browser,url);
 }
