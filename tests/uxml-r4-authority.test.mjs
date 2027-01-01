@@ -43,3 +43,11 @@ test('R12 malformed catalogue ownership map never implies authored authority',as
  assert.equal(catalogueAuthority({value:{rawAttributes:{}}},'odMm').held,false);
  assert.equal(catalogueAuthority({value:{}},'odMm').held,false);
 });
+test('Document-level restraint coupling does not prevent independent authored process review',async()=>{
+ const A=await discover(change(g=>g.header.additionalRestraints=[{supportAnchorId:'A-NR',cnode:'REMOTE',type:14}])),B=await discover(sampleUxml('B')),x=[...A.objects.values()].find(o=>o.id==='A-C1'),y=[...B.objects.values()].find(o=>o.id==='B-C1'),r=typeRule(A,B,x.typeKey,y.typeKey),p=objectPair(A,B,r,x.key,y.key),f=fieldRule(A,B,r,'/derived/engineeringAttributes/TEMPERATURE-1','/derived/engineeringAttributes/TEMPERATURE-1'),row=preview(A,B,[r],[p],[f]).rows[0];assert.equal(row.status,'AUTHORED_PROCESS_COPY_REVIEW');const out=await exportCopy(A,B,[r],[p],[f],'A→B',[row.id]);assert.equal(out.original,B.text);
+});
+
+test('R4 sealed synthetic worker and section replay, no artifact uploader',async()=>{
+ const {spawnSync}=await import('node:child_process'),{fileURLToPath}=await import('node:url'),root=fileURLToPath(new URL('..',import.meta.url));
+ const r=spawnSync(process.execPath,['tests/uxml-r4-frozen-replay.mjs','18'],{cwd:root,encoding:'utf8',maxBuffer:4*1024*1024});assert.equal(r.status,0,r.stderr);assert.match(r.stdout,/120\/120 PASS/);
+});

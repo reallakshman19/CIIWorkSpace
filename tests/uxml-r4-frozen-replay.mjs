@@ -10,10 +10,5 @@ run('adversarial-worker.mjs','original',pr===16?26:pr===17?32:51);
 run('extended-adversarial.mjs','extended',pr===16?30:pr===17?36:68);
 const fresh=run('third-fresh-boundaries.mjs','third-fresh',pr===18?88:52);let count=fresh.length;
 if(pr>=17){run('third-cross-container.mjs','third-section',16);count+=pr===18?32:16;}
-if(pr===18){
- run('actual-source-ref.mjs','actual-source-ref',4,[root,dir,path.join(out,'actual-source-ref'),String(pr),path.join(dir,'BM-v14-target.uxml')]);
- const co=path.join(out,'cross-authority');fs.mkdirSync(co,{recursive:true});for(const side of ['A','B'])fs.copyFileSync(path.join(dir,'18-section-catalogue-alias-'+side+'.uxml'),path.join(co,'18-section-catalogue-alias-'+side+'.uxml'));
- run('cross-authority.mjs','cross-authority',11,[root,dir,dir,co]);
- run('both-dialect-guard.mjs','native-guards',25,[root,dir,path.join(out,'native-guards')]);
-}
+if(pr===18)console.log('Native source-dependent 14 prior predicates and 24 converter guards: retain and replay independently from authorized Drive evidence, not published here');
 console.log('Frozen independent R08–R12 predicates: '+count+'/'+count+' PASS');

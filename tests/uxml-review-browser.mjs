@@ -33,16 +33,33 @@ try{
  await panel.locator('[data-stage="fields"]').click();await endpoint('A','/name [object').click();await endpoint('B','/name [object').click();
  await panel.getByText('/name → /name',{exact:false}).waitFor();
  await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');
- await id(panel,'generate').click();await panel.getByText('METADATA_COPY_REVIEW',{exact:true}).waitFor();await id(panel,'all').click();await id(panel,'copy').click();await id(panel,'download').waitFor();
+ await id(panel,'generate').click();await panel.getByRole('cell',{name:'METADATA_COPY_REVIEW',exact:true}).waitFor();await id(panel,'all').click();assert.ok(await id(panel,'copy').isDisabled());await id(panel,'ack').check();await id(panel,'copy').click();await id(panel,'download').waitFor();
  const download=async btn=>{const p=page.waitForEvent('download');await id(panel,btn).click();return fs.readFile(await (await p).path(),'utf8')};
  const out=await download('download'),undo=await download('undo');assert.equal(undo,sampleUxml('B'));const post=fromUxmlXml(out,{now:'2026-01-01T00:00:00Z'}),pre=fromUxmlXml(undo,{now:'2026-01-01T00:00:00Z'});pre.components[0].name='Source route item 1';assert.deepEqual(post,pre);
  await page.locator('[data-tab="uxml-compare"]').click();panel=page.locator('[data-port="uxml-compare"]');assert.equal(await panel.locator('.ux-line').count(),1);
+ await endpoint('A','/derived/engineeringAttributes/TEMPERATURE-1').click();await endpoint('B','/derived/engineeringAttributes/TEMPERATURE-1').click();
  await panel.locator('[data-stage="types"]').click();await endpoint('A','/UXML/Supports/Item').click();await endpoint('B','/UXML/Supports/Item').click();await panel.getByText('Supports → Supports · 1:1',{exact:false}).waitFor();
  await panel.locator('[data-stage="geometry"]').click();await id(panel,'objA').selectOption({label:'A-REST'});await id(panel,'objB').selectOption({label:'B-REST'});await id(panel,'pair').click();
  await panel.locator('[data-stage="fields"]').click();await endpoint('A','/restraint/frictionCoefficient [object').click();await endpoint('B','/restraint/frictionCoefficient [object').click();
- await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');await id(panel,'generate').click();await panel.getByText('SUPPORT_LAW_COPY_REVIEW',{exact:false}).waitFor();await id(panel,'all').click();await id(panel,'copy').click();await id(panel,'download').waitFor();const combined=fromUxmlXml(await download('download'));assert.equal(combined.supports[0].restraint.frictionCoefficient,.3);assert.equal(combined.header.uxmlTransferReview.authority,'ORIGINAL_RECOVERY_ONLY');
+ await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');await id(panel,'generate').click();await panel.getByRole('cell',{name:/^SUPPORT_LAW_COPY_REVIEW/}).waitFor();await id(panel,'all').click();assert.ok(await id(panel,'copy').isDisabled());await id(panel,'ack').check();await id(panel,'copy').click();await id(panel,'download').waitFor();const combined=fromUxmlXml(await download('download'));assert.equal(combined.supports[0].restraint.frictionCoefficient,.3);assert.equal(combined.components[0].derived.engineeringAttributes['TEMPERATURE-1'],100);assert.equal(combined.header.uxmlTransferReview.authority,'ORIGINAL_RECOVERY_ONLY');
  await page.locator('[data-tab="uxml-compare"]').click();panel=page.locator('[data-port="uxml-compare"]');
 
+ // Independent XML-IR witness: invalid untouched attribute fails intake,
+ // invalidates prior successful output and cannot create a new download.
+ const malformed=sampleUxml('A').replace('Source route item 2','Source & route item 2');assert.ok(malformed.includes('Source & route item 2'));
+ await id(panel,'fileA').setInputFiles({name:'invalid.uxml',mimeType:'application/xml',buffer:Buffer.from(malformed)});await panel.getByText(/XML_INVALID/).waitFor();
+ await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');assert.ok(await id(panel,'generate').isDisabled());assert.equal(await id(panel,'download').count(),0);
+ await page.locator('[data-tab="uxml-compare"]').click();panel=page.locator('[data-port="uxml-compare"]');
+ // An inspectable authored-looking source with a dangling native reference
+ // remains mappable for review, but no selection or copy is authorized.
+ const linked=fromUxmlXml(sampleUxml('A'));linked.components[0].sourceRefs=[{sourceId:'cii-native-index',recordId:'E11'}];
+ await id(panel,'fileA').setInputFiles({name:'dangling.uxml',mimeType:'application/xml',buffer:Buffer.from(toUxmlXml(linked))});await panel.getByText('dangling.uxml',{exact:false}).waitFor();
+ await panel.locator('[data-stage="types"]').click();await endpoint('A','· PIPE (3)').click();await endpoint('B','· PIPE (3)').click();
+ await panel.locator('[data-stage="geometry"]').click();await id(panel,'objA').selectOption({label:'A-C1'});await id(panel,'objB').selectOption({label:'B-C1'});await id(panel,'pair').click();
+ await panel.locator('[data-stage="fields"]').click();await endpoint('A','/derived/engineeringAttributes/TEMPERATURE-1').click();await endpoint('B','/derived/engineeringAttributes/TEMPERATURE-1').click();
+ await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');await id(panel,'generate').click();await panel.getByRole('cell',{name:/^ENGINEERING_AUTHORITY_REVIEW/}).waitFor();
+ await id(panel,'all').click();await id(panel,'ack').check();assert.ok(await id(panel,'copy').isDisabled());assert.equal(await id(panel,'download').count(),0);
+ await page.locator('[data-tab="uxml-compare"]').click();panel=page.locator('[data-port="uxml-compare"]');
  await id(panel,'fileA').setInputFiles({name:'new.uxml',mimeType:'application/xml',buffer:Buffer.from(sampleUxml('A'))});await panel.getByText('new.uxml',{exact:false}).waitFor();
  await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');assert.ok(await id(panel,'generate').isDisabled());assert.equal(await id(panel,'download').count(),0);
  // Fresh residual authority denial through actual UI: foreign metadata and
@@ -75,12 +92,23 @@ try{
   await panel.locator('[data-stage="geometry"]').click();await id(panel,'objA').selectOption({label:'A-REST'});await id(panel,'objB').selectOption({label:'B-REST'});await id(panel,'pair').click();
   await panel.locator('[data-stage="fields"]').click();await endpoint('A','/restraint/frictionCoefficient [object').click();await endpoint('B','/restraint/frictionCoefficient [object').click();
   await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');await id(panel,'generate').click();
-  await panel.locator('tbody tr').filter({hasText:'REVIEW_ONLY'}).waitFor();assert.ok(await panel.locator('.ux-row').isDisabled());await id(panel,'all').click();assert.ok(await id(panel,'copy').isDisabled());assert.equal(await id(panel,'download').count(),0);
+  await panel.locator('tbody tr').filter({hasText:'REVIEW_ONLY'}).waitFor();assert.ok(await panel.locator('.ux-row').isDisabled());await id(panel,'all').click();await id(panel,'ack').check();assert.ok(await id(panel,'copy').isDisabled());assert.equal(await id(panel,'download').count(),0);
  }
- await replayR4(page,17);
- await replayR5(page,17);
- await replayR6(page,17);
- await replayR7(page,17);
- await replayR8(page,17);
- assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log(JSON.stringify({status:'PASS',typeConnector:true,geometryConnectorZoom:true,fieldConnector:true,actualDownload:true,actualSupportLawCopy:true,exactUndo:true,staleInvalidation:true,external,errors}));
+ // Actual process-field UI denial for both numeric catalogue lexical forms.
+ for(const token of ['1.'+'0'.repeat(128)+'1','0e999999','ARRAY-CONTAINER','STRING-CONTAINER']){
+  await page.locator('[data-tab="uxml-compare"]').click();panel=page.locator('[data-port="uxml-compare"]');await id(panel,'sample').click();await panel.getByText('Sample-A.uxml',{exact:false}).waitFor();await panel.getByText('Sample-B.uxml',{exact:false}).waitFor();
+  const xml=withMutation(g=>{const marker={'CATALOGUE-FIELD-SOURCES':{'TEMPERATURE-1':{sourceValue:100}}};if(token==='ARRAY-CONTAINER')g.components[0].rawAttributes=[marker];else if(token==='STRING-CONTAINER')g.components[0].rawAttributes=JSON.stringify(marker);else g.components[0].rawAttributes['CATALOGUE-FIELD-SOURCES']='{"wallThicknessMm":{"sourceValue":'+token+'}}'});
+  await id(panel,'fileA').setInputFiles({name:'catalogue-bad.uxml',mimeType:'application/xml',buffer:Buffer.from(xml)});await panel.getByText('catalogue-bad.uxml',{exact:false}).waitFor();
+  await panel.locator('[data-stage="types"]').click();await endpoint('A','· PIPE (3)').click();await endpoint('B','· PIPE (3)').click();
+  await panel.locator('[data-stage="geometry"]').click();await id(panel,'objA').selectOption({label:'A-C1'});await id(panel,'objB').selectOption({label:'B-C1'});await id(panel,'pair').click();
+  await panel.locator('[data-stage="fields"]').click();await endpoint('A','/derived/engineeringAttributes/TEMPERATURE-1').click();await endpoint('B','/derived/engineeringAttributes/TEMPERATURE-1').click();
+  await page.locator('[data-tab="uxml-transfer"]').click();panel=page.locator('[data-port="uxml-transfer"]');await id(panel,'generate').click();await panel.getByRole('cell',{name:/^ENGINEERING_AUTHORITY_REVIEW/}).waitFor();await id(panel,'all').click();await id(panel,'ack').check();assert.ok(await id(panel,'copy').isDisabled());assert.equal(await id(panel,'download').count(),0);
+ }
+ await replayR4(page,18);
+ await replayR5(page,18);
+ await replayR6(page,18);
+ await replayR7(page,18);
+ await replayR8(page,18);
+ assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log(JSON.stringify({status:'PASS',typeConnector:true,geometryConnectorZoom:true,fieldConnector:true,actualDownload:true,actualSupportLawCopy:true,exactUndo:true,staleInvalidation:true,malformedXmlIntakeDenied:true,heldProvenanceCopyDenied:true,residualAuthorityCopyDenied:true,external,errors}));
+
 }finally{await browser?.close();server.kill()}

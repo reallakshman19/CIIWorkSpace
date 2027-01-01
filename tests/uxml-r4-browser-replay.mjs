@@ -1,7 +1,9 @@
 // Execute sealed reviewer witnesses through actual Chromium module worker.
-import fs from 'node:fs/promises';import path from 'node:path';import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';import os from 'node:os';import {spawnSync} from 'node:child_process';import {fileURLToPath} from 'node:url';import path from 'node:path';import assert from 'node:assert/strict';
 export async function replayR4(page,pr){
- const dir=process.env.UXML_R4_EVIDENCE;assert.ok(dir,'Run frozen R4 replay and provide evidence directory');
+ const root=fileURLToPath(new URL('..',import.meta.url));
+ const dir=process.env.UXML_R4_EVIDENCE??await fs.mkdtemp(path.join(os.tmpdir(),'r4-browser-'));
+ if(!process.env.UXML_R4_EVIDENCE){const run=spawnSync(process.execPath,[path.join(root,'tests/uxml-r4-frozen-replay.mjs'),String(pr)],{cwd:root,env:{...process.env,UXML_R4_EVIDENCE:dir},encoding:'utf8',maxBuffer:4*1024*1024});assert.equal(run.status,0,run.stderr);}
  const logs=async label=>(await fs.readFile(path.join(dir,label+'.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
  const fresh=await Promise.all((await logs('third-fresh')).map(async r=>{const base=path.join(dir,'third-fresh',pr+'-'+r.id+'-'+r.direction.replace('→','to'));return {...r,A:await fs.readFile(base+'-A.uxml','utf8'),B:await fs.readFile(base+'-B.uxml','utf8')}}));
  const sections=pr>=17?await Promise.all((await logs('third-section')).map(async r=>{const base=path.join(dir,'third-section',r.id);return {...r,A:await fs.readFile(base+'-A.uxml','utf8'),B:await fs.readFile(base+'-B.uxml','utf8')}})):[];
