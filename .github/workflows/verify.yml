@@ -39,6 +39,7 @@ jobs:
       - run: node tests/iso-note-workflow-browser.mjs
       - run: node tests/generic-workflow-browser.mjs
       - run: node tests/support-revision-workflow-browser.mjs
+      - run: node tests/iso-note-scale-browser.mjs
       - run: node tests/uxml-interval-browser.mjs
       - run: node tests/static-browser-smoke.mjs
       - run: node tests/pipeline-workspace-browser.mjs
