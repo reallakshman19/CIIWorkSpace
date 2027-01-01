@@ -97,7 +97,9 @@ function resolveIdentityValidate(p){
  list(p.tiers,1,8);ids(p.tiers.map(t=>t.id));identifier(p.prefix);ids([p.statusField,p.basisField],2,2);
  for(const t of p.tiers){keys(t,['id','leftKeys','rightKeys']);ids(t.leftKeys,1,8);ids(t.rightKeys,1,8);check(t.leftKeys.length===t.rightKeys.length,'Identity tier arity');check(new Set([...p.leftContext,...t.leftKeys]).size===p.leftContext.length+t.leftKeys.length&&new Set([...p.rightContext,...t.rightKeys]).size===p.rightContext.length+t.rightKeys.length,'Context and tier keys must be distinct');}
 }
-const resolveIdentity=op('macro.resolveIdentity',[TABLE,TABLE],TABLE,resolveIdentityValidate,async ([a,b],p)=>{
+// Only the execution wrapper can mint this per-module capability; a recipe cannot.
+const verifiedConflictReview=Symbol('verified conflict review');
+const resolveIdentity=op('macro.resolveIdentity',[TABLE,TABLE],TABLE,resolveIdentityValidate,async ([a,b],p,o)=>{
  p.leftContext.forEach(k=>getField(a,k,'text'));p.rightContext.forEach(k=>getField(b,k,'text'));
  p.tiers.forEach(t=>{t.leftKeys.forEach(k=>getField(a,k,'text'));t.rightKeys.forEach(k=>getField(b,k,'text'));});
  const fields=mergedFields(a,b,p);ids([...fields.map(f=>f.id),p.basisField],1,192);
@@ -112,7 +114,7 @@ const resolveIdentity=op('macro.resolveIdentity',[TABLE,TABLE],TABLE,resolveIden
  const targetUnknownContexts=new Set(b.rows.filter(r=>p.tiers.every(t=>tuple(r,t.rightKeys)===null)).map(r=>tuple(r,p.rightContext)).filter(k=>k!==null));
  const used=new Set(),unresolved=new Set(),unresolvedBuckets=new Set(),edges=[],edgeTiers=[],contextConflicts=[],rejectedHigherTierConflicts=[],decisions=[],proposals=[];let complete=true,contextConflictsComplete=true,contextRejectedRows=0,higherScan=0;
  const leftSha=await tableSha(a),rightSha=await tableSha(b),review=p.conflictReview;
- if(review)check(review.sourceSha===leftSha&&review.targetSha===rightSha,'Stale context review; rerun before accepting');
+ if(review){check(o?.[verifiedConflictReview]===true,'Verified prior macro run required for context acceptance');check(review.sourceSha===leftSha&&review.targetSha===rightSha,'Stale context review; rerun before accepting');}
  const saveConflicts=(source,buckets,out)=>{if(!contextConflictsComplete)return;if(contextConflicts.length+rejectedHigherTierConflicts.length+buckets.reduce((n,h)=>n+h.rows.length,0)>100000){contextConflictsComplete=false;return;}const m=new Map();for(const {i,rows} of buckets)for(const z of rows){if(!m.has(z.id))m.set(z.id,[]);m.get(z.id).push(p.tiers[i].id);}for(const [target,tiers] of m)out.push({source,target,tiers});};
  for(const x of a.rows){
   const ck=tuple(x,p.leftContext),byTier=p.tiers.map((t,i)=>{const k=tuple(x,[...p.leftContext,...t.leftKeys]);return k===null?[]:ix[i].map.get(k)??[];});
@@ -253,6 +255,52 @@ const csvOp=op('macro.csv',[TABLE],'report.csv',csvValidate,async ([t],p)=>{
 export const macroRegistry=operatorRegistry([reportOperator,fromReport,transform,lookupText,join,resolveIdentity,selectRelationSide,group,groupEvidence,setDiff,compare,register,spatial,explode,coverage,candidateRows,csvOp]);
 export const macroOperators=[...macroRegistry.values()].map(o=>({id:o.id,inputs:o.inputs,output:o.output,version:o.version}));
 export const validateMacro=t=>validateTemplate(t,macroRegistry);
-export const executeMacro=(t,inputs,options)=>executeWorkflow(t,inputs,macroRegistry,options);
+// Live, immutable engine results are receipts. JSON, hashes and caller-created
+// objects are not receipts; a new process must rerun the unapproved recipe.
+// Weak keys avoid retaining prior runs beyond the caller's live reference.
+const issuedRuns=new WeakMap();
+const contextBinding=s=>s.op==='macro.resolveIdentity'?s.params.conflictReview:undefined;
+const recipeWithoutContext=t=>{const r=jsonCopy(t);for(const s of r.steps)if(s.op==='macro.resolveIdentity')delete s.params.conflictReview;return stableJson(r);};
+const sameBinding=(a,b)=>stableJson(a??null)===stableJson(b??null);
+function reviewAuthority(template,priorRun){
+ const prior=priorRun&&issuedRuns.get(priorRun);
+ const oldSteps=new Map(prior?.steps.map(s=>[s.id,s])??[]);
+ const changed=template.steps.filter(s=>!sameBinding(contextBinding(s),contextBinding(oldSteps.get(s.id)??{})));
+ return (s,p,ctx)=>{
+  check(prior&&priorRun.status!=='CANCELLED','Verified prior macro run required for context acceptance');
+  check(recipeWithoutContext(template)===recipeWithoutContext(prior),'Context review recipe changed; rerun before accepting');
+  check(stableJson(ctx.inputHashes)===stableJson(priorRun.inputHashes),'Context review source inputs changed; rerun before accepting');
+  check(changed.length===1&&!!contextBinding(changed[0]),'One context review stage change required');
+  const rel=priorRun.outputs[s]?.data.relation,old=contextBinding(oldSteps.get(s)??{});
+  check(rel&&rel.canAccept&&rel.complete&&rel.contextConflictsComplete,'Current complete prior context evidence required');
+  check(p.sourceSha===rel.leftSha&&p.targetSha===rel.rightSha,'Stale context review; rerun before accepting');
+  if(s!==changed[0].id){
+   // An unchanged previously verified decision may carry forward only from
+   // the live predecessor, with the same input/recipe custody.
+   check(old&&sameBinding(old,p)&&rel.accepted.length>0,'Prior context decision not verified');return;
+  }
+  check(p.priorRunSha===priorRun.runSha,'Context review prior run digest mismatch');
+  const pairKey=q=>stableJson([q.source,q.target]),previous=new Set(rel.accepted.map(pairKey)),eligible=new Set(rel.proposals.map(pairKey));
+  check(eligible.size>previous.size,'No pending eligible context proposal');
+  if(p.mode==='selected'){
+   const requested=new Set(p.pairs.map(pairKey));
+   check([...previous].every(k=>requested.has(k))&&requested.size===previous.size+1&&[...requested].every(k=>eligible.has(k)),'Select exactly one pending eligible fallback; retain prior selections');
+  }
+ };
+}
+export async function executeMacro(t,inputs,{priorRun,onStage,signal}={}){
+ const template=validateMacro(t),hasReview=template.steps.some(s=>contextBinding(s));
+ let registry=macroRegistry;
+ if(hasReview){
+  const authorize=reviewAuthority(template,priorRun);
+  // The ordinary exported registry always refuses a bound review. A single
+  // execution gets a private wrapper which can authorize only its exact stage.
+  registry=new Map(macroRegistry);
+  registry.set(resolveIdentity.id,Object.freeze({...resolveIdentity,async run(ts,p,o){if(p.conflictReview){authorize(o.stepId,p.conflictReview,o);return resolveIdentity.run(ts,p,{...o,[verifiedConflictReview]:true});}return resolveIdentity.run(ts,p,o);}}));
+ }
+ const result=await executeWorkflow(template,inputs,registry,{onStage,signal});
+ issuedRuns.set(result,template);
+ return result;
+}
 export function macroSpatialPairEvidence(a,b,p,source,target){const fa=axes(a,p.leftAxes),fb=axes(b,p.rightAxes);return inspectJoinPair(matcherDoc(a,'A',p.leftAxes),matcherDoc(b,'B',p.rightAxes),{id:'macro-spatial',source:'A',target:'B',cardinality:'1:1'},[{mode:'srss',tolerance:p.tolerance,A:{paths:p.leftAxes,unit:fa[0].unit},B:{paths:p.rightAxes,unit:fb[0].unit}}],source,target);}
 export {tableSha};
