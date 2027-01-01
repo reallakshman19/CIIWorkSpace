@@ -1,3 +1,4 @@
+import {filteredObjectKeys} from './geometry-model.mjs';
 import {mountGeometry} from './geometry-view.mjs';
 import {dynamicPanel,bindDynamic,dynamicVisible,dynamicState,dynamicReset} from './dynamic-ui.mjs';
 import {typeRule,objectPair,fieldRule,register,candidates,schemaTemplate,importSchemaTemplate} from './core.mjs';
@@ -31,7 +32,7 @@ function addPair(a,b){const r=rule();if(!r)throw Error('Select a type rule');sta
 function removePair(a,b){state.pairs=state.pairs.filter(x=>x.source!==a||x.target!==b);if(state.anchors.some(x=>x.source===a&&x.target===b)){state.anchors=state.anchors.filter(x=>x.source!==a||x.target!==b);state.fit=null;state.candidates=[];}changed();}
 function addField(a,b){const r=rule();if(!r)throw Error('Select a type rule');const f=fieldRule(...docs(),r,a,b);if(state.fields.some(x=>x.rule===r.id&&(x.source===a||x.target===b)))throw Error('Field already mapped for this collection');state.fields.push(f);changed();}
 function label(d,key){return d?.objects.get(key)?.id??key}
-function objectOptions(d,t,side){const needle=state.filter[side].toLowerCase();return t.objects.filter(k=>label(d,k).toLowerCase().includes(needle)||k===needle).slice(0,500).map(k=>[k,label(d,k)])}
+function objectOptions(d,t,side){const keys=filteredObjectKeys(d,t.objects,state.filter[side]),counts=new Map();for(const k of keys)counts.set(label(d,k),(counts.get(label(d,k))??0)+1);return keys.slice(0,500).map(k=>[k,counts.get(label(d,k))>1?label(d,k)+' · '+k:label(d,k)])}
 function pairRows(a,b,r){
  const needle=state.pairFilter.toLowerCase(),matches=state.pairs.filter(p=>p.rule===r.id&&(!needle||[p.source,p.target,label(a,p.source),label(b,p.target)].some(x=>String(x).toLowerCase().includes(needle))));
  state.pairPage=Math.min(state.pairPage,Math.max(0,Math.ceil(matches.length/100)-1));

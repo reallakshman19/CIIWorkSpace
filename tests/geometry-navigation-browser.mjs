@@ -1,3 +1,4 @@
+import {runPointerCustody} from './geometry-pointer-browser.mjs';
 // Real application, same browser and fixtures for predecessor/current timing. No mock renderer.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -37,15 +38,18 @@ async function gestureTimes(h){
 async function panTimes(page,h){
  const samples=[];
  // Real browser pointer capture; drag on empty top-left margin after restoring fit.
- await h.id('fit').click();await h.svg.scrollIntoViewIfNeeded();const b=await h.svg.boundingBox();
+ await h.id('fit').click();await h.svg.scrollIntoViewIfNeeded();await h.svg.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));const b=await h.svg.boundingBox();
  for(let i=0;i<5;i++){
+  const marker=await h.svg.locator('circle[data-side="A"]').first().evaluate(e=>({key:e.dataset.key,x:e.getAttribute('cx'),y:e.getAttribute('cy')}));
   await page.mouse.move(b.x+12,b.y+12);await page.mouse.down();
   const t=Date.now();await page.mouse.move(b.x+12+(i%2?15:26),b.y+25,{steps:3});await page.mouse.up();
   await h.svg.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));samples.push(Date.now()-t);
+  const after=await h.svg.evaluate((svg,key)=>{const e=[...svg.querySelectorAll('circle[data-side="A"]')].find(e=>e.dataset.key===key);return e?{x:e.getAttribute('cx'),y:e.getAttribute('cy')}:null},marker.key);assert.ok(!after||after.x!==marker.x||after.y!==marker.y,'Pan must actually move plotted geometry');
  }
  return samples;
 }
 export async function runGeometryNavigation(browser,url){
+ await runPointerCustody(browser,url);
  const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true});page.setDefaultTimeout(180000);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  const fixture=n=>Object.fromEntries(['A','B'].map(s=>[s,Buffer.from(physicalFixture(s,n))]));
