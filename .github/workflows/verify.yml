@@ -51,6 +51,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: node tests/uxml-evidence-graph-browser.mjs
       - run: node tests/uxml-evidence-relationships-browser.mjs
+      - run: node tests/uxml-evidence-operators-browser.mjs
       - run: node tests/uxml-review-browser.mjs
       - run: node tests/uxml-dynamic-browser.mjs
       - run: node tests/iso-note-workflow-browser.mjs
