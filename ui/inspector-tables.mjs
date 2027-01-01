@@ -516,14 +516,18 @@ export function renderMethodCReceipt(r){
     rawJsonDisclosure('Raw Method C receipt JSON',{transform:r.transform,route:r.routeReview,error:r.error,pairs:r.pairs,semantic:r.semantic});
 }
 
-export function renderMethodCCandidatesTable(candidates){
+export function renderMethodCCandidatesTable(candidates,ledger=null){
   if(!candidates)return '';
-  const rows=(candidates.rows??[]).slice(0,150).map(row=>
-    '<tr><td>'+esc(row.source)+'</td><td>'+esc(row.target??row.nearest?.between?.join('–')??'—')+'</td><td>'+numSpan(row.distance,'mm',3)+'</td><td class="num">'+(row.alternatives?.length??0)+'</td><td>'+badge(row.status,sevTone(row.status))+'</td></tr>'
-  ).join('');
+  const disposition=new Map((ledger?.rows??[]).map(row=>[String(row.source),row]));
+  const rows=(candidates.rows??[]).slice(0,150).map(row=>{
+    const d=disposition.get(String(row.source)),span=row.segment?.between?.join('–');
+    const context=(row.alternatives??[]).map(a=>a.target+' · '+(Number.isFinite(a.distance)?a.distance.toFixed(3):'—')+' mm · degree '+(row.degree??'—')+'→'+(a.degree??'—')).join('; ');
+    return '<tr><td>'+esc(row.source)+'</td><td>'+esc(row.target??span??'—')+'</td><td>'+numSpan(row.distance,'mm',3)+'</td><td>'+esc(context||'—')+'</td><td>'+badge(row.status,sevTone(row.status))+'</td><td>'+esc(d?.disposition?.replaceAll('_',' ')??'—')+(d?.confirmedTarget!=null?' → '+esc(d.confirmedTarget):'')+'</td></tr>';
+  }).join('');
   return '<details style="padding:0 14px 12px"><summary>Nearest candidate evidence ('+(candidates.rows?.length??0)+' source nodes)</summary>'+
-    wrapTable(['Source','Target / Span','Dist','Alts','Status'],rows,'eng-compact')+
+    wrapTable(['Source','Target / Span','Dist','Alternatives / degree evidence','Status','Review decision'],rows,'eng-compact')+
     rawJsonDisclosure('Raw candidates JSON',candidates)+
+    (ledger?rawJsonDisclosure('Full review decision ledger',ledger):'')+
   '</details>';
 }
 

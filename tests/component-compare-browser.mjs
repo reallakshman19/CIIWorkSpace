@@ -45,8 +45,27 @@ try{
  await page.mouse.move(pa.x,pa.y);await page.mouse.down();await page.mouse.move((pa.x+pb.x)/2,(pa.y+pb.y)/2,{steps:4});
  await page.waitForFunction(()=>document.querySelector('[data-link="dragging"]').getAttribute('d')?.length>0);
  await page.keyboard.press('Escape');await page.mouse.up();assert.equal(await page.locator('[id^="removeP"]').count(),0);assert.match(await page.locator('#status').innerText(),/Connector cancelled/);
+ // A pointer capture released before activation may never emit lostpointercapture.
+ // It must not publish a pending pair, and a fresh gesture must immediately work.
+ await page.locator('#canA').evaluate(e=>document.addEventListener('pointerdown',ev=>{if(ev.target===e)e.dataset.testPointer=String(ev.pointerId)},{capture:true,once:true}));
+ await page.mouse.move(pa.x,pa.y);await page.mouse.down();
+ await page.locator('#canA').evaluate(e=>{const id=Number(e.dataset.testPointer);if(!e.hasPointerCapture(id))throw Error('Connector did not acquire capture');e.releasePointerCapture(id)});
+ await page.mouse.move(pb.x,pb.y,{steps:5});await page.mouse.up();
+ assert.equal(await page.locator('[id^="removeP"]').count(),0);
+ assert.doesNotMatch(await page.locator('#status').innerText(),/Pending mapping/);
+ // Active capture loss must also cancel the connector, not merely its drawing.
+ await page.locator('#canA').evaluate(e=>{e.dataset.testGot='0';e.dataset.testLost='0';document.addEventListener('pointerdown',ev=>{if(ev.target===e)e.dataset.testPointer=String(ev.pointerId)},{capture:true,once:true});e.addEventListener('gotpointercapture',()=>e.dataset.testGot='1',{once:true});e.addEventListener('lostpointercapture',()=>e.dataset.testLost='1',{once:true})});
+ await page.mouse.move(pa.x,pa.y);await page.mouse.down();await page.mouse.move(pa.x+1,pa.y+1);
+ assert.equal(await page.locator('#canA').getAttribute('data-test-got'),'1');
+ await page.locator('#canA').evaluate(e=>e.releasePointerCapture(Number(e.dataset.testPointer)));
+ await page.mouse.move(pb.x,pb.y,{steps:5});await page.mouse.up();
+ assert.equal(await page.locator('#canA').getAttribute('data-test-lost'),'1');
+ assert.equal(await page.locator('[id^="removeP"]').count(),0);
+ assert.doesNotMatch(await page.locator('#status').innerText(),/Pending mapping/);
  await drag(pa,pb);
  assert.match(await page.locator('#status').innerText(),/Pending mapping 20030 → 7030/);
+ console.log(JSON.stringify({ciiPointerPendingReleaseNoMapping:true,ciiActiveCaptureLossNoMapping:true,ciiFreshDragRecovered:true}));
+
  await page.waitForFunction(()=>document.querySelector('[data-link="pending"]').getAttribute('d')?.length>0);
  assert.equal(await page.locator('#nodeA').inputValue(),pa.id);assert.equal(await page.locator('#nodeB').inputValue(),pb.id);
  assert.equal(await page.locator('[id^="removeP"]').count(),0,'drop is pending only');

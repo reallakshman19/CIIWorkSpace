@@ -7,6 +7,8 @@ import {reviewedNativeCandidates,transferMemberCandidates} from '../core/transfe
 import {frictionCandidates} from '../core/restraint-transfer-postimage.mjs';
 import {restraintIndex} from '../core/restraint-transfer-review.mjs';
 import {run} from './worker-smoke.mjs';
+import {nativeChangeCsv} from '../core/transfer-evidence-export.mjs';
+import {readCsv} from './transfer-evidence-csv.mjs';
 const read=f=>fs.readFileSync(new URL('../benchmarks/method-c/'+f,import.meta.url),'utf8'),a=read('S1.CII'),b=read('T.CII');
 const call=async(kind,args)=>{const r=await run(kind,args);assert.ok(r.receipt,r.error);return r.receipt};
 async function scenario(src=a,dst=b,direction='A_TO_B'){
@@ -30,6 +32,10 @@ test('S1/T: 41 mappings, 38 whole members, one actual combined native copy; 29 n
  for(const row of preview.rows.filter(r=>['diameter','wall_thickness','materialId','nodeAttachments','memberAttachments'].includes(r.property)))assert.equal(row.nativeTransfer?.eligible,false);
  const out=await call('reviewed_transfer_copy',{a,b,options,reviewCopy});
  assert.equal(out.nameChanges.length,29);assert.equal(out.memberChanges.length,87);assert.equal(out.frictionChanges.length,1);
+ const schedule=readCsv(nativeChangeCsv(out));assert.equal(schedule.length,117);assert.equal(schedule.filter(x=>x.kind==='NAME').length,29);assert.equal(schedule.filter(x=>x.kind==='MEMBER').length,87);assert.equal(schedule.filter(x=>x.kind==='RESTRAINT').length,1);assert.ok(schedule.every(x=>x.post_sha===out.postSha256&&x.undo_sha===out.undoSha256));
+ const originalLines=b.split(/\r?\n/);for(const x of schedule.filter(x=>x.kind==='MEMBER'))assert.equal(originalLines[Number(x.native_line_1based)-1].slice(Number(x.column_start_0based),Number(x.column_end_exclusive)),x.old_fixed_token);
+ for(const x of schedule.filter(x=>x.kind==='NAME'))assert.equal(x.after,out.nameChanges.find(n=>String(n.findNode)===x.target_node).replaceName);
+ assert.equal(out.proposalCoverage.restraintLedgerRowsAffected,2);assert.equal(out.proposalCoverage.rawAttachmentRowsStillReviewOnly,1);console.log(JSON.stringify({combinedChangeSchedule:{rows:schedule.length,names:29,memberFields:87,restraintFields:1,post:out.postSha256,undo:out.undoSha256}}));
  assert.equal(out.undoSha256,await shaText(b));assert.equal(out.postSha256,await shaText(out.output_text));
  const before=inspectNativeProfile(b),after=inspectNativeProfile(out.output_text);assert.ok(after.geometryOk);assert.deepEqual(before.frames,after.frames);
  const rows=reviewedNativeCandidates(preview),map=new Map(rows.filter(x=>x.kind==='name').map(x=>[x.target.node,x.proposed]));

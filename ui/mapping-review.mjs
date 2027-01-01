@@ -21,6 +21,9 @@ export function candidateLinks(receipt,pairs,anchors,excluded=new Set()){
 }
 export function reviewedCandidates(receipt,pairs,anchors,excluded){
  const links=candidateLinks(receipt,pairs,anchors,excluded);
- return selectUniqueReviewed(links.filter(q=>q.kind==='anchor'||q.eligible),pairs);
+ const currentRows=new Map((receipt?.candidates?.rows??[]).map(r=>[pairKey(r.source,r.target),r]));
+ // Unregistered/ambiguous anchor references remain visible and manually reviewable;
+ // bulk confirmation uses current, unique candidate evidence only.
+ return selectUniqueReviewed(links.filter(q=>!excluded?.has(q.key)&&(q.eligible||q.kind==='anchor'&&['OWNER_ANCHOR_EXPERIMENT','COORDINATE_NEAR_CANDIDATE'].includes(currentRows.get(q.key)?.status))),pairs);
 }
 export const mappingSvg=id=>'<svg id="'+id+'" class="mapping-links" aria-label="Mapping connections"><path data-link="confirmed"/><path data-link="pending"/><path data-link="dragging"/><g data-review-links></g><g data-edge-continuations></g><circle data-drop-ring r="9" visibility="hidden"/><text data-drop-label visibility="hidden"/></svg>';

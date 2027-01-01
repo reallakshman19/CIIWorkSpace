@@ -25,10 +25,10 @@ export function engineeringFieldRecords(raw,carry,units,materialId,lineName){
   if(unset(v)){if(provenCarry&&Object.hasOwn(carry,name)){status='CARRY_FORWARD';value=carry[name]}else status='UNSET_UNRESOLVED'}else{value=v;if(provenCarry)carry[name]=v}
   if((group==='temperature'||group==='pressure')&&value===0){status='NATIVE_ZERO_UNSET';value=null}
   if(!u?.verified&&value!=null){status='UNIT_UNASSESSED';value=null}
-  if(value!=null){value=value*u.scale+(u.offset??0);if(group==='temperature'&&u.label?.toUpperCase()==='F'&&Math.abs(value)<1e-9)status='VALUE_ZERO_C_EXPLICIT'}
+  if(value!=null){value=value*u.scale+(u.offset??0);if(!Number.isFinite(value)){status='NUMERIC_UNREPRESENTABLE';value=null;}else if(group==='temperature'&&u.label?.toUpperCase()==='F'&&Math.abs(value)<1e-9)status='VALUE_ZERO_C_EXPLICIT'}
   fields[name]={value,status,raw:v,unit:u?.canonical??null,sourceUnit:u?.label??null,index:i};
  }
  fields.materialId={value:materialId,status:materialId==null?'UNSET_UNRESOLVED':'SOURCE_ID_ONLY',raw:materialId,unit:null};
  fields.lineName={value:lineName||null,status:lineName?'SOURCE_LABEL_ONLY':'UNSET_UNRESOLVED',raw:lineName??null,unit:null};return fields
 }
-export function compareEngineeringField(a,b){if(!a||!b)return null;if(a.status==='UNIT_UNASSESSED'||b.status==='UNIT_UNASSESSED'||a.status==='UNSET_UNRESOLVED'||b.status==='UNSET_UNRESOLVED')return {assessed:false,changed:a.raw!==b.raw};if(a.status==='NATIVE_ZERO_UNSET'||b.status==='NATIVE_ZERO_UNSET')return {assessed:false,changed:a.status!==b.status||a.raw!==b.raw,availabilityChanged:a.status!==b.status};const same=typeof a.value==='number'&&typeof b.value==='number'?Math.abs(a.value-b.value)<=1e-4:a.value===b.value;return {assessed:true,changed:!same}}
+export function compareEngineeringField(a,b){if(!a||!b)return null;if(['UNIT_UNASSESSED','UNSET_UNRESOLVED','NUMERIC_UNREPRESENTABLE'].includes(a.status)||['UNIT_UNASSESSED','UNSET_UNRESOLVED','NUMERIC_UNREPRESENTABLE'].includes(b.status))return {assessed:false,changed:a.raw!==b.raw};if(a.status==='NATIVE_ZERO_UNSET'||b.status==='NATIVE_ZERO_UNSET')return {assessed:false,changed:a.status!==b.status||a.raw!==b.raw,availabilityChanged:a.status!==b.status};const same=typeof a.value==='number'&&typeof b.value==='number'?Math.abs(a.value-b.value)<=1e-4:a.value===b.value;return {assessed:true,changed:!same}}

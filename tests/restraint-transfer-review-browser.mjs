@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {parseSections,inspectNativeProfile,shaText} from '../core/native-profile.mjs';
 import {restraintIndex} from '../core/restraint-transfer-review.mjs';
+import {readCsv} from './transfer-evidence-csv.mjs';
 const require=createRequire(import.meta.url),{chromium}=require('playwright'),root=fileURLToPath(new URL('..',import.meta.url));
 const server=spawn('python3',['launch_preview.py','--no-open','--port','8142'],{cwd:root,stdio:['ignore','pipe','ignore']});
 let browser;
@@ -24,17 +25,40 @@ try{
   await page.locator('#nodeA').fill(a);await page.locator('#selectA').click();await page.locator('#nodeB').fill(b);await page.locator('#selectB').click();await page.locator('#pairConfirm').click();await page.locator('#anchorAdd').click();
  }
  await page.locator('#cTol').fill('100,100,100');await page.locator('#runC').click();await wait('Method C review complete');
- const download=async id=>{const d=page.waitForEvent('download');await page.locator(id).click();return JSON.parse(await fs.readFile(await(await d).path(),'utf8'))};
+ const downloadText=async id=>{const d=page.waitForEvent('download');await page.locator(id).click();return fs.readFile(await(await d).path(),'utf8')};
+ const download=async id=>JSON.parse(await downloadText(id));
  const before=await download('#exportC');assert.equal(before.candidates.rows.length,57);assert.equal(before.anchors.length,2);
- await page.locator('#confirmCandidates').click();await wait('Method C review complete');const mapped=await download('#exportC');assert.equal(mapped.pairs.length,41);
+ // Owner model: exactly 57 candidate stations, with both anchor roles already counted.
+ const initialLedger=await download('#exportMappingLedger');
+ assert.equal(initialLedger.uniqueSourceCount,57);assert.equal(initialLedger.anchorReferenceCount,2);assert.equal(initialLedger.anchorsWithinSourceCount,2);
+ assert.deepEqual(initialLedger.counts,{AVAILABLE_FOR_REVIEW:39,CONFIRMED_REVIEW:2,UNRESOLVED_WARNING:16});
+ const q=initialLedger.rows.find(r=>r.disposition==='AVAILABLE_FOR_REVIEW'),label=q.source+' → '+q.candidate;
+ const locate=()=>page.locator('#locateMapping option').filter({hasText:label});
+ await page.locator('#locateMapping').selectOption({label:await locate().innerText()});
+ await page.locator('#excludeLink').click();assert.equal(await locate().count(),0);
+ await page.locator('#cTol').fill('101,101,101');await page.locator('#runC').click();await wait('Method C review complete');
+ assert.equal(await locate().count(),0);let ledger=await download('#exportMappingLedger');
+ assert.equal(ledger.rows.find(r=>r.source===q.source).disposition,'REJECTED_REVIEW');
+ const saved=await download('#saveMapping');assert.ok(saved.excludedCandidates.includes(JSON.stringify([q.source,q.candidate])));
+ await page.locator('#loadMapping').setInputFiles({name:'reviewed-session.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(saved))});
+ await wait('Manual mapping rows restored');await page.locator('#cTol').fill('100,100,100');await page.locator('#runC').click();await wait('Method C review complete');
+ assert.equal(await locate().count(),0);ledger=await download('#exportMappingLedger');
+ assert.equal(ledger.rows.find(r=>r.source===q.source).disposition,'REJECTED_REVIEW');
+ await page.locator('#restoreCandidates').click();assert.equal(await locate().count(),1);
+ console.log(JSON.stringify({ownerModelLedger:{uniqueSourceStations:57,anchorRoles:2,anchorRolesAlreadyIncluded:2,initialCounts:initialLedger.counts,explicitRejectionPersisted:true,reloadPersisted:true,restored:true}}));
+
+ await page.locator('#confirmCandidates').click();await wait('Method C review complete');const mapped=await download('#exportC');assert.equal(mapped.pairs.length,41);const finalLedger=await download('#exportMappingLedger');assert.deepEqual(finalLedger.counts,{CONFIRMED_REVIEW:41,UNRESOLVED_WARNING:16});assert.equal(finalLedger.rows.length,57);assert.equal(finalLedger.authority,'REVIEW_ONLY_NO_TRANSFER_AUTHORITY');
  await page.locator('[data-tab="transfer"]').click();await page.locator('#trMethod').selectOption('C');await page.locator('#trSelectAll').click();
  await page.waitForFunction(()=>document.querySelector('#main').textContent.includes('41 explicitly selected'));
+ assert.match(await page.locator('#trScopeWarning').innerText(),/57 source stations · 41 explicitly reviewed · 16 unresolved warnings/);
+ assert.match(await page.locator('#trGenerate').innerText(),/Proceed with warnings/);
  // Master checkbox selects every unique whole-member row, never the held one.
  await page.locator('#trMemberMaster').check();
  await page.waitForFunction(()=>document.querySelector('#main').textContent.includes('38 selected / 38 unique candidates'));
  assert.equal(await page.locator('input[data-member-a]:checked').count(),38);
  await page.locator('#trMemberClear').click();assert.equal(await page.locator('input[data-member-a]:checked').count(),0);
  await page.locator('#trMemberAll').click();assert.equal(await page.locator('input[data-member-a]:checked').count(),38);
+ const coverage=readCsv(await downloadText('#trMemberCoverageCSV'));assert.equal(coverage.length,56);assert.equal(coverage.filter(q=>q.selected_for_property_review==='true').length,38);assert.match(await page.locator('#trMemberCoverage').innerText(),/56 source members · 38 selected · 18 not selected/);assert.equal(new Set(coverage.map(q=>q.source_element_1based)).size,56);
  // Actual wheel zoom: all 41 mappings remain represented even when a node
  // leaves either canvas, and the same path remains selectable.
  const selectedLine=page.locator('#trLinks [data-review-link="confirmed"][data-node-a="4960"]');
@@ -51,11 +75,14 @@ try{
  await page.locator('#trFit').click();await page.waitForFunction(()=>Number(document.querySelector('#trLinks').dataset.offscreenConfirmed)===0);
  await page.locator('#trF-nodeName').check();await page.locator('#trF-nodeRestraints').check();await page.locator('#trAck').check();await page.locator('#trGenerate').click();await wait('Read-only transfer preview');
  const r=await download('#trJSON');assert.equal(r.sourceSha,'9a9cb14db4c13f5aac41cc74a60e7e528722eb5003d09f07192762ab6bfb1a2b');assert.equal(r.targetSha,'abfa3ffc9281fe75d4170b2d885d554cb1f120dadedae7c7ab609548b63cc060');assert.equal(r.counts.rows,82);assert.ok(r.previewIssueId);
+ const engineering=readCsv(await downloadText('#trEngineeringCSV')),slotSchedule=readCsv(await downloadText('#trRestraintCSV'));assert.equal(engineering.length,82);assert.equal(new Set(slotSchedule.map(q=>q.source_node)).size,41);const qualified=slotSchedule.filter(q=>q.eligible_scoped_native_review_copy==='true');assert.equal(qualified.length,1);assert.equal(qualified[0].field,'friction');assert.equal(qualified[0].source_node,'4560');assert.equal(qualified[0].target_node,'1000');assert.equal(qualified[0].signed_raw_delta,'0.3');assert.equal(r.memberCoverage.sourceMemberCount,56);
  const row=r.rows.find(x=>x.property==='nodeRestraints'&&x.source.node==='4560');assert.equal(row.target.node,'1000');assert.equal(row.proposed.actions[0].target.friction,0);assert.equal(row.proposed.actions[0].source.friction,.3);assert.equal(row.proposed.actions[0].status,'CONDITIONAL_EXISTING_SLOT_CHANGE');assert.ok(row.proposed.retainedTargetSlots.some(x=>x.type===8));assert.equal(r.write_authority,'NONE');assert.equal(r.output_text,undefined);
  const beforeText=await fs.readFile(root+'/benchmarks/method-c/T.CII','utf8');
  await page.locator('#trCopyP0').check();assert.ok(await page.locator('#trCopyBuild').isDisabled());
  await page.locator('#trCopyAxes').check();await page.locator('#trCopyAck').check();await page.locator('#trCopyBuild').click();await wait('Native CII friction review copy ready');
  const copy=await download('#trCopyReceipt');assert.equal(copy.status,'REVIEW_COPY_ONLY');assert.equal(copy.previewIssueId,r.previewIssueId);assert.equal(copy.changes.length,1);const c=copy.changes[0];assert.equal(c.targetNode,'1000');assert.equal(c.from,0);assert.equal(c.to,.3);
+ const copyAudit=readCsv(await downloadText('#trCopyChangeCSV'));assert.equal(copyAudit.length,1);assert.equal(copyAudit[0].post_sha,copy.postSha256);assert.equal(copyAudit[0].undo_sha,copy.undoSha256);assert.equal(Number(copyAudit[0].original_target_byte_offset_0based),c.byteOffset);
+ console.log(JSON.stringify({actualTransferSchedulesBrowser:{memberCoverage:coverage.length,selectedMembers:38,engineeringRows:engineering.length,restraintStations:41,qualifiedLawFields:qualified.length,exactNativeChangeRows:copyAudit.length}}));
  const native=page.waitForEvent('download');await page.locator('#trCopyDownload').click();const f=await native;assert.match(f.suggestedFilename(),/\.CII$/);
  const text=await fs.readFile(await f.path(),'utf8');assert.equal(text,beforeText.slice(0,c.byteOffset)+c.newToken+beforeText.slice(c.byteOffset+13));assert.equal(text,copy.output_text);
  await page.locator('#trCopyAxes').uncheck();assert.ok(await page.locator('#trCopyDownload').isDisabled());
@@ -64,6 +91,7 @@ try{
  await page.locator('#trGenerate').click();await wait('Read-only transfer preview');const regenerated=await download('#trJSON');
  assert.notEqual(regenerated.previewIssueId,r.previewIssueId);assert.notEqual(regenerated.receiptSha256,r.receiptSha256);
  assert.ok(await page.locator('#trCopyDownload').isDisabled());assert.ok(await page.locator('#trCopyBuild').isDisabled());assert.equal(await page.locator('#trCopyP0').isChecked(),false);
+ await page.locator('#trMemberClear').click();await page.locator('#trF-nodeName').uncheck();await page.locator('#trF-nodeRestraints').uncheck();await page.locator('#trF-wall_thickness').check();await page.locator('#trAck').check();await page.locator('#trGenerate').click();await wait('Read-only transfer preview');const warningOnly=await download('#trJSON');assert.equal(warningOnly.rows.length,0);assert.equal(warningOnly.memberCoverage.sourceMemberCount,56);assert.equal(warningOnly.memberCoverage.selectedMemberCount,0);assert.ok(warningOnly.warnings.some(w=>w.includes('no confirmed whole-member')));assert.ok(await page.locator('#trNativeDownload').isDisabled());await page.locator('#trF-wall_thickness').uncheck();await page.locator('#trF-nodeName').check();await page.locator('#trF-nodeRestraints').check();await page.locator('#trMemberAll').click();console.log('Actual member-only selection with no eligible selected whole member: warning-only preview downloadable; native output remains unchanged.');
  // The screenshot path: selecting only raw node attachments must expose
  // decoded native fields and a direct review-copy download, not a ledger of
  // undifferentiated UNASSESSED raw record counts.
@@ -84,10 +112,21 @@ try{
  await page.locator('#trNativeAll').click();await page.locator('#trNativeAck').check();
  await page.locator('#trNativeBuild').click();await wait('Reviewed transfer CII copy ready');
  const combined=await download('#trNativeReceipt');assert.equal(combined.nameChanges.length,29);assert.equal(combined.memberChanges.length,87);assert.equal(combined.frictionChanges.length,1);assert.equal(combined.undoSha256,r.targetSha);
+ const combinedAudit=readCsv(await downloadText('#trNativeChangeCSV'));assert.equal(combinedAudit.length,117);assert.ok(combinedAudit.every(q=>q.post_sha===combined.postSha256&&q.undo_sha===combined.undoSha256));console.log(JSON.stringify({combinedChangeSchedule:combinedAudit.length,verifiedReceiptHashes:true}));
  const mixedDownload=page.waitForEvent('download');await page.locator('#trNativeDownload').click();const mf=await mixedDownload;
  assert.match(mf.suggestedFilename(),/\.CII$/);assert.equal(await fs.readFile(await mf.path(),'utf8'),combined.output_text);
  await page.locator('#trNativeAck').uncheck();assert.ok(await page.locator('#trNativeDownload').isDisabled());
  console.log(JSON.stringify({pairs:41,wholeMembers:38,zoomContinuations:'PASS',nativeNames:29,nativeMemberFields:87,nativeFrictionFields:1,combinedSha:combined.postSha256,exactUndo:combined.undoSha256}));
+ // All 30 properties, both directions, actual original models and receipt-bound CSVs.
+ await page.locator('#trAllProperties').click();
+ for(const direction of ['A_TO_B','B_TO_A']){
+  if(direction==='B_TO_A')await page.locator('#trDirection').selectOption(direction);
+  await page.locator('#trAck').check();await page.locator('#trGenerate').click();await wait('Read-only transfer preview');
+  const all=await download('#trJSON'),matrix=readCsv(await downloadText('#trPropertyAuditCSV')),labels=readCsv(await downloadText('#trNamesAuditCSV')),fields=readCsv(await downloadText('#trEngineeringCSV'));
+  assert.equal(all.direction,direction);assert.equal(all.rows.length,1149);assert.equal(matrix.length,30);assert.ok(matrix.every(q=>q.disposition==='REVIEWED_ROWS_ACCOUNTED'&&q.expected_rows===q.actual_rows&&q.preview_sha===all.receiptSha256));assert.equal(fields.length,1149);assert.equal(labels.length,79);assert.equal(labels.filter(q=>q.native_copy_candidate==='true').length,direction==='A_TO_B'?29:30);assert.match(await page.locator('#trPropertyAudit summary').innerText(),/30 \/ 30 selected/);
+  assert.equal(fields.filter(q=>/^(temperature|pressure)[1-9]$/.test(q.property)).length,684);assert.ok(await page.locator('#trNativeDownload').isDisabled());
+  console.log(JSON.stringify({releaseAuditBrowser:{direction,propertyDispositions:matrix.length,engineeringRows:fields.length,caseRows:684,labelRows:labels.length,nativeNameCandidates:labels.filter(q=>q.native_copy_candidate==='true').length}}));
+ }
  // Exercise actual UI denial on two audit counterexamples without
  // modifying sealed fixtures. The same native T geometry carries a changed
  // impossible T2 at 65–67 and a changed T2 on a genuine tee at 615–620.
