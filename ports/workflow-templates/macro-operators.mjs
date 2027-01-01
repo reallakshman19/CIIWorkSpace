@@ -49,14 +49,25 @@ const fromReport=op('macro.fromReport',['report.uxml'],TABLE,p=>keys(p,[]),async
  const rows=doc.rows.map(r=>{const cells=Object.fromEntries(fields.map(f=>{const v=r.fields[f.id],witness=v.sourceCells.map(cell=>({sourceSha:doc.header.sourceSha,role:doc.header.role,row:r.id,cell}));return [f.id,bad.has(r.id)?unknown('ROW_WIDTH_MISMATCH',witness):v.state==='PRESENT'?present(v.raw,witness):unknown(v.state,witness)]}));return row(r.id,cells,bad.has(r.id)?['ROW_WIDTH_MISMATCH']:[],[doc.header.role+':'+r.id])});
  return output(table(fields,rows,doc.diagnostics.map(d=>({...d,role:doc.header.role,sourceSha:doc.header.sourceSha}))));
 });
-function transformValidate(p){keys(p,['columns']);list(p.columns,1,32);ids(p.columns.map(x=>x.out));for(const x of p.columns){keys(x,['out','mode','source','sources','separator','pattern','capture','ignoreCase','kind','unit','required','rules','reviewPattern']);identifier(x.out);check(['regex','concat','set'].includes(x.mode),'Unknown transform mode');check(typeof x.required==='boolean','Set required explicitly');if(x.mode==='concat'){ids(x.sources,1,8);check(text(x.separator,40)&&x.separator.length>0,'Invalid separator');}else{identifier(x.source);if(x.mode==='regex'){regex(x.pattern,x.ignoreCase??false);check(Number.isInteger(x.capture)&&x.capture>=0&&x.capture<=20,'Invalid capture');check(['text','decimal'].includes(x.kind),'Explicit transform type');check(x.kind==='decimal'?!!dimension(x.unit):x.unit===undefined,'Explicit compatible unit');}else{list(x.rules,1,20);if(x.reviewPattern!==undefined)regex(x.reviewPattern,true);check(new Set(x.rules.map(y=>y.label)).size===x.rules.length,'Duplicate set label');for(const y of x.rules){keys(y,['label','pattern','exclude','ignoreCase']);check(text(y.label,80)&&y.label.length,'Invalid label');regex(y.pattern,y.ignoreCase??false);if(y.exclude!==undefined)regex(y.exclude,y.ignoreCase??false);}}}}}
+function transformValidate(p){keys(p,['columns']);list(p.columns,1,32);ids(p.columns.map(x=>x.out));for(const x of p.columns){keys(x,['out','mode','source','sources','separator','pattern','capture','ignoreCase','kind','unit','required','rules','reviewPattern','emptyPattern','warnPattern']);identifier(x.out);check(['regex','concat','set'].includes(x.mode),'Unknown transform mode');check(typeof x.required==='boolean','Set required explicitly');if(x.mode==='concat'){ids(x.sources,1,8);check(text(x.separator,40)&&x.separator.length>0,'Invalid separator');}else{identifier(x.source);if(x.mode==='regex'){regex(x.pattern,x.ignoreCase??false);if(x.warnPattern!==undefined)regex(x.warnPattern,x.ignoreCase??false);check(Number.isInteger(x.capture)&&x.capture>=0&&x.capture<=20,'Invalid capture');check(['text','decimal'].includes(x.kind),'Explicit transform type');check(x.kind==='decimal'?!!dimension(x.unit):x.unit===undefined,'Explicit compatible unit');}else{list(x.rules,1,20);if(x.reviewPattern!==undefined)regex(x.reviewPattern,true);if(x.emptyPattern!==undefined)regex(x.emptyPattern,true);check(new Set(x.rules.map(y=>y.label)).size===x.rules.length,'Duplicate set label');for(const y of x.rules){keys(y,['label','pattern','exclude','ignoreCase']);check(text(y.label,80)&&y.label.length,'Invalid label');regex(y.pattern,y.ignoreCase??false);if(y.exclude!==undefined)regex(y.exclude,y.ignoreCase??false);}}}}}
 const transform=op('macro.transform',[TABLE],TABLE,transformValidate,async ([t],p)=>{
  const derived=p.columns.map(x=>field(x.out,x.mode==='set'?'set':x.mode==='concat'?'text':x.kind,x.unit));checkOut(t,derived);for(const x of p.columns)(x.mode==='concat'?x.sources:[x.source]).forEach(k=>getField(t,k));
  const rows=t.rows.map(r=>{const cells={...r.cells},warnings=[];for(const x of p.columns){const source=(x.mode==='concat'?x.sources:[x.source]).map(k=>c(r,k)),w=refs(source.flatMap(v=>v.refs));let v=null,reason='UNRESOLVED_SOURCE';
- if(source.every(z=>z.state==='PRESENT')){const s=source[0].value;if(source.some(z=>typeof z.value!=='string'||z.value.length>8192))reason='TRANSFORM_TOKEN_LIMIT';else if(x.mode==='concat')v=source.map(z=>z.value).join(x.separator);else if(x.mode==='regex'){const rx=regex(x.pattern,x.ignoreCase??false),matches=[...s.matchAll(new RegExp(rx.source,rx.flags+'g'))];v=matches.length===1?matches[0][x.capture]??null:null;reason=matches.length>1?'AMBIGUOUS_CAPTURE':'NO_CAPTURE';if(v!==null&&(!v.trim()||x.kind==='decimal'&&!decimal(v))){v=null;reason='INVALID_CAPTURE';}}else{const blocked=x.reviewPattern&&regex(x.reviewPattern,true).test(s);const ambiguous=x.rules.some(y=>{const r=regex(y.pattern,y.ignoreCase??false);return y.exclude&&regex(y.exclude,y.ignoreCase??false).test(s)&&[...s.matchAll(new RegExp(r.source,r.flags+'g'))].length>1});v=ambiguous||blocked?null:x.rules.filter(y=>regex(y.pattern,y.ignoreCase??false).test(s)&&(!y.exclude||!regex(y.exclude,y.ignoreCase??false).test(s))).map(y=>y.label).sort();if(blocked)reason='EXPLICIT_UNSUPPORTED_TOKEN_REVIEW';else if(ambiguous)reason='CONFLICTING_SET_TOKEN';else if(!v.length&&x.required){v=null;reason='NO_RECOGNIZED_TOKEN';}}}
- cells[x.out]=v===null?unknown(reason,w):present(v,w);if(v===null&&x.required)warnings.push(x.out+':'+reason);
+ if(source.every(z=>z.state==='PRESENT')){const s=source[0].value;if(source.some(z=>typeof z.value!=='string'||z.value.length>8192))reason='TRANSFORM_TOKEN_LIMIT';else if(x.mode==='concat')v=source.map(z=>z.value).join(x.separator);else if(x.mode==='regex'){const rx=regex(x.pattern,x.ignoreCase??false),matches=[...s.matchAll(new RegExp(rx.source,rx.flags+'g'))];v=matches.length===1?matches[0][x.capture]??null:null;reason=matches.length>1?'AMBIGUOUS_CAPTURE':'NO_CAPTURE';if(v!==null&&(!v.trim()||x.kind==='decimal'&&!decimal(v))){v=null;reason='INVALID_CAPTURE';}}else{const blocked=x.reviewPattern&&regex(x.reviewPattern,true).test(s);const ambiguous=x.rules.some(y=>{const r=regex(y.pattern,y.ignoreCase??false);return y.exclude&&regex(y.exclude,y.ignoreCase??false).test(s)&&[...s.matchAll(new RegExp(r.source,r.flags+'g'))].length>1});v=ambiguous||blocked?null:x.rules.filter(y=>regex(y.pattern,y.ignoreCase??false).test(s)&&(!y.exclude||!regex(y.exclude,y.ignoreCase??false).test(s))).map(y=>y.label).sort();if(blocked)reason='EXPLICIT_UNSUPPORTED_TOKEN_REVIEW';else if(ambiguous)reason='CONFLICTING_SET_TOKEN';else if(!v.length&&x.required&&!(x.emptyPattern&&regex(x.emptyPattern,true).test(s))){v=null;reason='NO_RECOGNIZED_TOKEN';}}}
+ cells[x.out]=v===null?unknown(reason,w):present(v,w);if(v===null&&x.required)warnings.push(x.out+':'+reason);if(v!==null&&x.mode==='regex'&&x.warnPattern&&regex(x.warnPattern,x.ignoreCase??false).test(source[0].value))warnings.push(x.out+':NONSTANDARD_TOKEN_REVIEW');
  }return row(r.id,cells,withReview(r,...warnings),r.lineage)});
  return output(table([...t.fields,...derived],rows,t.diagnostics));
+});
+// Exact, configurable nominal/catalogue mapping; no implicit conversion or unit
+// inference. The declaration and entire map are bound to the recipe hash.
+const lookupText=op('macro.lookupText',[TABLE],TABLE,p=>{
+ keys(p,['source','out','entries','declaration','enabled']);if(p.enabled!==undefined)check(typeof p.enabled==='boolean','Explicit lookup enable flag');identifier(p.source);identifier(p.out);
+ check(text(p.declaration)&&p.declaration.trim(),'Explicit lookup declaration required');list(p.entries,1,256);
+ const seen=new Set();for(const e of p.entries){keys(e,['key','value']);check(text(e.key,120)&&e.key.trim()&&text(e.value,120)&&e.value.trim()&&!seen.has(e.key),'Invalid or duplicate exact lookup key');seen.add(e.key);}
+},async ([t],p)=>{
+ getField(t,p.source,'text');checkOut(t,[field(p.out)]);const entries=new Map(p.entries.map(x=>[x.key,x.value]));
+ const rows=t.rows.map(r=>{const v=c(r,p.source),known=p.enabled!==false&&v.state==='PRESENT'&&entries.has(v.value),cells={...r.cells,[p.out]:known?present(entries.get(v.value),v.refs):unknown(p.enabled===false?'LOOKUP_DECLARATION_REQUIRED':'LOOKUP_UNRESOLVED',v.refs)};return row(r.id,cells,withReview(r,known?null:p.out+':'+(p.enabled===false?'LOOKUP_DECLARATION_REQUIRED':'LOOKUP_UNRESOLVED')),r.lineage);});
+ return output(table([...t.fields,field(p.out)],rows,t.diagnostics,{lookup:{declaration:p.declaration,enabled:p.enabled!==false,source:p.source,out:p.out,entries:p.entries}}));
 });
 function joinValidate(p){keys(p,['leftKeys','rightKeys','prefix','statusField','cardinality','mode']);ids(p.leftKeys,1,8);ids(p.rightKeys,1,8);check(p.leftKeys.length===p.rightKeys.length,'Join arity');identifier(p.prefix);identifier(p.statusField);check(['one-to-one','many-to-one'].includes(p.cardinality)&&['full','left'].includes(p.mode),'Invalid join policy');}
 function tuple(r,ks){const v=ks.map(k=>val(r,k));return v.every(x=>typeof x==='string'&&x.trim())?stableJson(v):null;}
@@ -75,6 +86,59 @@ const join=op('macro.join',[TABLE,TABLE],TABLE,joinValidate,async ([a,b],p)=>{
  const diagnostics=mergeDiag(a,b);if(p.mode==='left'&&b.rows.some(r=>!used.has(r.id)))diagnostics.push({code:'RIGHT_ROWS_NOT_JOINED',count:b.rows.filter(r=>!used.has(r.id)).length,rowIds:b.rows.filter(r=>!used.has(r.id)).slice(0,1000).map(r=>r.id)});
  if(!complete)diagnostics.push({code:'RELATIONSHIP_PAGE_DENSITY_REVIEW',edgesRetained:edges.length});return output(table(fields,out,diagnostics,{relation:{leftSha:await tableSha(a),rightSha:await tableSha(b),params:p,edges,complete}}));
 });
+// Ordered identity tiers, all conditioned on an explicit context tuple. Missing
+// identity is not permission to match: it remains independent review evidence.
+// A complete exact claim may remain a report-only candidate despite an unrelated
+// unidentified record in its context. No known competitor is silently discarded.
+function resolveIdentityValidate(p){
+ keys(p,['leftContext','rightContext','tiers','prefix','statusField','basisField','diagnosticContext']);
+ ids(p.leftContext,1,8);ids(p.rightContext,1,8);check(p.leftContext.length===p.rightContext.length,'Context arity');if(p.diagnosticContext!==undefined)check(Array.isArray(p.diagnosticContext)&&p.diagnosticContext.length<=p.leftContext.length&&new Set(p.diagnosticContext).size===p.diagnosticContext.length&&p.diagnosticContext.every(i=>Number.isInteger(i)&&i>=0&&i<p.leftContext.length),'Invalid diagnostic context subset');
+ list(p.tiers,1,8);ids(p.tiers.map(t=>t.id));identifier(p.prefix);ids([p.statusField,p.basisField],2,2);
+ for(const t of p.tiers){keys(t,['id','leftKeys','rightKeys']);ids(t.leftKeys,1,8);ids(t.rightKeys,1,8);check(t.leftKeys.length===t.rightKeys.length,'Identity tier arity');check(new Set([...p.leftContext,...t.leftKeys]).size===p.leftContext.length+t.leftKeys.length&&new Set([...p.rightContext,...t.rightKeys]).size===p.rightContext.length+t.rightKeys.length,'Context and tier keys must be distinct');}
+}
+const resolveIdentity=op('macro.resolveIdentity',[TABLE,TABLE],TABLE,resolveIdentityValidate,async ([a,b],p)=>{
+ p.leftContext.forEach(k=>getField(a,k,'text'));p.rightContext.forEach(k=>getField(b,k,'text'));
+ p.tiers.forEach(t=>{t.leftKeys.forEach(k=>getField(a,k,'text'));t.rightKeys.forEach(k=>getField(b,k,'text'));});
+ const fields=mergedFields(a,b,p);ids([...fields.map(f=>f.id),p.basisField],1,192);
+ const ix=p.tiers.map(t=>index(b.rows,[...p.rightContext,...t.rightKeys]));
+ const identityIx=p.tiers.map(t=>index(b.rows,t.rightKeys));
+ const diagLeft=(p.diagnosticContext??[]).map(i=>p.leftContext[i]),diagRight=(p.diagnosticContext??[]).map(i=>p.rightContext[i]),diagIx=p.tiers.map(t=>index(b.rows,[...diagRight,...t.rightKeys]));
+ const potentialIx=p.tiers.map(t=>index(b.rows.filter(r=>tuple(r,t.rightKeys)!==null&&tuple(r,p.rightContext)===null),[...p.rightContext,...t.rightKeys]));
+ const targetUnknownContexts=new Set(b.rows.filter(r=>p.tiers.every(t=>tuple(r,t.rightKeys)===null)).map(r=>tuple(r,p.rightContext)).filter(k=>k!==null));
+ const used=new Set(),unresolved=new Set(),unresolvedBuckets=new Set(),edges=[],edgeTiers=[],contextConflicts=[],decisions=[];let complete=true,contextConflictsComplete=true,contextRejectedRows=0;
+ for(const x of a.rows){
+  const ck=tuple(x,p.leftContext),byTier=p.tiers.map((t,i)=>{const k=tuple(x,[...p.leftContext,...t.leftKeys]);return k===null?[]:ix[i].map.get(k)??[];});
+  const available=p.tiers.some(t=>tuple(x,t.leftKeys)!==null),first=byTier.findIndex(h=>h.length),hits=first<0?[]:byTier[first];
+  const potential=ck!==null&&p.tiers.some((t,i)=>(first<0||i<=first)&&tuple(x,t.leftKeys)!==null&&potentialIx[i].possible([...p.leftContext,...t.leftKeys].map(k=>val(x,k))));
+  if(complete){
+   // Bound materialization before enumerating dense buckets. Upper bound may
+   // conservatively mark a duplicated-tier graph partial; never truncate silently.
+   if(edges.length+byTier.reduce((n,h)=>n+h.length,0)>100000)complete=false;
+   else{const pairHits=new Map();for(let i=0;i<byTier.length;i++)for(const y of byTier[i]){if(!pairHits.has(y.id))pairHits.set(y.id,[]);pairHits.get(y.id).push(p.tiers[i].id);}for(const [id,tierIds] of pairHits){edges.push([x.id,id]);edgeTiers.push(tierIds);}}
+  }
+  const warnings=[];if(ck!==null&&targetUnknownContexts.has(ck))warnings.push('UNIDENTIFIED_REFERENCE_CONTEXT_REVIEW');
+  let y=null,status='A_ONLY',basis=null;
+  if(ck===null||!available){status='REVIEW';warnings.push('INCOMPLETE_IDENTITY_CONTEXT');}
+  else if(potential){status='REVIEW';warnings.push('IDENTITY_CONTEXT_COMPETITOR_UNRESOLVED');for(const bucket of byTier)if(bucket.length)unresolvedBuckets.add(bucket);}
+  else if(hits.length===1){y=hits[0];status='JOINED';basis=p.tiers[first].id;used.add(y.id);if(first>0)warnings.push('FALLBACK_IDENTITY_REVIEW');if(byTier.some(h=>h.length>1||h.length===1&&h[0].id!==y.id))warnings.push('ALTERNATIVE_TIER_CANDIDATES_REVIEW');}
+  else if(hits.length>1){status='REVIEW';warnings.push('AMBIGUOUS_IDENTITY_TIER');for(const bucket of byTier)if(bucket.length)unresolvedBuckets.add(bucket);}
+  // A known identity elsewhere is a diagnostic, not a context-qualified edge
+  // and not affirmative absence. Preserve all distinct mismatch witnesses.
+  if(!y&&hits.length===0&&available){
+   const global=p.tiers.map((t,i)=>{const k=tuple(x,t.leftKeys);return k===null?[]:identityIx[i].map.get(k)??[];});
+   const diag=p.tiers.map((t,i)=>{const k=tuple(x,[...diagLeft,...t.leftKeys]);return k===null?[]:diagIx[i].map.get(k)??[];});
+   if(diag.some(h=>h.length)){status='REVIEW';warnings.push('IDENTITY_CONTEXT_MISMATCH_REVIEW');if(contextConflictsComplete){if(contextConflicts.length+diag.reduce((n,h)=>n+h.length,0)>100000)contextConflictsComplete=false;else{const conflicts=new Map();for(let i=0;i<diag.length;i++)for(const z of diag[i]){if(!conflicts.has(z.id))conflicts.set(z.id,[]);conflicts.get(z.id).push(p.tiers[i].id);}for(const [target,tiers] of conflicts)contextConflicts.push({source:x.id,target,tiers});}}}
+   else if(global.some(h=>h.length)){warnings.push('IDENTITY_DIAGNOSTIC_CONTEXT_REJECTED');contextRejectedRows++;}
+  }
+  decisions.push({x,y,status,basis,warnings});
+ }
+ for(const bucket of unresolvedBuckets)for(const y of bucket)unresolved.add(y.id);
+ const out=[];const add=(x,y,status,basis,warnings=[])=>{const w=[...warnings,...(y&&unresolved.has(y.id)?['POTENTIAL_MEMBER_UNRESOLVED']:[])],r=mergeRow(a,b,x,y,p,status,out.length+1,w);r.cells[p.basisField]=basis?present(basis,r.cells[p.statusField].refs):unknown('IDENTITY_BASIS_UNRESOLVED',r.cells[p.statusField].refs);out.push(r);};
+ for(const d of decisions)add(d.x,d.y,d.status,d.basis,d.warnings);
+ for(const y of b.rows)if(!used.has(y.id)){const unknownKey=tuple(y,p.rightContext)===null||p.tiers.every(t=>tuple(y,t.rightKeys)===null),uncertain=unknownKey||unresolved.has(y.id);add(null,y,uncertain?'REVIEW':'B_ONLY',null,uncertain?['UNRESOLVED_RIGHT_ROW']:[]);}
+ const diagnostics=mergeDiag(a,b);if(!complete)diagnostics.push({code:'RELATIONSHIP_PAGE_DENSITY_REVIEW',edgesRetained:edges.length});if(!contextConflictsComplete)diagnostics.push({code:'CONTEXT_CONFLICT_DENSITY_REVIEW',edgesRetained:contextConflicts.length});
+ return output(table([...fields,field(p.basisField)],out,diagnostics,{relation:{leftSha:await tableSha(a),rightSha:await tableSha(b),params:p,edges,edgeTiers,complete,contextConflicts,contextConflictsComplete,contextRejectedRows,cardinality:'many-to-one'}}));
+});
 // Project the rows carrying an actual left or right relation participant. The
 // full relation remains an independently retained output; no uncertain pair is
 // promoted. A missing-side row is not a member of the other side's group.
@@ -92,9 +156,20 @@ const group=op('macro.group',[TABLE],TABLE,groupValidate,async ([t],p)=>{
  out.push(row('g'+(out.length+1),cells,warnings,unique(rs.flatMap(r=>r.lineage))));}
  return output(table([...p.keys.map(k=>field(k)),...p.sets.map(s=>field(s.out,'set'))],out,t.diagnostics));
 });
-function setDiffValidate(p){keys(p,['required','provided','missing','extra','status']);['required','provided','missing','extra','status'].forEach(k=>identifier(p[k]));ids([p.missing,p.extra,p.status]);}
+// Aggregate positive set witnesses separately from unknown potential members.
+const groupEvidence=op('macro.groupEvidence',[TABLE],TABLE,p=>{
+ keys(p,['keys','source','out','completeness','supplemental','relationStatus','membership']);ids(p.keys,1,8);ids([p.source,p.out,p.completeness],3,3);if(p.supplemental!==undefined){ids(p.supplemental,1,8);check(!p.supplemental.includes(p.source),'Duplicate primary evidence');}if(p.relationStatus!==undefined){identifier(p.relationStatus);identifier(p.membership);}else check(p.membership===undefined,'Membership requires relation status');const outputs=[...p.keys,p.out,p.completeness,...(p.membership?[p.membership]:[])];ids(outputs,3,11);
+},async ([t],p)=>{
+ p.keys.forEach(k=>getField(t,k,'text'));getField(t,p.source,'set');for(const k of p.supplemental??[])getField(t,k,'set');if(p.relationStatus)getField(t,p.relationStatus,'text');const map=new Map();
+ for(const r of t.rows){const k=tuple(r,p.keys)??stableJson({unresolved:r.id});if(!map.has(k))map.set(k,[]);map.get(k).push(r);}
+ const rows=[];for(const rs of map.values()){const cells={},warnings=unique(rs.flatMap(r=>r.review));for(const k of p.keys){const v=val(rs[0],k),w=rs.flatMap(r=>c(r,k).refs);cells[k]=v===null?unknown('GROUP_KEY_UNRESOLVED',w):present(v,w);}
+ const parts=rs.map(r=>c(r,p.source)),supplemental=rs.flatMap(r=>(p.supplemental??[]).map(k=>c(r,k))),all=[...parts,...supplemental],w=all.flatMap(x=>x.refs),values=unique(all.filter(x=>x.state==='PRESENT').flatMap(x=>x.value)).sort(),complete=parts.every(x=>x.state==='PRESENT')&&!rs.some(r=>r.review.includes('POTENTIAL_MEMBER_UNRESOLVED'))&&tuple(rs[0],p.keys)!==null;
+ cells[p.out]=present(values,w);cells[p.completeness]=present(complete?'COMPLETE':'INCOMPLETE',refs(rs.flatMap(allRefs)));if(p.membership){const statuses=rs.map(r=>val(r,p.relationStatus));cells[p.membership]=present(statuses.some(x=>x==='JOINED')?'ASSOCIATED_REVIEW':statuses.every(x=>x==='B_ONLY')?'NO_ASSOCIATION':'UNRESOLVED',refs(rs.flatMap(allRefs)));}if(!complete)warnings.push('INCOMPLETE_GROUP_EVIDENCE');rows.push(row('g'+(rows.length+1),cells,warnings,unique(rs.flatMap(r=>r.lineage))));}
+ return output(table([...p.keys.map(k=>field(k)),field(p.out,'set'),field(p.completeness),...(p.membership?[field(p.membership)]:[])],rows,t.diagnostics));
+});
+function setDiffValidate(p){keys(p,['required','provided','missing','extra','status','providedCompleteness','membership']);if(p.membership!==undefined)identifier(p.membership);if(p.providedCompleteness!==undefined)identifier(p.providedCompleteness);['required','provided','missing','extra','status'].forEach(k=>identifier(p[k]));ids([p.missing,p.extra,p.status]);}
 const setDiff=op('macro.setDifference',[TABLE],TABLE,setDiffValidate,async ([t],p)=>{
- getField(t,p.required,'set');getField(t,p.provided,'set');const added=[field(p.missing,'set'),field(p.extra,'set'),field(p.status)];checkOut(t,added);return output(table([...t.fields,...added],t.rows.map(r=>{const a=c(r,p.required),b=c(r,p.provided),w=refs([...a.refs,...b.refs]),ok=a.state==='PRESENT'&&b.state==='PRESENT';const missing=ok?a.value.filter(x=>!b.value.includes(x)):[],extra=ok?b.value.filter(x=>!a.value.includes(x)):[],result=ok?(missing.length?'MISSING_EVIDENCE_REVIEW':extra.length?'EXTRA_EVIDENCE_REVIEW':'SET_COVERED_REVIEW_ONLY'):'REVIEW_INCOMPLETE_GROUP';return row(r.id,{...r.cells,[p.missing]:ok?present(missing,w):unknown(result,w),[p.extra]:ok?present(extra,w):unknown(result,w),[p.status]:present(result,w)},withReview(r,result==='SET_COVERED_REVIEW_ONLY'?null:result),r.lineage)}),t.diagnostics));
+ getField(t,p.required,'set');getField(t,p.provided,'set');if(p.providedCompleteness)getField(t,p.providedCompleteness,'text');if(p.membership)getField(t,p.membership,'text');const added=[field(p.missing,'set'),field(p.extra,'set'),field(p.status)];checkOut(t,added);return output(table([...t.fields,...added],t.rows.map(r=>{const a=c(r,p.required),b=c(r,p.provided),q=p.providedCompleteness?c(r,p.providedCompleteness):present('COMPLETE'),membership=p.membership?c(r,p.membership):unknown('NO_MEMBERSHIP_DECLARATION'),w=refs([...a.refs,...b.refs,...q.refs,...membership.refs]),ok=a.state==='PRESENT'&&b.state==='PRESENT',closed=q.state==='PRESENT'&&q.value==='COMPLETE';const missing=ok?a.value.filter(x=>!b.value.includes(x)):[],extra=ok?b.value.filter(x=>!a.value.includes(x)):[],result=membership.state==='PRESENT'&&membership.value==='NO_ASSOCIATION'?'NO_ASSOCIATION_REVIEW':ok&&(!missing.length||closed)?(missing.length?'MISSING_EVIDENCE_REVIEW':extra.length?'EXTRA_EVIDENCE_REVIEW':'SET_COVERED_REVIEW_ONLY'):'REVIEW_INCOMPLETE_GROUP';return row(r.id,{...r.cells,[p.missing]:ok&&(!missing.length||closed)?present(missing,w):unknown(result,w),[p.extra]:ok?present(extra,w):unknown(result,w),[p.status]:present(result,w)},withReview(r,result==='SET_COVERED_REVIEW_ONLY'?null:result),r.lineage)}),t.diagnostics));
 });
 function compareValidate(p){keys(p,['rules']);list(p.rules,1,12);ids(p.rules.map(x=>x.out));for(const x of p.rules){keys(x,['out','left','right','whenField','whenValue','tolerance']);identifier(x.left);identifier(x.right);if(x.whenField!==undefined){identifier(x.whenField);check(text(x.whenValue,80)&&x.whenValue,'Invalid discriminator');}else check(x.whenValue===undefined,'Discriminator field required');const t=decimal(x.tolerance);check(t&&t.n>=0n,'Nonnegative decimal tolerance required');}}
 const compare=op('macro.compareNumbers',[TABLE],TABLE,compareValidate,async ([t],p)=>{
@@ -143,7 +218,7 @@ const quote=x=>'"'+String(x??'').replaceAll('"','""')+'"';
 const csvOp=op('macro.csv',[TABLE],'report.csv',csvValidate,async ([t],p)=>{
  p.columns.forEach(x=>getField(t,x.field));const head=p.columns.map(x=>x.label),rows=t.rows.map(r=>p.columns.map(x=>{const v=val(r,x.field);return Array.isArray(v)?v.join(' | '):v??''}).concat(p.includeEvidence?[r.review.join(' | '),r.lineage.join(' | '),stableJson(Object.fromEntries(p.columns.map(x=>[x.field,c(r,x.field)])))]:[]));if(p.includeEvidence)head.push('Review status','Source lineage','Cell witnesses');const csv=[head,...rows].map(r=>r.map(quote).join(',')).join('\r\n')+'\r\n';return {status:'REVIEW',data:{text:csv,sha:await hashBytes(csv),rowCount:rows.length,authority:AUTHORITY}};
 });
-export const macroRegistry=operatorRegistry([reportOperator,fromReport,transform,join,selectRelationSide,group,setDiff,compare,register,spatial,explode,coverage,candidateRows,csvOp]);
+export const macroRegistry=operatorRegistry([reportOperator,fromReport,transform,lookupText,join,resolveIdentity,selectRelationSide,group,groupEvidence,setDiff,compare,register,spatial,explode,coverage,candidateRows,csvOp]);
 export const macroOperators=[...macroRegistry.values()].map(o=>({id:o.id,inputs:o.inputs,output:o.output,version:o.version}));
 export const validateMacro=t=>validateTemplate(t,macroRegistry);
 export const executeMacro=(t,inputs,options)=>executeWorkflow(t,inputs,macroRegistry,options);

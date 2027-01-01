@@ -35,6 +35,30 @@ export function psMappingMacro({allowUnitlessGaps=false}={}){
  csv('groupsCsv','groupEvidence',[['lineKey','Line key'],['node','Reference node'],['requiredSet','Required tokens'],['model_providedSet','Provided component tokens'],['missing','Missing tokens (review)'],['extra','Extra tokens (review)'],['coverage','Group coverage evidence']])];
  return make('ps-mapping-macro','PS Mapping · component and group evidence',slots,steps,['modelUxml','referenceUxml','modelFields','referenceFields','componentPairs','referenceParticipants','componentEvidence','groupEvidence','missingEvents','componentsCsv','groupsCsv','missingCsv']);
 }
+// Opt-in contextual PS recipe. Explicit nominal size interpretation, not a
+// pipe OD conversion or a qualified engineering catalogue. Old exact recipe
+// remains unchanged and reusable.
+const nominalSizes=[['0.5','15'],['0.75','20'],['1','25'],['1.25','32'],['1.5','40'],['2','50'],['2.5','65'],['3','80'],['4','100'],['5','125'],['6','150'],['8','200'],['10','250'],['12','300'],['14','350'],['16','400'],['18','450'],['20','500'],['24','600']];
+const exactEntries=entries=>entries.map(([key,value])=>({key,value}));
+export function psMappingContextMacro({assumeNominalBoreMm=false,allowUnitlessGaps=false}={}){
+ const t=jsonCopy(psMappingMacro({allowUnitlessGaps})),get=id=>t.steps.find(x=>x.id===id);
+ t.id='ps-context-macro';t.label='PS Mapping · contextual family and nominal size candidates';
+ const linePattern='(?:^|[^A-Za-z0-9])([A-Z][0-9]{7})(?![0-9])',full='^\\s*/?((?:PS|SL)-[0-9]+(?:-[A-Z][A-Z0-9]*)?(?:\\.{1,2}[0-9]+)*)\\s*$',family='^\\s*/?((?:PS|SL)-[0-9]+(?:-[A-Z][A-Z0-9]*)?)(?:\\.{1,2}[0-9]+)*\\s*$';
+ for(const id of ['modelFields','referenceFields']){const s=get(id);s.params.columns.find(x=>x.out==='lineKey').pattern=linePattern;s.params.columns.push({...capture('supportKey','support',full),warnPattern:'\\.\\.'},{...capture('familyKey','support',family),warnPattern:'\\.\\.'});}
+ get('modelFields').params.columns.push(capture('sizeToken','bore','^\\s*([0-9]+)(?:\\.0+)?\\s*$'));
+ get('referenceFields').params.columns.push(capture('sizeToken','size','^\\s*([0-9]+(?:\\.[0-9]+)?)\\s*$'));
+ get('modelFields').params.columns.find(x=>x.out==='provided').emptyPattern='\\bWEAR\\s+PLATE\\b';
+ const modelLookup=step('modelNominal','macro.lookupText',['modelFields'],{source:'sizeToken',out:'nominalKey',entries:exactEntries(nominalSizes.map(([,v])=>[v,v])),enabled:assumeNominalBoreMm,declaration:'Opt-in assumption: model Bore is nominal millimetres, not physical outer diameter. Report candidate evidence only.'});
+ const refLookup=step('referenceNominal','macro.lookupText',['referenceFields'],{source:'sizeToken',out:'nominalKey',entries:exactEntries(nominalSizes),declaration:'Explicit nominal NPS-to-DN lookup, not dimensional multiplication; report candidate evidence only.'});
+ const at=t.steps.findIndex(x=>x.id==='componentPairs');t.steps.splice(at,0,modelLookup,refLookup);
+ const j=get('componentPairs');j.op='macro.resolveIdentity';j.inputs=['modelNominal','referenceNominal'];j.params={leftContext:['lineKey','nominalKey'],rightContext:['lineKey','nominalKey'],diagnosticContext:[1],tiers:[{id:'FULL_ID_CONTEXT',leftKeys:['supportKey'],rightKeys:['supportKey']},{id:'FAMILY_CONTEXT',leftKeys:['familyKey'],rightKeys:['familyKey']}],prefix:'ref_',statusField:'identity',basisField:'identityBasis'};
+ const g=get('modelGroups');g.op='macro.groupEvidence';g.params={keys:['ref_lineKey','ref_node'],source:'provided',out:'providedSet',completeness:'membershipCompleteness',relationStatus:'identity',membership:'membership'};
+ get('groupEvidence').params.providedCompleteness='model_membershipCompleteness';get('groupEvidence').params.membership='model_membership';
+ get('componentsCsv').params.columns.push(...[['identityBasis','Identity tier'],['familyKey','Model family key'],['ref_familyKey','Reference family key'],['nominalKey','Model nominal key (assumed)'],['ref_nominalKey','Reference nominal key']].map(([field,label])=>({field,label})));
+ get('groupsCsv').params.columns.push({field:'model_membershipCompleteness',label:'Provided evidence completeness'},{field:'model_membership',label:'Reference membership evidence'});
+ t.outputs.push('modelNominal','referenceNominal');
+ return validateMacro(t);
+}
 export function psnmMacro({allowUnitlessBore=false}={}){
  const slots=['ps','nodes','diameter','mandatoryPs','mandatoryNodes'],num='([+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+))',coord='^\\s*'+num+'\\s*mm\\.?\\s*$',borePattern='^\\s*'+gapNum+(allowUnitlessBore?'(?:\\s*mm\\.?)?':'\\s*mm\\.?')+'\\s*$';
  const steps=[...source('ps',[f('psName','PS NAME'),f('position','Position'),f('bore','p1bore',false),f('mandatoryRaw','Mandatory',false)]),
@@ -63,4 +87,4 @@ export function psnmMacro({allowUnitlessBore=false}={}){
 }
 export function bindReviewedFrame(template,stepId,review){const t=jsonCopy(template),s=t.steps.find(x=>x.id===stepId&&x.op==='macro.registerFrame');if(!s)throw Error('Unknown registration step');s.params.review=review;return validateMacro(t);}
 export function unbindFrames(template){const t=jsonCopy(template);for(const s of t.steps)if(s.op==='macro.registerFrame')s.params.review=null;return validateMacro(t);}
-export const savedMacros={'ps-mapping':psMappingMacro,'psnm':psnmMacro};
+export const savedMacros={'ps-mapping':psMappingMacro,'ps-context':psMappingContextMacro,'psnm':psnmMacro};

@@ -38,6 +38,9 @@ jobs:
       - run: node --max-old-space-size=6144 tests/multi-input-macro-scale.mjs 1000
       - run: node --max-old-space-size=6144 tests/multi-input-macro-scale.mjs 10000
       - run: node --max-old-space-size=6144 tests/multi-input-macro-scale.mjs 50000
+      - run: node --max-old-space-size=6144 tests/context-identity-scale.mjs 1000
+      - run: node --max-old-space-size=6144 tests/context-identity-scale.mjs 10000
+      - run: node --max-old-space-size=6144 tests/context-identity-scale.mjs 50000
       - run: npm install --no-save --package-lock=false playwright
       - run: npx playwright install --with-deps chromium
       - run: node tests/uxml-review-browser.mjs
