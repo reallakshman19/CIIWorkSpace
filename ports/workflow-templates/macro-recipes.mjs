@@ -43,7 +43,7 @@ const exactEntries=entries=>entries.map(([key,value])=>({key,value}));
 export function psMappingContextMacro({assumeNominalBoreMm=false,allowUnitlessGaps=false}={}){
  const t=jsonCopy(psMappingMacro({allowUnitlessGaps})),get=id=>t.steps.find(x=>x.id===id);
  t.id='ps-context-macro';t.label='PS Mapping · contextual family and nominal size candidates';
- const linePattern='(?:^|[^A-Za-z0-9])([A-Z][0-9]{7})(?![0-9])',full='^\\s*/?((?:PS|SL)-[0-9]+(?:-[A-Z][A-Z0-9]*)?(?:\\.{1,2}[0-9]+)*)\\s*$',family='^\\s*/?((?:PS|SL)-[0-9]+(?:-[A-Z][A-Z0-9]*)?)(?:\\.{1,2}[0-9]+)*\\s*$';
+ const linePattern='(?:^|[^A-Za-z0-9])([A-Z][0-9]{7}(?:[A-Za-z][A-Za-z0-9]*)?)(?![A-Za-z0-9])',full='^\\s*/?((?:PS|SL)-[0-9]+(?:-[A-Z][A-Z0-9]*)?(?:\\.{1,2}[0-9]+)*)\\s*$',family='^\\s*/?((?:PS|SL)-[0-9]+(?:-[A-Z][A-Z0-9]*)?)(?:\\.{1,2}[0-9]+)*\\s*$';
  for(const id of ['modelFields','referenceFields']){const s=get(id);s.params.columns.find(x=>x.out==='lineKey').pattern=linePattern;s.params.columns.push({...capture('supportKey','support',full),warnPattern:'\\.\\.'},{...capture('familyKey','support',family),warnPattern:'\\.\\.'});}
  get('modelFields').params.columns.push(capture('sizeToken','bore','^\\s*([0-9]+)(?:\\.0+)?\\s*$'));
  get('referenceFields').params.columns.push(capture('sizeToken','size','^\\s*([0-9]+(?:\\.[0-9]+)?)\\s*$'));
@@ -86,5 +86,5 @@ export function psnmMacro({allowUnitlessBore=false}={}){
  return make('psnm-macro','PSNM · master tables and reviewed spatial candidates',slots,steps,[...slots.map(x=>x+'Uxml'),'psMaster','nodeMaster','mandatoryPsInventory','mandatoryNodeInventory','alignedNodes','spatialPairs','matchEvidence','spatialCandidates','psCoverage','nodeCoverage','candidateCsv','psMasterCsv','nodeMasterCsv','matchCsv','mandatoryPsCsv','mandatoryNodesCsv']);
 }
 export function bindReviewedFrame(template,stepId,review){const t=jsonCopy(template),s=t.steps.find(x=>x.id===stepId&&x.op==='macro.registerFrame');if(!s)throw Error('Unknown registration step');s.params.review=review;return validateMacro(t);}
-export function unbindFrames(template){const t=jsonCopy(template);for(const s of t.steps)if(s.op==='macro.registerFrame')s.params.review=null;return validateMacro(t);}
+export function unbindFrames(template){const t=jsonCopy(template);for(const s of t.steps)if(s.op==='macro.registerFrame')s.params.review=null;else if(s.op==='macro.resolveIdentity')delete s.params.conflictReview;return validateMacro(t);}
 export const savedMacros={'ps-mapping':psMappingMacro,'ps-context':psMappingContextMacro,'psnm':psnmMacro};

@@ -105,3 +105,33 @@ test('unresolved source context or unidentified possible member cannot establish
  const reference='Line No,Node,Support No,Pipe size,ISONOTE,Mandatory\nM1234567,100,PS-10.1,8,"REST, GUIDE",Yes\nM1234567,200,PS-11.1,8,REST,Yes\nW1234567,300,PS-12.1,8,REST,Yes';
  const r=await run(psMappingContextMacro({assumeNominalBoreMm:true}),{model,reference});good(r);const q=rows(r,'groupEvidence');assert.equal(value(q.find(x=>value(x,'node')==='100'),'coverage'),'REVIEW_INCOMPLETE_GROUP');assert.equal(value(q.find(x=>value(x,'node')==='200'),'coverage'),'REVIEW_INCOMPLETE_GROUP');assert.equal(value(q.find(x=>value(x,'node')==='300'),'coverage'),'NO_ASSOCIATION_REVIEW');
 });
+
+test('higher-tier context conflict holds fallback without positive group evidence; explicit single and bulk approvals are run bound',async()=>{
+ const {psMappingContextMacro}=await import('../ports/workflow-templates/macro-recipes.mjs');
+ const t=psMappingContextMacro({assumeNominalBoreMm:true});
+ const model='Support No,Bore,pipe,DTXR,Support Gap,Mandatory\nPS-40.1,200,M1234567,REST,,No\nPS-41.1,200,M1234567,GUIDE,,No';
+ const reference='Line No,Node,Support No,Pipe size,ISONOTE,Mandatory\nW1234567,100,PS-40.1,8,REST,Yes\nM1234567,200,PS-40.2,8,REST,Yes\nM1234567,300,PS-41.1,4,GUIDE,Yes\nM1234567,400,PS-41.2,8,GUIDE,Yes';
+ const r=await run(t,{model,reference});good(r);const rel=r.outputs.componentPairs.data.relation;
+ assert.equal(rel.proposals.length,2);assert.equal(rel.contextConflicts.length,1);assert.equal(rel.rejectedHigherTierConflicts.length,1);assert.equal(rel.accepted.length,0);
+ assert.equal(rows(r,'componentPairs').filter(x=>value(x,'identity')==='JOINED').length,0);
+ for(const x of rows(r,'groupEvidence'))assert.equal(value(x,'coverage'),'REVIEW_INCOMPLETE_GROUP');
+ const g=await macroGraph(r,t,'componentPairs');assert.equal(g.pair({source:'r1',target:'r2'}).classification,'CONTEXT_FALLBACK_REVIEW');assert.equal(g.pair({source:'r1',target:'r2'}).contextProposal,true);assert.equal(g.pair({source:'r1',target:'r1'}).classification,'CONTEXT_MISMATCH_REVIEW');assert.equal(g.pair({source:'r2',target:'r3'}).classification,'CONTEXT_REJECTED_REVIEW');
+ const bindReview=(mode,pairs)=>{const x=structuredClone(t);x.steps.find(s=>s.id==='componentPairs').params.conflictReview={mode,sourceSha:rel.leftSha,targetSha:rel.rightSha,priorRunSha:r.runSha,...(pairs?{pairs}:{})};return validateMacro(x);};
+ const one=await run(bindReview('selected',[{source:'r1',target:'r2'}]),{model,reference});good(one);assert.equal(one.outputs.componentPairs.data.relation.accepted.length,1);
+ const allT=bindReview('all'),all=await run(allT,{model,reference});good(all);const rr=all.outputs.componentPairs.data.relation;assert.equal(rr.accepted.length,2);assert.deepEqual(rr.contextConflicts,rel.contextConflicts);assert.deepEqual(rr.rejectedHigherTierConflicts,rel.rejectedHigherTierConflicts);
+ assert.equal(rows(all,'componentPairs').filter(x=>value(x,'identity')==='JOINED').length,2);
+ for(const x of rows(all,'componentPairs').filter(x=>x.pair.source)){assert.ok(x.review.includes('HIGHER_TIER_CONTEXT_CONFLICT_REVIEW'));assert.ok(x.review.includes('CONTEXT_FALLBACK_EXPLICITLY_ACCEPTED_REPORT_ONLY'));}
+ assert.equal(value(rows(all,'groupEvidence').find(x=>value(x,'node')==='200'),'coverage'),'SET_COVERED_REVIEW_ONLY');assert.equal(value(rows(all,'groupEvidence').find(x=>value(x,'node')==='100'),'coverage'),'REVIEW_INCOMPLETE_GROUP');
+ assert.equal(unbindFrames(allT).steps.find(s=>s.id==='componentPairs').params.conflictReview,undefined);
+ const stale=await run(allT,{model:model.replace('REST','GUIDE'),reference});assert.equal(stale.stages.find(s=>s.id==='componentPairs').status,'FAIL');
+ const invalid=await run(bindReview('selected',[{source:'r1',target:'r1'}]),{model,reference});assert.equal(invalid.stages.find(s=>s.id==='componentPairs').status,'FAIL');
+ const duplicate=await run(t,{model,reference:reference+'\nM1234567,500,PS-40.3,8,REST,Yes'});good(duplicate);assert.equal(duplicate.outputs.componentPairs.data.relation.proposals.length,1);assert.equal(rows(duplicate,'componentPairs').find(x=>value(x,'support')==='PS-40.1').cells.identity.value,'REVIEW');
+});
+test('suffixes remain literal by default; many-to-one source qualification and reverse multiplicity are distinct',async()=>{
+ const {psMappingContextMacro}=await import('../ports/workflow-templates/macro-recipes.mjs'),t=psMappingContextMacro({assumeNominalBoreMm:true});
+ const model='Support No,Bore,pipe,DTXR,Support Gap,Mandatory\nPS-40.1,200,M1234567A,REST,,No\nPS-40.2,200,M1234567A,GUIDE,,No\nPS-41.1,200,M1234567A,REST,,No';
+ const reference='Line No,Node,Support No,Pipe size,ISONOTE,Mandatory\nM1234567A,200,PS-40.1,8,"REST, GUIDE",Yes\nM1234567B,300,PS-41.1,8,REST,Yes';
+ const r=await run(t,{model,reference});good(r);assert.equal(value(rows(r,'componentPairs').find(x=>value(x,'support')==='PS-41.1'),'identity'),'REVIEW');
+ assert.equal(value(rows(r,'componentPairs').find(x=>value(x,'support')==='PS-41.1'),'lineKey'),'M1234567A');
+ const g=await macroGraph(r,t,'componentPairs'),target=g.page().pages.B.rows.find(x=>x.id==='r1');assert.equal(target.status,'MANY_TO_ONE_CANDIDATE_EVIDENCE');assert.equal(target.qualifiedCount,2);assert.equal(target.hits,2);assert.equal(g.page({status:'MANY_TO_ONE_CANDIDATE_EVIDENCE'}).pages.B.total,1);
+});

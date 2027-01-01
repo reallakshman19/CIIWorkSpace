@@ -91,7 +91,8 @@ const join=op('macro.join',[TABLE,TABLE],TABLE,joinValidate,async ([a,b],p)=>{
 // A complete exact claim may remain a report-only candidate despite an unrelated
 // unidentified record in its context. No known competitor is silently discarded.
 function resolveIdentityValidate(p){
- keys(p,['leftContext','rightContext','tiers','prefix','statusField','basisField','diagnosticContext']);
+ keys(p,['leftContext','rightContext','tiers','prefix','statusField','basisField','diagnosticContext','conflictReview']);
+ if(p.conflictReview!==undefined){const r=p.conflictReview;keys(r,['mode','sourceSha','targetSha','priorRunSha','pairs']);check(['all','selected'].includes(r.mode)&&[r.sourceSha,r.targetSha,r.priorRunSha].every(v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v)),'Invalid run-bound conflict review');if(r.mode==='selected'){list(r.pairs,1,1000);for(const q of r.pairs){keys(q,['source','target']);identifier(q.source);identifier(q.target);}check(new Set(r.pairs.map(q=>q.source)).size===r.pairs.length,'Conflicting selected source');}else check(r.pairs===undefined,'Bulk review does not take individual IDs');}
  ids(p.leftContext,1,8);ids(p.rightContext,1,8);check(p.leftContext.length===p.rightContext.length,'Context arity');if(p.diagnosticContext!==undefined)check(Array.isArray(p.diagnosticContext)&&p.diagnosticContext.length<=p.leftContext.length&&new Set(p.diagnosticContext).size===p.diagnosticContext.length&&p.diagnosticContext.every(i=>Number.isInteger(i)&&i>=0&&i<p.leftContext.length),'Invalid diagnostic context subset');
  list(p.tiers,1,8);ids(p.tiers.map(t=>t.id));identifier(p.prefix);ids([p.statusField,p.basisField],2,2);
  for(const t of p.tiers){keys(t,['id','leftKeys','rightKeys']);ids(t.leftKeys,1,8);ids(t.rightKeys,1,8);check(t.leftKeys.length===t.rightKeys.length,'Identity tier arity');check(new Set([...p.leftContext,...t.leftKeys]).size===p.leftContext.length+t.leftKeys.length&&new Set([...p.rightContext,...t.rightKeys]).size===p.rightContext.length+t.rightKeys.length,'Context and tier keys must be distinct');}
@@ -109,7 +110,10 @@ const resolveIdentity=op('macro.resolveIdentity',[TABLE,TABLE],TABLE,resolveIden
  const unidentifiedSource=index(a.rows.filter(r=>p.tiers.every(t=>tuple(r,t.leftKeys)===null)),p.leftContext);
  const potentialSource=y=>sourceContextUnavailable||p.tiers.some((t,i)=>tuple(y,[...p.rightContext,...t.rightKeys])!==null&&sourcePartial[i].possible([...p.rightContext,...t.rightKeys].map(k=>val(y,k))))||tuple(y,p.rightContext)!==null&&(unidentifiedSource.map.has(tuple(y,p.rightContext))||unidentifiedSource.possible(p.rightContext.map(k=>val(y,k))));
  const targetUnknownContexts=new Set(b.rows.filter(r=>p.tiers.every(t=>tuple(r,t.rightKeys)===null)).map(r=>tuple(r,p.rightContext)).filter(k=>k!==null));
- const used=new Set(),unresolved=new Set(),unresolvedBuckets=new Set(),edges=[],edgeTiers=[],contextConflicts=[],decisions=[];let complete=true,contextConflictsComplete=true,contextRejectedRows=0;
+ const used=new Set(),unresolved=new Set(),unresolvedBuckets=new Set(),edges=[],edgeTiers=[],contextConflicts=[],rejectedHigherTierConflicts=[],decisions=[],proposals=[];let complete=true,contextConflictsComplete=true,contextRejectedRows=0,higherScan=0;
+ const leftSha=await tableSha(a),rightSha=await tableSha(b),review=p.conflictReview;
+ if(review)check(review.sourceSha===leftSha&&review.targetSha===rightSha,'Stale context review; rerun before accepting');
+ const saveConflicts=(source,buckets,out)=>{if(!contextConflictsComplete)return;if(contextConflicts.length+rejectedHigherTierConflicts.length+buckets.reduce((n,h)=>n+h.rows.length,0)>100000){contextConflictsComplete=false;return;}const m=new Map();for(const {i,rows} of buckets)for(const z of rows){if(!m.has(z.id))m.set(z.id,[]);m.get(z.id).push(p.tiers[i].id);}for(const [target,tiers] of m)out.push({source,target,tiers});};
  for(const x of a.rows){
   const ck=tuple(x,p.leftContext),byTier=p.tiers.map((t,i)=>{const k=tuple(x,[...p.leftContext,...t.leftKeys]);return k===null?[]:ix[i].map.get(k)??[];});
   const available=p.tiers.some(t=>tuple(x,t.leftKeys)!==null),first=byTier.findIndex(h=>h.length),hits=first<0?[]:byTier[first];
@@ -121,27 +125,51 @@ const resolveIdentity=op('macro.resolveIdentity',[TABLE,TABLE],TABLE,resolveIden
    else{const pairHits=new Map();for(let i=0;i<byTier.length;i++)for(const y of byTier[i]){if(!pairHits.has(y.id))pairHits.set(y.id,[]);pairHits.get(y.id).push(p.tiers[i].id);}for(const [id,tierIds] of pairHits){edges.push([x.id,id]);edgeTiers.push(tierIds);}}
   }
   const warnings=[];if(ck!==null&&targetUnknownContexts.has(ck))warnings.push('UNIDENTIFIED_REFERENCE_CONTEXT_REVIEW');
-  let y=null,status='A_ONLY',basis=null;
+  let y=null,status='A_ONLY',basis=null,proposal=null;
+  // Higher-priority exact claims in other known contexts never disappear when
+  // a lower-tier candidate exists. The diagnostic gate distinguishes same-size
+  // mismatch evidence from rejected context (e.g. different nominal size).
+  const higher=[],rejected=[];let higherPartial=false;
+  if(ck!==null&&first>0)for(let i=0;i<first;i++){
+   const t=p.tiers[i],k=tuple(x,t.leftKeys);if(k===null)continue;
+   const bucket=identityIx[i].map.get(k)??[];
+   if(bucket.length&&(!contextConflictsComplete||higherScan+bucket.length>100000)){contextConflictsComplete=false;higherPartial=true;continue;}higherScan+=bucket.length;
+   const wrong=bucket.filter(z=>{const q=tuple(z,p.rightContext);return q!==null&&q!==ck;});
+   const diagnosticKey=tuple(x,[...diagLeft,...t.leftKeys]);
+   higher.push({i,rows:wrong.filter(z=>diagnosticKey!==null&&tuple(z,[...diagRight,...t.rightKeys])===diagnosticKey)});
+   rejected.push({i,rows:wrong.filter(z=>diagnosticKey===null||tuple(z,[...diagRight,...t.rightKeys])!==diagnosticKey)});
+  }
+  const higherConflict=higherPartial||[...higher,...rejected].some(h=>h.rows.length);if(higherPartial)warnings.push('HIGHER_TIER_CONFLICT_EVIDENCE_PARTIAL');
+  if(higherConflict){warnings.push('HIGHER_TIER_CONTEXT_CONFLICT_REVIEW');if(higher.some(h=>h.rows.length))warnings.push('IDENTITY_CONTEXT_MISMATCH_REVIEW');if(rejected.some(h=>h.rows.length)){warnings.push('IDENTITY_DIAGNOSTIC_CONTEXT_REJECTED');contextRejectedRows++;}saveConflicts(x.id,higher,contextConflicts);saveConflicts(x.id,rejected,rejectedHigherTierConflicts);}
   if(ck===null||!available){status='REVIEW';warnings.push('INCOMPLETE_IDENTITY_CONTEXT');}
   else if(potential){status='REVIEW';warnings.push('IDENTITY_CONTEXT_COMPETITOR_UNRESOLVED');for(const bucket of byTier)if(bucket.length)unresolvedBuckets.add(bucket);}
-  else if(hits.length===1){y=hits[0];status='JOINED';basis=p.tiers[first].id;used.add(y.id);if(first>0)warnings.push('FALLBACK_IDENTITY_REVIEW');if(byTier.some(h=>h.length>1||h.length===1&&h[0].id!==y.id))warnings.push('ALTERNATIVE_TIER_CANDIDATES_REVIEW');}
+  else if(hits.length===1){basis=p.tiers[first].id;if(first>0)warnings.push('FALLBACK_IDENTITY_REVIEW');if(byTier.some(h=>h.length>1||h.length===1&&h[0].id!==hits[0].id))warnings.push('ALTERNATIVE_TIER_CANDIDATES_REVIEW');
+   if(higherConflict){status='REVIEW';proposal={source:x.id,target:hits[0].id,basis};proposals.push(proposal);warnings.push('CONTEXT_FALLBACK_ACCEPTANCE_REQUIRED');}
+   else{y=hits[0];status='JOINED';used.add(y.id);}
+  }
   else if(hits.length>1){status='REVIEW';warnings.push('AMBIGUOUS_IDENTITY_TIER');for(const bucket of byTier)if(bucket.length)unresolvedBuckets.add(bucket);}
-  // A known identity elsewhere is a diagnostic, not a context-qualified edge
-  // and not affirmative absence. Preserve all distinct mismatch witnesses.
   if(!y&&hits.length===0&&available){
    const global=p.tiers.map((t,i)=>{const k=tuple(x,t.leftKeys);return k===null?[]:identityIx[i].map.get(k)??[];});
    const diag=p.tiers.map((t,i)=>{const k=tuple(x,[...diagLeft,...t.leftKeys]);return k===null?[]:diagIx[i].map.get(k)??[];});
-   if(diag.some(h=>h.length)){status='REVIEW';warnings.push('IDENTITY_CONTEXT_MISMATCH_REVIEW');if(contextConflictsComplete){if(contextConflicts.length+diag.reduce((n,h)=>n+h.length,0)>100000)contextConflictsComplete=false;else{const conflicts=new Map();for(let i=0;i<diag.length;i++)for(const z of diag[i]){if(!conflicts.has(z.id))conflicts.set(z.id,[]);conflicts.get(z.id).push(p.tiers[i].id);}for(const [target,tiers] of conflicts)contextConflicts.push({source:x.id,target,tiers});}}}
+   if(diag.some(h=>h.length)){status='REVIEW';warnings.push('IDENTITY_CONTEXT_MISMATCH_REVIEW');saveConflicts(x.id,diag.map((rows,i)=>({rows,i})),contextConflicts);}
    else if(global.some(h=>h.length)){warnings.push('IDENTITY_DIAGNOSTIC_CONTEXT_REJECTED');contextRejectedRows++;}
   }
-  decisions.push({x,y,status,basis,warnings});
+  decisions.push({x,y,status,basis,warnings,proposal,proposedTarget:proposal?hits[0]:null});
  }
+ // The explicit acceptance applies only to complete, single eligible fallback
+ // proposals with complete context. A partial graph cannot be bulk accepted.
+ const canAccept=complete&&contextConflictsComplete;
+ const accepted=[],selected=new Map((review?.pairs??[]).map(q=>[q.source,q.target]));
+ if(review){check(canAccept,'Incomplete context evidence cannot be accepted');check(proposals.length>0,'No eligible conflict proposals');if(review.mode==='selected'){const eligible=new Map(proposals.map(q=>[q.source,q.target]));check(review.pairs.every(q=>eligible.get(q.source)===q.target),'Selected pair is not an eligible conflict proposal');}}
+ for(const d of decisions)if(d.proposal){const accept=review&&(review.mode==='all'||selected.get(d.proposal.source)===d.proposal.target);if(accept){d.y=d.proposedTarget;d.status='JOINED';d.warnings=d.warnings.filter(w=>w!=='CONTEXT_FALLBACK_ACCEPTANCE_REQUIRED');d.warnings.push('CONTEXT_FALLBACK_EXPLICITLY_ACCEPTED_REPORT_ONLY');used.add(d.y.id);accepted.push(d.proposal);}else{unresolved.add(d.proposal.target);d.basis=null;}}
+ // Conflicting higher-tier references cannot assert absence when not joined.
+ const proposalSources=new Set(proposals.map(q=>q.source));for(const e of [...contextConflicts,...rejectedHigherTierConflicts])if(proposalSources.has(e.source))unresolved.add(e.target);
  for(const bucket of unresolvedBuckets)for(const y of bucket)unresolved.add(y.id);
  const out=[];const add=(x,y,status,basis,warnings=[])=>{const w=[...warnings,...(y&&(unresolved.has(y.id)||potentialSource(y))?['POTENTIAL_MEMBER_UNRESOLVED']:[])],r=mergeRow(a,b,x,y,p,status,out.length+1,w);r.cells[p.basisField]=basis?present(basis,r.cells[p.statusField].refs):unknown('IDENTITY_BASIS_UNRESOLVED',r.cells[p.statusField].refs);out.push(r);};
  for(const d of decisions)add(d.x,d.y,d.status,d.basis,d.warnings);
  for(const y of b.rows)if(!used.has(y.id)){const unknownKey=tuple(y,p.rightContext)===null||p.tiers.every(t=>tuple(y,t.rightKeys)===null),uncertain=unknownKey||unresolved.has(y.id)||potentialSource(y);add(null,y,uncertain?'REVIEW':'B_ONLY',null,uncertain?['UNRESOLVED_RIGHT_ROW',...(sourceContextUnavailable?['SOURCE_CONTEXT_UNAVAILABLE']:[])]:[]);}
  const diagnostics=mergeDiag(a,b);if(!complete)diagnostics.push({code:'RELATIONSHIP_PAGE_DENSITY_REVIEW',edgesRetained:edges.length});if(!contextConflictsComplete)diagnostics.push({code:'CONTEXT_CONFLICT_DENSITY_REVIEW',edgesRetained:contextConflicts.length});
- return output(table([...fields,field(p.basisField)],out,diagnostics,{relation:{leftSha:await tableSha(a),rightSha:await tableSha(b),params:p,edges,edgeTiers,complete,contextConflicts,contextConflictsComplete,contextRejectedRows,cardinality:'many-to-one'}}));
+ return output(table([...fields,field(p.basisField)],out,diagnostics,{relation:{leftSha,rightSha,params:p,edges,edgeTiers,complete,contextConflicts,contextConflictsComplete,contextRejectedRows,cardinality:'many-to-one',rejectedHigherTierConflicts,proposals,accepted,canAccept}}));
 });
 // Project the rows carrying an actual left or right relation participant. The
 // full relation remains an independently retained output; no uncertain pair is
