@@ -9,7 +9,7 @@
 
 ## Complete join contract
 
-Every predicate has an index. For each source, choose the smallest **complete** bucket set, then evaluate all rules directly for every pair. Never intersect front-end truncated result lists. Complete hit/reverse counts determine uniqueness; only display evidence is capped at 20. Exact decimal numeric tolerance uses the existing rational metric. The one-million predicate evaluation budget converts the entire incomplete candidate inventory to REVIEW, not a misleading success or lost rows. An unmatched candidate is not proof of physical absence. User can refine overly broad predicates and rerun. Legacy single-rule template semantics stay unchanged; UI now emits the new AND recipe even for one rule.
+Every predicate has an index. For each source, choose the smallest **complete** bucket set, then evaluate all rules directly for every pair. Never intersect front-end truncated result lists. Complete hit/reverse counts determine uniqueness; only display evidence is capped at 20. Exact decimal numeric tolerance uses the existing rational metric. The one-million predicate evaluation budget converts the entire incomplete candidate inventory to REVIEW, not a misleading success or lost rows. Malformed/missing join keys are unknown rather than mismatch: remaining known predicates scope possible counterparts, holding affected candidates and targets without suppressing unrelated evidence. This additional pass shares the same density budget. An unmatched candidate is not proof of physical absence. User can refine overly broad predicates and rerun. Legacy single-rule template semantics stay unchanged; UI now emits the new AND recipe even for one rule.
 
 ## Verification gates
 

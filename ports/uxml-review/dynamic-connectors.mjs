@@ -115,11 +115,11 @@ export function multiJoinCandidates(a,b,rule,recipes){
   for(const [k,s] of sigB)if(!s.error){const key=mode==='string'?s.key:s.values.map(x=>cell(x,tol)).join(',');if(!index.has(key))index.set(key,[]);index.get(key).push(k);}
   return {mode,tol,sigA,sigB,buckets(s){return (mode==='string'?[s.key]:neighbors(s.values.map(x=>cell(x,tol))).map(x=>x.join(','))).map(k=>index.get(k)??[]);},evaluate(x,y){if(y.error)return null;return mode==='string'?(x.key===y.key?{distance:0,highConfidence:true}:null):metric(x.values,y.values,tol);}};
  });
- const invalidTarget=[],rows=[],counts=new Map(),allTargets=new Set();let budget=MAX_COMPARISONS,limited=false;
+ const invalidTarget=[],invalidSource=[],rows=[],counts=new Map(),allTargets=new Set(),uncertainA=new Set(),uncertainB=new Set();let budget=MAX_COMPARISONS,limited=false;
  for(const k of tb.objects){const errors=plans.flatMap((p,i)=>p.sigB.get(k).error?[{rule:i+1,reason:p.sigB.get(k).error}]:[]);if(errors.length)invalidTarget.push({target:k,reason:'INVALID_JOIN_KEY',errors});}
  for(const k of ta.objects){
   const signs=plans.map(p=>p.sigA.get(k)),errors=signs.flatMap((s,i)=>s.error?[{rule:i+1,reason:s.error}]:[]),hits=[];
-  if(errors.length||limited){rows.push({source:k,errors,status:limited?'CANDIDATE_DENSITY_REVIEW':'INVALID_JOIN_KEY',hits,hitCount:0});continue;}
+  if(errors.length)invalidSource.push(k);if(errors.length||limited){rows.push({source:k,errors,status:limited?'CANDIDATE_DENSITY_REVIEW':'INVALID_JOIN_KEY',hits,hitCount:0});continue;}
   const blocks=plans.map((p,i)=>p.buckets(signs[i])).sort((x,y)=>x.reduce((n,z)=>n+z.length,0)-y.reduce((n,z)=>n+z.length,0))[0];let count=0;
   scan:for(const block of blocks)for(const target of block){
    if((budget-=plans.length)<0){limited=true;break scan;}
@@ -130,8 +130,17 @@ export function multiJoinCandidates(a,b,rule,recipes){
   }
   rows.push({source:k,hits,hitCount:count,status:limited?'CANDIDATE_DENSITY_REVIEW':count===0?'UNMAPPED':count===1?'CANDIDATE_REVIEW':'AMBIGUOUS'});
  }
- for(const row of rows)if(limited)row.status='CANDIDATE_DENSITY_REVIEW';else if(row.status==='CANDIDATE_REVIEW'&&counts.get(row.hits[0].target)>1)row.status='AMBIGUOUS_TARGET_REUSE';
- return {schema:'CIIWorkSpace.ReportMultiJoin/1',aSha:a.sha,bSha:b.sha,rule:rule.id,recipes:structuredClone(recipes),combine:'AND',rows,invalidTarget,matchedTargetIds:[...allTargets],limited,authority:'CANDIDATE_EVIDENCE_ONLY'};
+ // A malformed key is unknown, not a known mismatch. Compare every other
+ // available predicate to scope the warning; no hypothetical pair is approved.
+ // Bound this pass with the same budget. Known mismatch excludes a possibility.
+ function possible(source,target){if((budget-=plans.length)<0){limited=true;return;}
+  for(const p of plans){const x=p.sigA.get(source),y=p.sigB.get(target);if(!x.error&&!y.error&&!p.evaluate(x,y))return;}
+  uncertainA.add(source);uncertainB.add(target);
+ }
+ if(!limited){outer:for(const source of invalidSource)for(const target of tb.objects){possible(source,target);if(limited)break outer;}}
+ if(!limited){const invalidA=new Set(invalidSource);outer:for(const {target} of invalidTarget)for(const source of ta.objects){if(invalidA.has(source))continue;possible(source,target);if(limited)break outer;}}
+ for(const row of rows)if(limited)row.status='CANDIDATE_DENSITY_REVIEW';else if(row.status==='CANDIDATE_REVIEW'&&counts.get(row.hits[0].target)>1)row.status='AMBIGUOUS_TARGET_REUSE';else if(['UNMAPPED','CANDIDATE_REVIEW'].includes(row.status)&&(uncertainA.has(row.source)||row.hits.some(h=>uncertainB.has(h.target))))row.status='INCOMPLETE_JOIN_EVIDENCE';
+ return {schema:'CIIWorkSpace.ReportMultiJoin/1',aSha:a.sha,bSha:b.sha,rule:rule.id,recipes:structuredClone(recipes),combine:'AND',rows,invalidTarget,matchedTargetIds:[...allTargets],uncertainTargetIds:[...uncertainB],limited,authority:'CANDIDATE_EVIDENCE_ONLY'};
 }
 // Compare the displayed evidence, not just a source key. Occupancy is checked
 // separately against current reviewed pairs (a removed pair can be reviewed again).
