@@ -1,0 +1,45 @@
+<UXML schemaVersion="uxml-topology-v1" profile="UXML-TOPOLOGY-FULL">
+  <Header data="{&quot;modelId&quot;:&quot;SYNTHETIC-A&quot;,&quot;createdAt&quot;:&quot;2026-01-01T00:00:00Z&quot;,&quot;axes&quot;:{&quot;version&quot;:&quot;uxml-axes/1&quot;,&quot;stored&quot;:{&quot;id&quot;:&quot;PSI116_XYZ_MM&quot;,&quot;up&quot;:&quot;+Z&quot;,&quot;unit&quot;:&quot;mm&quot;},&quot;source&quot;:{&quot;format&quot;:&quot;SYNTHETIC authored sample&quot;,&quot;up&quot;:&quot;+Z&quot;,&quot;map&quot;:&quot;X,Y,Z&quot;,&quot;plantNorth&quot;:null}}}"/>
+  <Units data="{&quot;coordinates&quot;:&quot;MM&quot;,&quot;length&quot;:&quot;MM&quot;,&quot;gap&quot;:&quot;MM&quot;,&quot;stiffness&quot;:&quot;N/MM&quot;,&quot;temperature&quot;:&quot;C&quot;,&quot;pressure&quot;:&quot;kPa&quot;,&quot;pressureBasis&quot;:&quot;GAUGE&quot;}"/>
+  <Adapter data="{}"/>
+  <Sources>
+  </Sources>
+  <Mappings>
+  </Mappings>
+  <Pipelines>
+  </Pipelines>
+  <Components>
+    <Item data="{&quot;id&quot;:&quot;A-C1&quot;,&quot;type&quot;:&quot;PIPE&quot;,&quot;normalizedType&quot;:&quot;PIPE&quot;,&quot;name&quot;:&quot;Source route item 1&quot;,&quot;anchorIds&quot;:[&quot;A-N1&quot;,&quot;A-N2&quot;],&quot;segmentIds&quot;:[&quot;A-S1&quot;],&quot;rawAttributes&quot;:{&quot;line&quot;:&quot;L-A&quot;},&quot;normalized&quot;:{&quot;type&quot;:&quot;PIPE&quot;,&quot;nps&quot;:&quot;4&quot;},&quot;derived&quot;:{&quot;engineeringGeometry&quot;:{&quot;odMm&quot;:114.3,&quot;wallThicknessMm&quot;:6.02},&quot;engineeringAttributes&quot;:{&quot;TEMPERATURE-1&quot;:100,&quot;PRESSURE-1&quot;:500,&quot;FLUID-DENSITY-KG-M3&quot;:900}}}"/>
+    <Item data="{&quot;id&quot;:&quot;A-C2&quot;,&quot;type&quot;:&quot;ELBOW&quot;,&quot;normalizedType&quot;:&quot;ELBOW&quot;,&quot;name&quot;:&quot;Source route item 2&quot;,&quot;anchorIds&quot;:[&quot;A-N2&quot;,&quot;A-N3&quot;],&quot;segmentIds&quot;:[&quot;A-S2&quot;],&quot;rawAttributes&quot;:{&quot;line&quot;:&quot;L-A&quot;},&quot;normalized&quot;:{&quot;type&quot;:&quot;ELBOW&quot;,&quot;nps&quot;:&quot;4&quot;},&quot;derived&quot;:{&quot;engineeringGeometry&quot;:{&quot;odMm&quot;:114.3,&quot;wallThicknessMm&quot;:6.02},&quot;engineeringAttributes&quot;:{&quot;TEMPERATURE-1&quot;:100,&quot;PRESSURE-1&quot;:500,&quot;FLUID-DENSITY-KG-M3&quot;:900}}}"/>
+    <Item data="{&quot;id&quot;:&quot;A-C3&quot;,&quot;type&quot;:&quot;PIPE&quot;,&quot;normalizedType&quot;:&quot;PIPE&quot;,&quot;name&quot;:&quot;Source route item 3&quot;,&quot;anchorIds&quot;:[&quot;A-N3&quot;,&quot;A-N4&quot;],&quot;segmentIds&quot;:[&quot;A-S3&quot;],&quot;rawAttributes&quot;:{&quot;line&quot;:&quot;L-A&quot;},&quot;normalized&quot;:{&quot;type&quot;:&quot;PIPE&quot;,&quot;nps&quot;:&quot;4&quot;},&quot;derived&quot;:{&quot;engineeringGeometry&quot;:{&quot;odMm&quot;:114.3,&quot;wallThicknessMm&quot;:6.02},&quot;engineeringAttributes&quot;:{&quot;TEMPERATURE-1&quot;:100,&quot;PRESSURE-1&quot;:500,&quot;FLUID-DENSITY-KG-M3&quot;:900}}}"/>
+    <Item data="{&quot;id&quot;:&quot;A-C4&quot;,&quot;type&quot;:&quot;PIPE&quot;,&quot;normalizedType&quot;:&quot;PIPE&quot;,&quot;name&quot;:&quot;Source route item 4&quot;,&quot;anchorIds&quot;:[&quot;A-N4&quot;,&quot;A-N5&quot;],&quot;segmentIds&quot;:[&quot;A-S4&quot;],&quot;rawAttributes&quot;:{&quot;line&quot;:&quot;L-A&quot;},&quot;normalized&quot;:{&quot;type&quot;:&quot;PIPE&quot;,&quot;nps&quot;:&quot;4&quot;},&quot;derived&quot;:{&quot;engineeringGeometry&quot;:{&quot;odMm&quot;:114.3,&quot;wallThicknessMm&quot;:6.02},&quot;engineeringAttributes&quot;:{&quot;TEMPERATURE-1&quot;:100,&quot;PRESSURE-1&quot;:500,&quot;FLUID-DENSITY-KG-M3&quot;:900}}}"/>
+    <Item data="{&quot;id&quot;:&quot;A-C-REST&quot;,&quot;type&quot;:&quot;SUPPORT&quot;,&quot;normalizedType&quot;:&quot;SUPPORT&quot;,&quot;name&quot;:&quot;Source support&quot;,&quot;anchorIds&quot;:[&quot;A-NR&quot;],&quot;supportId&quot;:&quot;A-REST&quot;}"/>
+  </Components>
+  <Anchors>
+    <Item data="{&quot;id&quot;:&quot;A-N1&quot;,&quot;componentId&quot;:&quot;A-C1&quot;,&quot;role&quot;:&quot;STATION&quot;,&quot;point&quot;:{&quot;x&quot;:0,&quot;y&quot;:0,&quot;z&quot;:0}}"/>
+    <Item data="{&quot;id&quot;:&quot;A-N2&quot;,&quot;componentId&quot;:&quot;A-C1&quot;,&quot;role&quot;:&quot;STATION&quot;,&quot;point&quot;:{&quot;x&quot;:1000,&quot;y&quot;:0,&quot;z&quot;:0}}"/>
+    <Item data="{&quot;id&quot;:&quot;A-N3&quot;,&quot;componentId&quot;:&quot;A-C2&quot;,&quot;role&quot;:&quot;STATION&quot;,&quot;point&quot;:{&quot;x&quot;:1000,&quot;y&quot;:1000,&quot;z&quot;:0}}"/>
+    <Item data="{&quot;id&quot;:&quot;A-N4&quot;,&quot;componentId&quot;:&quot;A-C3&quot;,&quot;role&quot;:&quot;STATION&quot;,&quot;point&quot;:{&quot;x&quot;:1000,&quot;y&quot;:1000,&quot;z&quot;:1800}}"/>
+    <Item data="{&quot;id&quot;:&quot;A-N5&quot;,&quot;componentId&quot;:&quot;A-C4&quot;,&quot;role&quot;:&quot;STATION&quot;,&quot;point&quot;:{&quot;x&quot;:2000,&quot;y&quot;:1000,&quot;z&quot;:1800}}"/>
+    <Item data="{&quot;id&quot;:&quot;A-NR&quot;,&quot;componentId&quot;:&quot;A-C-REST&quot;,&quot;role&quot;:&quot;SUPPORT_POINT&quot;,&quot;point&quot;:{&quot;x&quot;:500,&quot;y&quot;:0,&quot;z&quot;:0}}"/>
+  </Anchors>
+  <Ports>
+  </Ports>
+  <Segments>
+    <Item data="{&quot;id&quot;:&quot;A-S1&quot;,&quot;componentId&quot;:&quot;A-C1&quot;,&quot;type&quot;:&quot;PIPE_AXIS&quot;,&quot;startAnchorId&quot;:&quot;A-N1&quot;,&quot;endAnchorId&quot;:&quot;A-N2&quot;}"/>
+    <Item data="{&quot;id&quot;:&quot;A-S2&quot;,&quot;componentId&quot;:&quot;A-C2&quot;,&quot;type&quot;:&quot;PIPE_AXIS&quot;,&quot;startAnchorId&quot;:&quot;A-N2&quot;,&quot;endAnchorId&quot;:&quot;A-N3&quot;}"/>
+    <Item data="{&quot;id&quot;:&quot;A-S3&quot;,&quot;componentId&quot;:&quot;A-C3&quot;,&quot;type&quot;:&quot;PIPE_AXIS&quot;,&quot;startAnchorId&quot;:&quot;A-N3&quot;,&quot;endAnchorId&quot;:&quot;A-N4&quot;}"/>
+    <Item data="{&quot;id&quot;:&quot;A-S4&quot;,&quot;componentId&quot;:&quot;A-C4&quot;,&quot;type&quot;:&quot;PIPE_AXIS&quot;,&quot;startAnchorId&quot;:&quot;A-N4&quot;,&quot;endAnchorId&quot;:&quot;A-N5&quot;}"/>
+  </Segments>
+  <Supports>
+    <Item data="{&quot;id&quot;:&quot;A-REST&quot;,&quot;componentId&quot;:&quot;A-C-REST&quot;,&quot;supportAnchorId&quot;:&quot;A-NR&quot;,&quot;supportKind&quot;:&quot;REST&quot;,&quot;hostCandidates&quot;:[{&quot;componentId&quot;:&quot;A-C1&quot;,&quot;segmentId&quot;:&quot;A-S1&quot;,&quot;stationMm&quot;:500,&quot;distanceMm&quot;:0,&quot;confidence&quot;:&quot;EXPLICIT_ENGINEERING&quot;}],&quot;restraint&quot;:{&quot;kind&quot;:&quot;REST&quot;,&quot;frame&quot;:&quot;GLOBAL&quot;,&quot;direction&quot;:&quot;Z&quot;,&quot;unilateral&quot;:true,&quot;gap&quot;:4,&quot;stiffness&quot;:800,&quot;frictionCoefficient&quot;:0.3}}"/>
+  </Supports>
+  <TopologyHints>
+  </TopologyHints>
+  <RayEvidence>
+  </RayEvidence>
+  <LossContract>
+  </LossContract>
+  <Diagnostics>
+  </Diagnostics>
+</UXML>

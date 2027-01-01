@@ -577,3 +577,28 @@ header{gap:12px}
 .mapping-links [data-edge-continuation]{fill:var(--panel,#fff);stroke:#64748b;stroke-width:1.5;pointer-events:none}
 .mapping-links [data-edge-continuation="confirmed"]{stroke:#0d9488}
 .mapping-links [data-edge-continuation="anchor"]{stroke:#a78bfa}
+
+/* Native UXML Review workspace; no iframe, no shared CII state. */
+header nav{flex-wrap:wrap}
+.ux-review{padding:12px;min-width:0}
+.ux-two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.ux-two .card{padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--panel)}
+.ux-two input{margin-left:12px}
+.ux-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0}
+.ux-status{padding:8px 10px;border:1px solid var(--border);border-radius:5px}
+.ux-map{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(80px,24%) minmax(0,1fr);height:360px;border:1px solid var(--border);margin:10px 0;background:var(--panel-alt);border-radius:8px;overflow:hidden}
+.ux-col{position:relative;z-index:1;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:8px}
+.ux-col[data-side=B]{grid-column:3}
+.ux-endpoint{text-align:left;overflow-wrap:anywhere;min-height:38px;flex:none}
+.ux-links{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.ux-line{fill:none;stroke-width:3;pointer-events:stroke;cursor:pointer}
+.ux-line:hover,.ux-line:focus{stroke-width:6}
+.ux-geometry{border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--panel-alt)}
+.ux-geometry svg{width:100%;height:430px;display:block;touch-action:none}
+.ux-geometry circle{cursor:crosshair}
+.ux-geometry line[role=button]{cursor:pointer}
+.ux-scroll{max-height:440px;overflow:auto;border:1px solid var(--border);border-radius:6px}
+.ux-scroll table{width:100%;table-layout:auto;overflow-wrap:anywhere}
+.ux-scroll th{position:sticky;top:0;background:var(--panel)}
+.ux-scroll td{max-width:360px;white-space:normal;overflow-wrap:anywhere}
+.ux-toolbar select{max-width:350px}

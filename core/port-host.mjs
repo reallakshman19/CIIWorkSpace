@@ -3,6 +3,8 @@ export const PORTS=Object.freeze({
  names:{label:'Find & Replace',description:'Native NodeName editing and reviewed name transfer',load:()=>import('../ports/names/index.mjs')},
  'xml-builder':{label:'XML Builder',description:'Custom tables to XML, InputXML and topology preview',load:()=>import('../ports/xml-builder/index.mjs')},
  pipeline:{label:'Pipeline 3D Model',description:'Sheet transforms, grade profile, marker and pipeline geometry',load:()=>import('../ports/pipeline/index.mjs')},
+ 'uxml-compare':{label:'UXML Compare',description:'Independent UXML type, object and field review',load:()=>import('../ports/uxml-review/compare.mjs')},
+ 'uxml-transfer':{label:'UXML Transfer',description:'Reviewed UXML field transfer and new-copy metadata export',load:()=>import('../ports/uxml-review/transfer.mjs')},
  converters:{label:'Converters',description:'CII dialect, XML and lossless UXML conversion routes',load:()=>import('../ports/converters/index.mjs')}
 });
 export function artifactPayload(value){
