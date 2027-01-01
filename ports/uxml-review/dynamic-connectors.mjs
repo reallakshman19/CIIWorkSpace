@@ -35,11 +35,11 @@ function metric(a,b,t){
  const distance=d2===0n?0:Math.sqrt(Number(digits[0]+'.'+digits.slice(1,16)))*10**(exp/2);
  return {distance:Number.isFinite(distance)?distance:null,squaredExact:digits+'e'+(2*p),highConfidence:4n*d2<=bound*bound};
 }
-function validateSide(doc,type,side,mode,dimension){
+function validateSide(doc,type,side,mode,dimension,report=false){
  if(!side||!Array.isArray(side.paths)||side.paths.length<1||side.paths.length>(mode==='string'?4:dimension)||mode!=='string'&&side.paths.length!==dimension)throw Error('Select the required key fields on both sides');
  if(side.paths.some(p=>typeof p!=='string'||!type.fields.has(p))||mode!=='string'&&new Set(side.paths).size!==side.paths.length)throw Error('Missing, unknown or duplicated key field');
  if(mode!=='string'){
-  if(!Object.hasOwn(unitScale,side.unit)||dimension===3&&unitDimension(side.unit)!=='length')throw Error('Choose explicit compatible units');
+  if(!Object.hasOwn(unitScale,side.unit)||!report&&!['mm','m','in','ft','unitless'].includes(side.unit)||dimension===3&&unitDimension(side.unit)!=='length')throw Error('Choose explicit compatible units');
   return {...side,unit:side.unit};
  }
  if(typeof side.separator!=='string'||side.separator.length>40||typeof side.pattern!=='string'||side.pattern.length>200||!Number.isInteger(side.group)||side.group<0||side.group>20)throw Error('Invalid string key transform');
@@ -110,7 +110,7 @@ export function multiJoinCandidates(a,b,rule,recipes,{graph=false}={}){
  const plans=recipes.map(recipe=>{
   const mode=recipe.mode,dim=mode==='srss'?3:1;
   if(!['string','numeric','srss'].includes(mode))throw Error('Invalid join mode');
-  const sa=validateSide(a,ta,recipe.A,mode,dim),sb=validateSide(b,tb,recipe.B,mode,dim),tol=mode==='string'?null:decimal(recipe.tolerance);
+  const sa=validateSide(a,ta,recipe.A,mode,dim,true),sb=validateSide(b,tb,recipe.B,mode,dim,true),tol=mode==='string'?null:decimal(recipe.tolerance);
   if(mode!=='string'&&(!tol||tol.n<=0n||unitDimension(sa.unit)!==unitDimension(sb.unit)))throw Error('Use a positive tolerance and compatible units');
   const sigA=new Map(ta.objects.map(k=>[k,signature(a.objects.get(k),sa,mode)])),sigB=new Map(tb.objects.map(k=>[k,signature(b.objects.get(k),sb,mode)])),index=new Map();
   for(const [k,s] of sigB)if(!s.error){const key=mode==='string'?s.key:s.values.map(x=>cell(x,tol)).join(',');if(!index.has(key))index.set(key,[]);index.get(key).push(k);}
@@ -149,7 +149,7 @@ export function inspectJoinPair(a,b,rule,recipes,source,target){
  const ta=a.types.get(rule.source),tb=b.types.get(rule.target);
  if(!ta?.objects.includes(source)||!tb?.objects.includes(target))throw Error('Unknown report pair');
  return recipes.map((recipe,i)=>{
-  const mode=recipe.mode,dim=mode==='srss'?3:1,sa=validateSide(a,ta,recipe.A,mode,dim),sb=validateSide(b,tb,recipe.B,mode,dim);
+  const mode=recipe.mode,dim=mode==='srss'?3:1,sa=validateSide(a,ta,recipe.A,mode,dim,true),sb=validateSide(b,tb,recipe.B,mode,dim,true);
   const x=signature(a.objects.get(source),sa,mode),y=signature(b.objects.get(target),sb,mode),base={rule:i+1,mode,sourceRaw:x.raw??null,targetRaw:y.raw??null};
   if(x.error||y.error)return {...base,status:'REVIEW',sourceReason:x.error??null,targetReason:y.error??null};
   if(mode==='string')return {...base,status:x.key===y.key?'MATCH':'MISMATCH',sourceKey:x.key,targetKey:y.key,resultType:'TEXT'};
