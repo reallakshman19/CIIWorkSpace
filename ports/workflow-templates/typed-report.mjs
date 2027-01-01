@@ -36,7 +36,7 @@ export function reportCoordinates(report){
  const axes=coordinateMap(report.header.profile),invalidRows=new Set(report.diagnostics.filter(x=>x.code==='ROW_WIDTH_MISMATCH').map(x=>x.row)),points=[],invalid=[];
  if(!axes)return {kind:'TABLE',points,invalid,segments:[],warnings:['THREE_EXPLICIT_COORDINATES_REQUIRED']};
  for(const row of report.rows){const values=axes.map(f=>row.fields[f.id]),xyz=axes.map((f,i)=>values[i]?.state==='PRESENT'&&typedDecimal(values[i].raw)?Number(values[i].raw)*REPORT_UNITS[f.unit].factor:NaN);
-  if(invalidRows.has(row.id)||!xyz.every(Number.isFinite)){invalid.push(row.id);continue;}points.push({row:row.id,xyz});}
+  if(invalidRows.has(row.id)||!xyz.every(v=>Number.isFinite(v)&&Math.abs(v)<=Number.MAX_SAFE_INTEGER)){invalid.push(row.id);continue;}points.push({row:row.id,xyz});}
  const byRow=new Map(points.map(p=>[p.row,p])),ids=new Map(),duplicate=new Set(),profile=report.header.profile,role=r=>profile.fields.find(f=>f.semanticRole===r),id=role('identifier'),from=role('from'),to=role('to'),segments=[],warnings=[];
  if(id&&from&&to){for(const row of report.rows){const token=row.fields[id.id];if(token?.state!=='PRESENT'||invalidRows.has(row.id))continue;if(ids.has(token.raw))duplicate.add(token.raw);else ids.set(token.raw,row.id);}
   for(const row of report.rows){if(invalidRows.has(row.id))continue;const a=row.fields[from.id],b=row.fields[to.id];if(a?.state!=='PRESENT'&&b?.state!=='PRESENT')continue;const ar=ids.get(a?.raw),br=ids.get(b?.raw);if(a?.state!=='PRESENT'||b?.state!=='PRESENT'||duplicate.has(a.raw)||duplicate.has(b.raw)||ar===br||!byRow.has(ar)||!byRow.has(br)){warnings.push({row:row.id,reason:'UNRESOLVED_EXPLICIT_ENDPOINTS'});continue;}segments.push({row:row.id,from:ar,to:br});}
