@@ -222,6 +222,8 @@ export class ModelCanvas {
     }, { passive: false });
 
     canvas.addEventListener('pointerdown', (e) => {
+      if (this.drag && !canvas.hasPointerCapture(this.drag.pointer)) this.drag = null;
+      if (this.drag || e.isPrimary === false) return;
       const orbitGesture = e.button === 2 || e.shiftKey || (this.interactionMode === 'orbit' && e.button === 0);
       const view = this.getViewBasis();
       if (orbitGesture && !this.camera && this._lastViewMetrics) {
@@ -235,6 +237,7 @@ export class ModelCanvas {
         ];
       }
       this.drag = {
+        pointer: e.pointerId,
         mode: orbitGesture ? 'orbit' : 'pan',
         x: e.clientX,
         y: e.clientY,
@@ -254,7 +257,8 @@ export class ModelCanvas {
         this.updateHover(pos);
         return;
       }
-      if (e.buttons === 0) {
+      if (this.drag.pointer !== e.pointerId) return;
+      if (!canvas.hasPointerCapture(e.pointerId) || e.buttons === 0) {
         this.drag = null;
         canvas.style.cursor = this.interactionMode === 'orbit' ? 'crosshair' : 'grab';
         return;
@@ -280,16 +284,20 @@ export class ModelCanvas {
     });
 
     canvas.addEventListener('pointerup', (e) => {
-      if (this.drag && !this.drag.moved && e.button === 0) {
-        const rect = canvas.getBoundingClientRect();
-        this.pick([e.clientX - rect.left, e.clientY - rect.top]);
-      }
+      const d = this.drag;
+      if (!d || d.pointer !== e.pointerId) return;
+      const captured = canvas.hasPointerCapture(e.pointerId);
       this.drag = null;
       canvas.style.cursor = this.hover ? 'pointer' : (this.interactionMode === 'orbit' ? 'crosshair' : 'grab');
+      if (captured && !d.moved && e.button === 0) {
+        const rect = canvas.getBoundingClientRect();
+        const p = [e.clientX - rect.left, e.clientY - rect.top];
+        if (p[0] >= 0 && p[0] <= rect.width && p[1] >= 0 && p[1] <= rect.height) this.pick(p);
+      }
     });
 
-    canvas.addEventListener('pointercancel', () => {
-      this.drag = null;
+    for (const event of ['pointercancel','lostpointercapture']) canvas.addEventListener(event, (e) => {
+      if (this.drag?.pointer === e.pointerId) this.drag = null;
     });
 
     canvas.addEventListener('pointerleave', () => {
@@ -500,8 +508,10 @@ export class ModelCanvas {
   }
 
   pick(p) {
+    const rect=this.canvas.getBoundingClientRect();
+    const onscreen=xy=>xy[0]>=0&&xy[0]<=rect.width&&xy[1]>=0&&xy[1]<=rect.height;
     const cand = this.points
-      .filter((q) => dist2(p, q.xy) < 11)
+      .filter((q) => onscreen(q.xy) && dist2(p, q.xy) < 11)
       .sort((a, b) => dist2(p, a.xy) - dist2(p, b.xy));
     if (cand.length) {
       this.onPick({ kind: 'node', candidates: cand.slice(0, 50) });
@@ -509,10 +519,10 @@ export class ModelCanvas {
     }
 
     const supCand = this.supportTargets
-      .filter((s) => dist2(p, s.xy) < 12)
+      .filter((s) => onscreen(s.xy) && dist2(p, s.xy) < 12)
       .sort((a, b) => dist2(p, a.xy) - dist2(p, b.xy));
     if (supCand.length) {
-      const host = this.points.find((pt) => pt.side === supCand[0].side && pt.node === supCand[0].nodeId);
+      const host = this.points.find((pt) => pt.side === supCand[0].side && pt.node === supCand[0].nodeId && onscreen(pt.xy));
       if (host) {
         this.onPick({ kind: 'node', candidates: [host] });
         return;

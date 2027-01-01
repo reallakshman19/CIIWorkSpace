@@ -58,7 +58,9 @@ export class MappingConnector {
   schedule(){if(!this.frame)this.frame=requestAnimationFrame(()=>{this.frame=0;this.paint()});}
   setEnabled(enabled){this.enabled=enabled;this.svg.classList.toggle('connect-active',enabled);if(!enabled)this.cancel();for(const c of Object.values(this.canvases))c.canvas.classList.toggle('map-mode',enabled);}
   start(side,e){
-    if(!this.enabled || !this.canStart() || e.button!==0 || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || this.drag) return;
+    if(this.drag&&!this.drag.el.hasPointerCapture(this.drag.pointer))this.cancel();
+    if(this.drag){e.preventDefault();e.stopImmediatePropagation();return;}
+    if(!this.enabled || !this.canStart() || e.isPrimary===false || e.button!==0 || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
     const hit=nodeAt(this.canvases[side],e.clientX,e.clientY,this.pending[side]);
     if(hit.ambiguous){e.preventDefault();e.stopImmediatePropagation();this.onMessage('Overlapping projected nodes: zoom or select the exact node ID first.');return;}
     if(!hit.point)return; // empty space retains normal navigation
@@ -68,10 +70,18 @@ export class MappingConnector {
     this.onMessage('Dragging '+side+' node '+hit.point.node+' · drop on an opposite-canvas node');
     this.schedule();
   }
-  move(e){if(this.drag?.pointer!==e.pointerId)return;e.preventDefault();e.stopImmediatePropagation();this.drag.x=e.clientX;this.drag.y=e.clientY;this.schedule();}
-  end(e){
-    const d=this.drag;if(d?.pointer!==e.pointerId)return;
+  move(e){
+    const d=this.drag;if(!d)return;
     e.preventDefault();e.stopImmediatePropagation();
+    if(!d.el.hasPointerCapture(d.pointer)){this.cancel();return;}
+    if(d.pointer!==e.pointerId)return;
+    d.x=e.clientX;d.y=e.clientY;this.schedule();
+  }
+  end(e){
+    const d=this.drag;if(!d)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    if(!d.el.hasPointerCapture(d.pointer)){this.cancel();return;}
+    if(d.pointer!==e.pointerId)return;
     const other=d.side==='A'?'B':'A';
     const hit=nodeAt(this.canvases[other],e.clientX,e.clientY,this.pending[other]);
     this.cancel();

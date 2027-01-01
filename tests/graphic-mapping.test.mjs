@@ -184,6 +184,7 @@ test('ModelCanvas renders IR scene, supports 3D orbit, cursor-anchored zoom, and
     createLinearGradient: () => ({ addColorStop: noop })
   };
   const listeners = {};
+  let capturedPointer = null;
   const canvasMock = {
     width: 800,
     height: 600,
@@ -192,7 +193,8 @@ test('ModelCanvas renders IR scene, supports 3D orbit, cursor-anchored zoom, and
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
     getContext: () => ctxMock,
     addEventListener: (ev, fn) => { listeners[ev] = fn; },
-    setPointerCapture: noop
+    setPointerCapture: id=>{capturedPointer=id;},
+    hasPointerCapture: id=>capturedPointer===id
   };
 
   let picked = null;
@@ -229,23 +231,23 @@ test('ModelCanvas renders IR scene, supports 3D orbit, cursor-anchored zoom, and
   // Trackball 3D orbit from XZ plan view moves smoothly around both axes without pole/axis lock
   mc.interactionMode = 'orbit';
   listeners.pointerdown({ button: 0, clientX: 200, clientY: 200, pointerId: 1 });
-  listeners.pointermove({ clientX: 200, clientY: 460 }); // steep vertical tumble past 90 deg
+  listeners.pointermove({ clientX: 200, clientY: 460, pointerId: 1, buttons: 1 }); // steep vertical tumble past 90 deg
   const afterVert = mc.getViewBasis();
   assert.equal(afterVert.name, 'orbit');
   assert.ok(afterVert.forward[2] < -0.1 || Math.abs(afterVert.up[1]) > 0.1, 'vertical orbit continues smoothly across pole');
-  listeners.pointermove({ clientX: 340, clientY: 460 }); // horizontal drag moves screen forward horizontally
+  listeners.pointermove({ clientX: 340, clientY: 460, pointerId: 1, buttons: 1 }); // horizontal drag moves screen forward horizontally
   const afterHoriz = mc.getViewBasis();
   assert.ok(Math.hypot(afterHoriz.forward[0] - afterVert.forward[0], afterHoriz.forward[1] - afterVert.forward[1], afterHoriz.forward[2] - afterVert.forward[2]) > 0.2, 'horizontal orbit responds smoothly');
-  listeners.pointerup({ button: 0, clientX: 340, clientY: 460 });
+  listeners.pointerup({ button: 0, clientX: 340, clientY: 460, pointerId: 1 }); capturedPointer=null;
 
   // Z-up YZ preset keeps Z vertical (+[0,0,1]) and free orbit from YZ stays upright on initial drag
   const q14 = inspectNativeProfile(fs.readFileSync(fileURLToPath(new URL('../benchmarks/private/Q_V14_CATALOGUE_TEE_WELDOLET_POLICY_REVIEW.CII', import.meta.url)), 'utf8'));
   mc.set([{ side: 'A', native: { ...q14, izup: 1 } }], { projection: 'YZ' });
   assert.deepEqual(mc.getViewBasis().up, [0, 0, 1]);
   listeners.pointerdown({ button: 2, clientX: 300, clientY: 300, pointerId: 2 });
-  listeners.pointermove({ clientX: 304, clientY: 300 });
+  listeners.pointermove({ clientX: 304, clientY: 300, pointerId: 2, buttons: 2 });
   assert.ok(mc.getViewBasis().up[2] > 0.99, 'tiny horizontal drag from Z-up YZ keeps +Z vertical');
-  listeners.pointerup({ button: 2, clientX: 304, clientY: 300 });
+  listeners.pointerup({ button: 2, clientX: 304, clientY: 300, pointerId: 2 }); capturedPointer=null;
 });
 
 test('Inspector table renderers format overview, element properties, and CYCLE_RESIDUAL without raw primary JSON walls', () => {

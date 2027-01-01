@@ -83,6 +83,7 @@ export function mountGeometry(root,{state,rule,links,connect,handleLink}){
  function warnAmbiguous(){pending=null;ambiguousNotice='Overlapping plotted points: zoom or choose the exact object ID. No pair inferred.';schedule()}
  function cancelGesture(){const g=gesture;gesture=null;if(g&&svg.hasPointerCapture(g.pointer))svg.releasePointerCapture(g.pointer)}
  svg.addEventListener('pointerdown',e=>{
+  if(gesture&&!svg.hasPointerCapture(gesture.pointer))cancelGesture();
   const orbit=camera.projection==='orbit'&&(e.button===0&&e.shiftKey||e.button===2);
   if(gesture||e.isPrimary===false||e.button!==0&&!orbit||e.target.tagName==='line'&&e.target.getAttribute('role')==='button')return;
   if(geometryDirty||container.clientWidth!==viewWidth){flush();ambiguousNotice='View updated during selection. Select the plotted point again.';schedule();return}

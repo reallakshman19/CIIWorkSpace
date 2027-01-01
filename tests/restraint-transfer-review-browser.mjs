@@ -26,9 +26,30 @@ try{
  await page.locator('#cTol').fill('100,100,100');await page.locator('#runC').click();await wait('Method C review complete');
  const download=async id=>{const d=page.waitForEvent('download');await page.locator(id).click();return JSON.parse(await fs.readFile(await(await d).path(),'utf8'))};
  const before=await download('#exportC');assert.equal(before.candidates.rows.length,57);assert.equal(before.anchors.length,2);
- await page.locator('#confirmCandidates').click();await wait('Method C review complete');const mapped=await download('#exportC');assert.equal(mapped.pairs.length,41);
+ // Owner model: exactly 57 candidate stations, with both anchor roles already counted.
+ const initialLedger=await download('#exportMappingLedger');
+ assert.equal(initialLedger.uniqueSourceCount,57);assert.equal(initialLedger.anchorReferenceCount,2);assert.equal(initialLedger.anchorsWithinSourceCount,2);
+ assert.deepEqual(initialLedger.counts,{AVAILABLE_FOR_REVIEW:39,CONFIRMED_REVIEW:2,UNRESOLVED_WARNING:16});
+ const q=initialLedger.rows.find(r=>r.disposition==='AVAILABLE_FOR_REVIEW'),label=q.source+' → '+q.candidate;
+ const locate=()=>page.locator('#locateMapping option').filter({hasText:label});
+ await page.locator('#locateMapping').selectOption({label:await locate().innerText()});
+ await page.locator('#excludeLink').click();assert.equal(await locate().count(),0);
+ await page.locator('#cTol').fill('101,101,101');await page.locator('#runC').click();await wait('Method C review complete');
+ assert.equal(await locate().count(),0);let ledger=await download('#exportMappingLedger');
+ assert.equal(ledger.rows.find(r=>r.source===q.source).disposition,'REJECTED_REVIEW');
+ const saved=await download('#saveMapping');assert.ok(saved.excludedCandidates.includes(JSON.stringify([q.source,q.candidate])));
+ await page.locator('#loadMapping').setInputFiles({name:'reviewed-session.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(saved))});
+ await wait('Manual mapping rows restored');await page.locator('#cTol').fill('100,100,100');await page.locator('#runC').click();await wait('Method C review complete');
+ assert.equal(await locate().count(),0);ledger=await download('#exportMappingLedger');
+ assert.equal(ledger.rows.find(r=>r.source===q.source).disposition,'REJECTED_REVIEW');
+ await page.locator('#restoreCandidates').click();assert.equal(await locate().count(),1);
+ console.log(JSON.stringify({ownerModelLedger:{uniqueSourceStations:57,anchorRoles:2,anchorRolesAlreadyIncluded:2,initialCounts:initialLedger.counts,explicitRejectionPersisted:true,reloadPersisted:true,restored:true}}));
+
+ await page.locator('#confirmCandidates').click();await wait('Method C review complete');const mapped=await download('#exportC');assert.equal(mapped.pairs.length,41);const finalLedger=await download('#exportMappingLedger');assert.deepEqual(finalLedger.counts,{CONFIRMED_REVIEW:41,UNRESOLVED_WARNING:16});assert.equal(finalLedger.rows.length,57);assert.equal(finalLedger.authority,'REVIEW_ONLY_NO_TRANSFER_AUTHORITY');
  await page.locator('[data-tab="transfer"]').click();await page.locator('#trMethod').selectOption('C');await page.locator('#trSelectAll').click();
  await page.waitForFunction(()=>document.querySelector('#main').textContent.includes('41 explicitly selected'));
+ assert.match(await page.locator('#trScopeWarning').innerText(),/57 source stations · 41 explicitly reviewed · 16 unresolved warnings/);
+ assert.match(await page.locator('#trGenerate').innerText(),/Proceed with warnings/);
  // Master checkbox selects every unique whole-member row, never the held one.
  await page.locator('#trMemberMaster').check();
  await page.waitForFunction(()=>document.querySelector('#main').textContent.includes('38 selected / 38 unique candidates'));
