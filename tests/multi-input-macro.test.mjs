@@ -7,7 +7,7 @@ import {readReportUxml} from '../ports/workflow-templates/report-uxml.mjs';
 import {parseDelimited} from '../ports/workflow-templates/table-source.mjs';
 import {macroGraph} from '../ports/workflow-templates/macro-graph.mjs';
 const inputs=async(t,override={})=>Object.fromEntries(await Promise.all(t.inputs.map(async({id})=>[id,await tableArtifact(override[id]??macroMock[id].text,{...macroMock[id],role:id})])));
-const run=async(t,override={})=>executeMacro(t,await inputs(t,override));
+const run=async(t,override={},options={})=>executeMacro(t,await inputs(t,override),options);
 const value=(r,k)=>r.cells[k]?.value;
 const rows=(r,k)=>r.outputs[k].data.rows;
 const good=r=>{assert.ok(r.stages.every(s=>s.status!=='FAIL'),JSON.stringify(r.stages.filter(s=>s.status==='FAIL')));assert.equal(r.authority,'REPORT_ONLY');};
@@ -117,14 +117,14 @@ test('higher-tier context conflict holds fallback without positive group evidenc
  for(const x of rows(r,'groupEvidence'))assert.equal(value(x,'coverage'),'REVIEW_INCOMPLETE_GROUP');
  const g=await macroGraph(r,t,'componentPairs');assert.equal(g.pair({source:'r1',target:'r2'}).classification,'CONTEXT_FALLBACK_REVIEW');assert.equal(g.pair({source:'r1',target:'r2'}).contextProposal,true);assert.equal(g.pair({source:'r1',target:'r1'}).classification,'CONTEXT_MISMATCH_REVIEW');assert.equal(g.pair({source:'r2',target:'r3'}).classification,'CONTEXT_REJECTED_REVIEW');
  const bindReview=(mode,pairs)=>{const x=structuredClone(t);x.steps.find(s=>s.id==='componentPairs').params.conflictReview={mode,sourceSha:rel.leftSha,targetSha:rel.rightSha,priorRunSha:r.runSha,...(pairs?{pairs}:{})};return validateMacro(x);};
- const one=await run(bindReview('selected',[{source:'r1',target:'r2'}]),{model,reference});good(one);assert.equal(one.outputs.componentPairs.data.relation.accepted.length,1);
- const allT=bindReview('all'),all=await run(allT,{model,reference});good(all);const rr=all.outputs.componentPairs.data.relation;assert.equal(rr.accepted.length,2);assert.deepEqual(rr.contextConflicts,rel.contextConflicts);assert.deepEqual(rr.rejectedHigherTierConflicts,rel.rejectedHigherTierConflicts);
+ const one=await run(bindReview('selected',[{source:'r1',target:'r2'}]),{model,reference},{priorRun:r});good(one);assert.equal(one.outputs.componentPairs.data.relation.accepted.length,1);
+ const allT=bindReview('all'),all=await run(allT,{model,reference},{priorRun:r});good(all);const rr=all.outputs.componentPairs.data.relation;assert.equal(rr.accepted.length,2);assert.deepEqual(rr.contextConflicts,rel.contextConflicts);assert.deepEqual(rr.rejectedHigherTierConflicts,rel.rejectedHigherTierConflicts);
  assert.equal(rows(all,'componentPairs').filter(x=>value(x,'identity')==='JOINED').length,2);
  for(const x of rows(all,'componentPairs').filter(x=>x.pair.source)){assert.ok(x.review.includes('HIGHER_TIER_CONTEXT_CONFLICT_REVIEW'));assert.ok(x.review.includes('CONTEXT_FALLBACK_EXPLICITLY_ACCEPTED_REPORT_ONLY'));}
  assert.equal(value(rows(all,'groupEvidence').find(x=>value(x,'node')==='200'),'coverage'),'SET_COVERED_REVIEW_ONLY');assert.equal(value(rows(all,'groupEvidence').find(x=>value(x,'node')==='100'),'coverage'),'REVIEW_INCOMPLETE_GROUP');
  assert.equal(unbindFrames(allT).steps.find(s=>s.id==='componentPairs').params.conflictReview,undefined);
- const stale=await run(allT,{model:model.replace('REST','GUIDE'),reference});assert.equal(stale.stages.find(s=>s.id==='componentPairs').status,'FAIL');
- const invalid=await run(bindReview('selected',[{source:'r1',target:'r1'}]),{model,reference});assert.equal(invalid.stages.find(s=>s.id==='componentPairs').status,'FAIL');
+ const stale=await run(allT,{model:model.replace('REST','GUIDE'),reference},{priorRun:r});assert.equal(stale.stages.find(s=>s.id==='componentPairs').status,'FAIL');
+ const invalid=await run(bindReview('selected',[{source:'r1',target:'r1'}]),{model,reference},{priorRun:r});assert.equal(invalid.stages.find(s=>s.id==='componentPairs').status,'FAIL');
  const duplicate=await run(t,{model,reference:reference+'\nM1234567,500,PS-40.3,8,REST,Yes'});good(duplicate);assert.equal(duplicate.outputs.componentPairs.data.relation.proposals.length,1);assert.equal(rows(duplicate,'componentPairs').find(x=>value(x,'support')==='PS-40.1').cells.identity.value,'REVIEW');
 });
 test('suffixes remain literal by default; many-to-one source qualification and reverse multiplicity are distinct',async()=>{
