@@ -117,6 +117,16 @@ try{
  assert.match(mf.suggestedFilename(),/\.CII$/);assert.equal(await fs.readFile(await mf.path(),'utf8'),combined.output_text);
  await page.locator('#trNativeAck').uncheck();assert.ok(await page.locator('#trNativeDownload').isDisabled());
  console.log(JSON.stringify({pairs:41,wholeMembers:38,zoomContinuations:'PASS',nativeNames:29,nativeMemberFields:87,nativeFrictionFields:1,combinedSha:combined.postSha256,exactUndo:combined.undoSha256}));
+ // All 30 properties, both directions, actual original models and receipt-bound CSVs.
+ await page.locator('#trAllProperties').click();
+ for(const direction of ['A_TO_B','B_TO_A']){
+  if(direction==='B_TO_A')await page.locator('#trDirection').selectOption(direction);
+  await page.locator('#trAck').check();await page.locator('#trGenerate').click();await wait('Read-only transfer preview');
+  const all=await download('#trJSON'),matrix=readCsv(await downloadText('#trPropertyAuditCSV')),labels=readCsv(await downloadText('#trNamesAuditCSV')),fields=readCsv(await downloadText('#trEngineeringCSV'));
+  assert.equal(all.direction,direction);assert.equal(all.rows.length,1149);assert.equal(matrix.length,30);assert.ok(matrix.every(q=>q.disposition==='REVIEWED_ROWS_ACCOUNTED'&&q.expected_rows===q.actual_rows&&q.preview_sha===all.receiptSha256));assert.equal(fields.length,1149);assert.equal(labels.length,79);assert.equal(labels.filter(q=>q.native_copy_candidate==='true').length,direction==='A_TO_B'?29:30);assert.match(await page.locator('#trPropertyAudit summary').innerText(),/30 \/ 30 selected/);
+  assert.equal(fields.filter(q=>/^(temperature|pressure)[1-9]$/.test(q.property)).length,684);assert.ok(await page.locator('#trNativeDownload').isDisabled());
+  console.log(JSON.stringify({releaseAuditBrowser:{direction,propertyDispositions:matrix.length,engineeringRows:fields.length,caseRows:684,labelRows:labels.length,nativeNameCandidates:labels.filter(q=>q.native_copy_candidate==='true').length}}));
+ }
  // Exercise actual UI denial on two audit counterexamples without
  // modifying sealed fixtures. The same native T geometry carries a changed
  // impossible T2 at 65–67 and a changed T2 on a genuine tee at 615–620.
