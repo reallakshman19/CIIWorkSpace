@@ -7,7 +7,7 @@ import {readReportUxml} from '../ports/workflow-templates/report-uxml.mjs';
 import {parseDelimited} from '../ports/workflow-templates/table-source.mjs';
 import {macroGraph} from '../ports/workflow-templates/macro-graph.mjs';
 const inputs=async(t,override={})=>Object.fromEntries(await Promise.all(t.inputs.map(async({id})=>[id,await tableArtifact(override[id]??macroMock[id].text,{...macroMock[id],role:id})])));
-const run=async(t,override={})=>executeMacro(t,await inputs(t,override));
+const run=async(t,override={},options={})=>executeMacro(t,await inputs(t,override),options);
 const value=(r,k)=>r.cells[k]?.value;
 const rows=(r,k)=>r.outputs[k].data.rows;
 const good=r=>{assert.ok(r.stages.every(s=>s.status!=='FAIL'),JSON.stringify(r.stages.filter(s=>s.status==='FAIL')));assert.equal(r.authority,'REPORT_ONLY');};
@@ -43,4 +43,95 @@ test('reference-group aggregation excludes unrelated model-only rows without los
  assert.equal(rows(r,'groupEvidence').length,2);
  assert.equal(value(rows(r,'groupEvidence').find(x=>value(x,'node')==='5790'),'coverage'),'REVIEW_INCOMPLETE_GROUP');
  assert.equal(value(rows(r,'groupEvidence').find(x=>value(x,'node')==='6690'),'coverage'),'MISSING_EVIDENCE_REVIEW');
+});
+
+test('contextual identity keeps prioritized full-ID and same-context siblings, missing declaration holds all',async()=>{
+ const {psMappingContextMacro}=await import('../ports/workflow-templates/macro-recipes.mjs');
+ const model='Support No,Bore,pipe,DTXR,Support Gap,Mandatory\nPS-10.1,200,M1234567,REST,,No\nPS-10.2,200,M1234567,GUIDE,,No\nPS-10.3,200,M1234567,WEAR PLATE,,No\nPS-10.4,100,M1234567,GUIDE,,No\nPS-10.5,200,W1234567,GUIDE,,No\nPS-11.1,200,M1234567,REST,,No';
+ const reference='Line No,Node,Support No,Pipe size,ISONOTE,Mandatory\nM1234567,100,PS-10.1,8,"REST, GUIDE",Yes\nM1234567,200,PS-11.1,8,REST,Yes\nM1234567,300,,8,REST,Yes';
+ const t=psMappingContextMacro({assumeNominalBoreMm:true}),r=await run(t,{model,reference});good(r);const q=rows(r,'componentPairs');
+ assert.equal(r.outputs.componentPairs.data.relation.edges.length,4);
+ for(const [id,basis] of [['PS-10.1','FULL_ID_CONTEXT'],['PS-10.2','FAMILY_CONTEXT'],['PS-10.3','FAMILY_CONTEXT'],['PS-11.1','FULL_ID_CONTEXT']]){const x=q.find(x=>value(x,'support')===id);assert.equal(value(x,'identity'),'JOINED');assert.equal(value(x,'identityBasis'),basis);assert.ok(x.review.includes('UNIDENTIFIED_REFERENCE_CONTEXT_REVIEW'));}
+ const wrongSize=q.find(x=>value(x,'support')==='PS-10.4'),wrongLine=q.find(x=>value(x,'support')==='PS-10.5');assert.equal(value(wrongSize,'identity'),'A_ONLY');assert.ok(wrongSize.review.includes('IDENTITY_DIAGNOSTIC_CONTEXT_REJECTED'));assert.equal(value(wrongLine,'identity'),'REVIEW');assert.ok(wrongLine.review.includes('IDENTITY_CONTEXT_MISMATCH_REVIEW'));assert.equal(r.outputs.componentPairs.data.relation.contextConflicts.length,1);
+ assert.equal(value(rows(r,'groupEvidence').find(x=>value(x,'node')==='100'),'coverage'),'SET_COVERED_REVIEW_ONLY');
+ assert.equal(value(rows(r,'groupEvidence').find(x=>value(x,'node')==='300'),'coverage'),'REVIEW_INCOMPLETE_GROUP');
+ const pre=await run(psMappingContextMacro(),{model,reference});good(pre);assert.equal(pre.outputs.componentPairs.data.relation.edges.length,0);assert.ok(rows(pre,'componentPairs').every(x=>value(x,'identity')==='REVIEW'));assert.ok(rows(pre,'groupEvidence').every(x=>value(x,'coverage')==='REVIEW_INCOMPLETE_GROUP'));
+ const g=await macroGraph(r,t,'componentPairs');assert.equal(g.page().inventory.edges,4);assert.ok(g.pair({source:'r2',target:'r1'}).predicates.some(x=>x.mode==='FAMILY_CONTEXT'&&x.status==='MATCH'));
+});
+test('contextual tier collision and known identifier with unknown nominal context cannot silently establish fallback or group coverage',async()=>{
+ const {psMappingContextMacro}=await import('../ports/workflow-templates/macro-recipes.mjs');const t=psMappingContextMacro({assumeNominalBoreMm:true});
+ const model='Support No,Bore,pipe,DTXR,Support Gap,Mandatory\nPS-10.1,200,M1234567,REST,,No\nPS-10.2,200,M1234567,GUIDE,,No\nPS-11.1,200,M1234567,REST,,No';
+ let reference='Line No,Node,Support No,Pipe size,ISONOTE,Mandatory\nM1234567,100,PS-10.1,8,"REST, GUIDE",Yes\nM1234567,200,PS-10.3,8,REST,Yes\nM1234567,300,PS-11.1,8,REST,Yes';
+ let r=await run(t,{model,reference});good(r);let q=rows(r,'componentPairs');assert.equal(value(q.find(x=>value(x,'support')==='PS-10.1'),'identity'),'JOINED');assert.equal(value(q.find(x=>value(x,'support')==='PS-10.2'),'identity'),'REVIEW');assert.equal(value(rows(r,'groupEvidence').find(x=>value(x,'node')==='100'),'coverage'),'REVIEW_INCOMPLETE_GROUP');assert.equal(value(rows(r,'groupEvidence').find(x=>value(x,'node')==='300'),'coverage'),'SET_COVERED_REVIEW_ONLY');
+ reference+='\nM1234567,400,PS-11.1,,REST,Yes';r=await run(t,{model,reference});good(r);q=rows(r,'componentPairs');assert.equal(value(q.find(x=>value(x,'support')==='PS-11.1'),'identity'),'REVIEW');assert.ok(q.find(x=>value(x,'support')==='PS-11.1').review.includes('IDENTITY_CONTEXT_COMPETITOR_UNRESOLVED'));
+});
+test('contextual group uses positive known token witnesses despite unknown component but cannot assert a missing token on incomplete membership',async()=>{
+ const {psMappingContextMacro}=await import('../ports/workflow-templates/macro-recipes.mjs');const t=psMappingContextMacro({assumeNominalBoreMm:true});
+ const model='Support No,Bore,pipe,DTXR,Support Gap,Mandatory\nPS-10.1,200,M1234567,REST,,No\nPS-10.2,200,M1234567,UNKNOWN,,No\nPS-11.1,200,M1234567,REST,,No\nPS-11.2,200,M1234567,UNKNOWN,,No';
+ const reference='Line No,Node,Support No,Pipe size,ISONOTE,Mandatory\nM1234567,100,PS-10.1,8,REST,Yes\nM1234567,200,PS-11.1,8,"REST, GUIDE",Yes';
+ const r=await run(t,{model,reference});good(r);const g=rows(r,'groupEvidence');
+ assert.equal(value(g.find(x=>value(x,'node')==='100'),'coverage'),'SET_COVERED_REVIEW_ONLY');assert.equal(value(g.find(x=>value(x,'node')==='100'),'model_membershipCompleteness'),'INCOMPLETE');
+ assert.equal(value(g.find(x=>value(x,'node')==='200'),'coverage'),'REVIEW_INCOMPLETE_GROUP');assert.equal(g.find(x=>value(x,'node')==='200').cells.missing.state,'UNKNOWN');
+});
+
+test('contextual identity preserves nonstandard delimiters as literal tokens and explicit warnings, never normalizes them silently',async()=>{
+ const {psMappingContextMacro}=await import('../ports/workflow-templates/macro-recipes.mjs'),t=psMappingContextMacro({assumeNominalBoreMm:true});
+ const model='Support No,Bore,pipe,DTXR,Support Gap,Mandatory\nSL-2-A.1,200,M1234567,REST,,No\nSL-3..4,200,M1234567,GUIDE,,No\nSL-3.4,200,M1234567,REST,,No';
+ const reference='Line No,Node,Support No,Pipe size,ISONOTE,Mandatory\nM1234567,100,SL-2-A,8,REST,Yes\nM1234567,200,SL-3..4,8,GUIDE,Yes';
+ const r=await run(t,{model,reference});good(r);const q=rows(r,'componentPairs');
+ assert.equal(value(q[0],'identityBasis'),'FAMILY_CONTEXT');assert.equal(value(q[1],'identityBasis'),'FULL_ID_CONTEXT');assert.equal(value(q[1],'supportKey'),'SL-3..4');assert.ok(q[1].review.includes('supportKey:NONSTANDARD_TOKEN_REVIEW'));assert.equal(value(q[2],'identityBasis'),'FAMILY_CONTEXT');assert.equal(value(q[2],'supportKey'),'SL-3.4');
+ const pre=await run(psMappingContextMacro(),{model,reference});good(pre);assert.equal(pre.outputs.componentPairs.data.relation.edges.length,0);
+});
+test('contextual unmatched reference group stays explicit no-association review, supplementary positive token cannot assert completeness',async()=>{
+ const {psMappingContextMacro}=await import('../ports/workflow-templates/macro-recipes.mjs');const t=structuredClone(psMappingContextMacro({assumeNominalBoreMm:true}));
+ const model='Support No,Bore,pipe,DTXR,Support Gap,Mandatory\nPS-10.1,200,M1234567,UNKNOWN,,No';
+ const reference='Line No,Node,Support No,Pipe size,ISONOTE,Mandatory\nM1234567,100,PS-10.1,8,GUIDE,Yes\nM1234567,200,PS-11.1,8,REST,Yes';
+ let r=await run(validateMacro(t),{model,reference});good(r);let group=rows(r,'groupEvidence');const no=group.find(x=>value(x,'node')==='200');assert.equal(value(no,'coverage'),'NO_ASSOCIATION_REVIEW');assert.equal(no.cells.missing.state,'UNKNOWN');
+ const modelFields=t.steps.find(x=>x.id==='modelFields');modelFields.params.columns.push({out:'explicitSupplement',mode:'set',source:'dtxr',rules:[{label:'GUIDE',pattern:'^UNKNOWN$'}],required:false});
+ // Test-only explicit declaration; not an engineering interpretation of UNKNOWN.
+ t.steps.find(x=>x.id==='modelGroups').params.supplemental=['explicitSupplement'];
+ r=await run(validateMacro(t),{model,reference});good(r);group=rows(r,'groupEvidence');assert.equal(value(group.find(x=>value(x,'node')==='100'),'coverage'),'SET_COVERED_REVIEW_ONLY');assert.equal(value(group.find(x=>value(x,'node')==='100'),'model_membershipCompleteness'),'INCOMPLETE');
+});
+test('dense contextual identity graph is bounded and never auto-resolves ambiguous buckets',async()=>{
+ const {psMappingContextMacro}=await import('../ports/workflow-templates/macro-recipes.mjs');const t=psMappingContextMacro({assumeNominalBoreMm:true});
+ const model='Support No,Bore,pipe,DTXR,Support Gap,Mandatory\n'+Array.from({length:330},()=> 'PS-10.1,200,M1234567,REST,,No').join('\n');
+ const reference='Line No,Node,Support No,Pipe size,ISONOTE,Mandatory\n'+Array.from({length:330},(_,i)=>'M1234567,'+(i+1)+',PS-10.1,8,REST,Yes').join('\n');
+ const r=await run(t,{model,reference});good(r);const rel=r.outputs.componentPairs.data.relation;assert.equal(rel.complete,false);assert.ok(rel.edges.length<=100000);assert.ok(rows(r,'componentPairs').every(x=>value(x,'identity')!=='JOINED'));
+});
+
+test('unresolved source context or unidentified possible member cannot establish reference absence',async()=>{
+ const {psMappingContextMacro}=await import('../ports/workflow-templates/macro-recipes.mjs');
+ const model='Support No,Bore,pipe,DTXR,Support Gap,Mandatory\nPS-10.1,200,M1234567,REST,,No\nUNKNOWN,200,M1234567,GUIDE,,No';
+ const reference='Line No,Node,Support No,Pipe size,ISONOTE,Mandatory\nM1234567,100,PS-10.1,8,"REST, GUIDE",Yes\nM1234567,200,PS-11.1,8,REST,Yes\nW1234567,300,PS-12.1,8,REST,Yes';
+ const r=await run(psMappingContextMacro({assumeNominalBoreMm:true}),{model,reference});good(r);const q=rows(r,'groupEvidence');assert.equal(value(q.find(x=>value(x,'node')==='100'),'coverage'),'REVIEW_INCOMPLETE_GROUP');assert.equal(value(q.find(x=>value(x,'node')==='200'),'coverage'),'REVIEW_INCOMPLETE_GROUP');assert.equal(value(q.find(x=>value(x,'node')==='300'),'coverage'),'NO_ASSOCIATION_REVIEW');
+});
+
+test('higher-tier context conflict holds fallback without positive group evidence; explicit single and bulk approvals are run bound',async()=>{
+ const {psMappingContextMacro}=await import('../ports/workflow-templates/macro-recipes.mjs');
+ const t=psMappingContextMacro({assumeNominalBoreMm:true});
+ const model='Support No,Bore,pipe,DTXR,Support Gap,Mandatory\nPS-40.1,200,M1234567,REST,,No\nPS-41.1,200,M1234567,GUIDE,,No';
+ const reference='Line No,Node,Support No,Pipe size,ISONOTE,Mandatory\nW1234567,100,PS-40.1,8,REST,Yes\nM1234567,200,PS-40.2,8,REST,Yes\nM1234567,300,PS-41.1,4,GUIDE,Yes\nM1234567,400,PS-41.2,8,GUIDE,Yes';
+ const r=await run(t,{model,reference});good(r);const rel=r.outputs.componentPairs.data.relation;
+ assert.equal(rel.proposals.length,2);assert.equal(rel.contextConflicts.length,1);assert.equal(rel.rejectedHigherTierConflicts.length,1);assert.equal(rel.accepted.length,0);
+ assert.equal(rows(r,'componentPairs').filter(x=>value(x,'identity')==='JOINED').length,0);
+ for(const x of rows(r,'groupEvidence'))assert.equal(value(x,'coverage'),'REVIEW_INCOMPLETE_GROUP');
+ const g=await macroGraph(r,t,'componentPairs');assert.equal(g.pair({source:'r1',target:'r2'}).classification,'CONTEXT_FALLBACK_REVIEW');assert.equal(g.pair({source:'r1',target:'r2'}).contextProposal,true);assert.equal(g.pair({source:'r1',target:'r1'}).classification,'CONTEXT_MISMATCH_REVIEW');assert.equal(g.pair({source:'r2',target:'r3'}).classification,'CONTEXT_REJECTED_REVIEW');
+ const bindReview=(mode,pairs)=>{const x=structuredClone(t);x.steps.find(s=>s.id==='componentPairs').params.conflictReview={mode,sourceSha:rel.leftSha,targetSha:rel.rightSha,priorRunSha:r.runSha,...(pairs?{pairs}:{})};return validateMacro(x);};
+ const one=await run(bindReview('selected',[{source:'r1',target:'r2'}]),{model,reference},{priorRun:r});good(one);assert.equal(one.outputs.componentPairs.data.relation.accepted.length,1);
+ const allT=bindReview('all'),all=await run(allT,{model,reference},{priorRun:r});good(all);const rr=all.outputs.componentPairs.data.relation;assert.equal(rr.accepted.length,2);assert.deepEqual(rr.contextConflicts,rel.contextConflicts);assert.deepEqual(rr.rejectedHigherTierConflicts,rel.rejectedHigherTierConflicts);
+ assert.equal(rows(all,'componentPairs').filter(x=>value(x,'identity')==='JOINED').length,2);
+ for(const x of rows(all,'componentPairs').filter(x=>x.pair.source)){assert.ok(x.review.includes('HIGHER_TIER_CONTEXT_CONFLICT_REVIEW'));assert.ok(x.review.includes('CONTEXT_FALLBACK_EXPLICITLY_ACCEPTED_REPORT_ONLY'));}
+ assert.equal(value(rows(all,'groupEvidence').find(x=>value(x,'node')==='200'),'coverage'),'SET_COVERED_REVIEW_ONLY');assert.equal(value(rows(all,'groupEvidence').find(x=>value(x,'node')==='100'),'coverage'),'REVIEW_INCOMPLETE_GROUP');
+ assert.equal(unbindFrames(allT).steps.find(s=>s.id==='componentPairs').params.conflictReview,undefined);
+ const stale=await run(allT,{model:model.replace('REST','GUIDE'),reference},{priorRun:r});assert.equal(stale.stages.find(s=>s.id==='componentPairs').status,'FAIL');
+ const invalid=await run(bindReview('selected',[{source:'r1',target:'r1'}]),{model,reference},{priorRun:r});assert.equal(invalid.stages.find(s=>s.id==='componentPairs').status,'FAIL');
+ const duplicate=await run(t,{model,reference:reference+'\nM1234567,500,PS-40.3,8,REST,Yes'});good(duplicate);assert.equal(duplicate.outputs.componentPairs.data.relation.proposals.length,1);assert.equal(rows(duplicate,'componentPairs').find(x=>value(x,'support')==='PS-40.1').cells.identity.value,'REVIEW');
+});
+test('suffixes remain literal by default; many-to-one source qualification and reverse multiplicity are distinct',async()=>{
+ const {psMappingContextMacro}=await import('../ports/workflow-templates/macro-recipes.mjs'),t=psMappingContextMacro({assumeNominalBoreMm:true});
+ const model='Support No,Bore,pipe,DTXR,Support Gap,Mandatory\nPS-40.1,200,M1234567A,REST,,No\nPS-40.2,200,M1234567A,GUIDE,,No\nPS-41.1,200,M1234567A,REST,,No';
+ const reference='Line No,Node,Support No,Pipe size,ISONOTE,Mandatory\nM1234567A,200,PS-40.1,8,"REST, GUIDE",Yes\nM1234567B,300,PS-41.1,8,REST,Yes';
+ const r=await run(t,{model,reference});good(r);assert.equal(value(rows(r,'componentPairs').find(x=>value(x,'support')==='PS-41.1'),'identity'),'REVIEW');
+ assert.equal(value(rows(r,'componentPairs').find(x=>value(x,'support')==='PS-41.1'),'lineKey'),'M1234567A');
+ const g=await macroGraph(r,t,'componentPairs'),target=g.page().pages.B.rows.find(x=>x.id==='r1');assert.equal(target.status,'MANY_TO_ONE_CANDIDATE_EVIDENCE');assert.equal(target.qualifiedCount,2);assert.equal(target.hits,2);assert.equal(g.page({status:'MANY_TO_ONE_CANDIDATE_EVIDENCE'}).pages.B.total,1);
 });
