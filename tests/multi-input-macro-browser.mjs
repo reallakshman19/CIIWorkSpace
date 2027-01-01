@@ -26,6 +26,8 @@ await page.locator('[data-source="nodes"]').fill('Node,X,Y,Z\nA,1,2,3');assert.e
  await m('nominalBore').check();await editor.locator('summary').click();assert.equal(await editor.locator('[data-lookup-enabled]').isChecked(),true);
  await page.locator('[data-source="model"]').fill('Support No,Bore,pipe,DTXR,Support Gap,Mandatory\nPS-40.1,200,M1234567,REST,,No\nPS-41.1,200,M1234567,GUIDE,,No');
  await page.locator('[data-source="reference"]').fill('Line No,Node,Support No,Pipe size,ISONOTE,Mandatory\nW1234567,100,PS-40.1,8,REST,Yes\nM1234567,200,PS-40.2,8,REST,Yes\nM1234567,300,PS-41.1,4,GUIDE,Yes\nM1234567,400,PS-41.2,8,GUIDE,Yes');
+ // Retain the second join and both input tables so groupPairs is an actual selectable graph.
+ for(const id of ['referenceGroups','modelGroups','groupPairs'])await page.locator('[data-output="'+id+'"]').check();
  await m('validate').click();await m('run').click();await ready();
  const held=await readCsv('componentsCsv');assert.equal(held.slice(1).filter(r=>r[5]==='JOINED').length,0);await m('contextReview').getByText('2 pending conflict fallback(s)',{exact:false}).waitFor();
  await m('graph').selectOption('componentPairs');await m('showGraph').click();await c('summary').filter({hasText:'1 context mismatch diagnostics'}).waitFor();await c('summary').filter({hasText:'1 rejected higher-tier conflicts'}).waitFor();
