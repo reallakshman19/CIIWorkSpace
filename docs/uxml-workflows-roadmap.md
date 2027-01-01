@@ -68,3 +68,17 @@ inventories separately, rather than counting path/candidate duplicates as
 members. Report path clicks reuse the shared relationship canvas. Neither
 imported clash status nor inferred support/steel evidence certifies actual
 contact, clearance, capacity or restraint design.
+
+## G07 integrated qualification
+Integration exercises one graph containing combined staged model, Navis XML,
+legacy clash observations and optional register. All three domain report
+templates execute against the same source-backed artifact, CSV/XLSX/UXML
+hashes are checked, live note review requires exact text and spatial evidence,
+and every domain report is denied by native CII or XML generation. Separate
+industrial synthetic scales cover 1k and 10k world-shape support/steel pairs,
+50k compact source-member inventories, and the prior 50k graph/role
+connector tests. The 50k compact inventory is not a 50k full shape geometry
+qualification. Existing v1 report outcomes are separately replayed against
+the private actual workbook baseline; no private workbook data is published.
+Independent review remains a separate gate. No release or engineering
+authority follows from hosted green CI.
