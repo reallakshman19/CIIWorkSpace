@@ -75,6 +75,14 @@ const join=op('macro.join',[TABLE,TABLE],TABLE,joinValidate,async ([a,b],p)=>{
  const diagnostics=mergeDiag(a,b);if(p.mode==='left'&&b.rows.some(r=>!used.has(r.id)))diagnostics.push({code:'RIGHT_ROWS_NOT_JOINED',count:b.rows.filter(r=>!used.has(r.id)).length,rowIds:b.rows.filter(r=>!used.has(r.id)).slice(0,1000).map(r=>r.id)});
  if(!complete)diagnostics.push({code:'RELATIONSHIP_PAGE_DENSITY_REVIEW',edgesRetained:edges.length});return output(table(fields,out,diagnostics,{relation:{leftSha:await tableSha(a),rightSha:await tableSha(b),params:p,edges,complete}}));
 });
+// Project the rows carrying an actual left or right relation participant. The
+// full relation remains an independently retained output; no uncertain pair is
+// promoted. A missing-side row is not a member of the other side's group.
+const selectRelationSide=op('macro.selectRelationSide',[TABLE],TABLE,p=>{keys(p,['side']);check(['source','target'].includes(p.side),'Explicit relation side required')},async ([t],p)=>{
+ check(t.relation&&t.rows.every(r=>r.pair&&['source','target'].every(k=>r.pair[k]===null||typeof r.pair[k]==='string')),'Expected actual join relation rows');
+ const included=t.rows.filter(r=>r.pair[p.side]!==null),excluded=t.rows.filter(r=>r.pair[p.side]===null);
+ return output(table(t.fields,included,t.diagnostics,{selection:{side:p.side,inputSha:await tableSha(t),included:included.map(r=>r.id),excluded:excluded.map(r=>r.id)}}));
+});
 function groupValidate(p){keys(p,['keys','sets']);ids(p.keys,1,8);list(p.sets,1,16);ids(p.sets.map(x=>x.out));for(const s of p.sets){keys(s,['out','source']);identifier(s.source);}check(new Set([...p.keys,...p.sets.map(x=>x.out)]).size===p.keys.length+p.sets.length,'Duplicate group fields');}
 const group=op('macro.group',[TABLE],TABLE,groupValidate,async ([t],p)=>{
  p.keys.forEach(k=>getField(t,k,'text'));p.sets.forEach(s=>getField(t,s.source,'set'));const groupMap=new Map();
@@ -135,7 +143,7 @@ const quote=x=>'"'+String(x??'').replaceAll('"','""')+'"';
 const csvOp=op('macro.csv',[TABLE],'report.csv',csvValidate,async ([t],p)=>{
  p.columns.forEach(x=>getField(t,x.field));const head=p.columns.map(x=>x.label),rows=t.rows.map(r=>p.columns.map(x=>{const v=val(r,x.field);return Array.isArray(v)?v.join(' | '):v??''}).concat(p.includeEvidence?[r.review.join(' | '),r.lineage.join(' | '),stableJson(Object.fromEntries(p.columns.map(x=>[x.field,c(r,x.field)])))]:[]));if(p.includeEvidence)head.push('Review status','Source lineage','Cell witnesses');const csv=[head,...rows].map(r=>r.map(quote).join(',')).join('\r\n')+'\r\n';return {status:'REVIEW',data:{text:csv,sha:await hashBytes(csv),rowCount:rows.length,authority:AUTHORITY}};
 });
-export const macroRegistry=operatorRegistry([reportOperator,fromReport,transform,join,group,setDiff,compare,register,spatial,explode,coverage,candidateRows,csvOp]);
+export const macroRegistry=operatorRegistry([reportOperator,fromReport,transform,join,selectRelationSide,group,setDiff,compare,register,spatial,explode,coverage,candidateRows,csvOp]);
 export const macroOperators=[...macroRegistry.values()].map(o=>({id:o.id,inputs:o.inputs,output:o.output,version:o.version}));
 export const validateMacro=t=>validateTemplate(t,macroRegistry);
 export const executeMacro=(t,inputs,options)=>executeWorkflow(t,inputs,macroRegistry,options);

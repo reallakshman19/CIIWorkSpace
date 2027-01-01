@@ -27,3 +27,20 @@ test('proper rigid fit requires three noncollinear anchors; output is explicitly
 test('partial tuple warnings scope to compatible known line keys; independent valid component and group evidence survives',async()=>{const t=psMappingMacro(),bad=macroMock.reference.text.replace('PS-123.1,8,',' ,8,'),r=await run(t,{reference:bad});good(r);const c=rows(r,'componentPairs');assert.equal(value(c.find(x=>value(x,'support')==='PS-123.1'),'identity'),'REVIEW');assert.equal(value(c.find(x=>value(x,'support')==='PS-126.1'),'identity'),'JOINED');assert.equal(value(rows(r,'groupEvidence').find(x=>value(x,'node')==='6690'),'coverage'),'MISSING_EVIDENCE_REVIEW');});
 test('explicit unsupported note tokens hold the affected group; independent other group still evaluated',async()=>{const t=psMappingMacro(),r=await run(t,{reference:macroMock.reference.text.replaceAll('DO NOT REST [25mm GAP], GUIDE(1kN), [GUIDE GAP=10mm]','ANCHOR, GUIDE(1kN), [GUIDE GAP=10mm]')});good(r);const g=rows(r,'groupEvidence');assert.equal(value(g.find(x=>value(x,'node')==='5790'),'coverage'),'REVIEW_INCOMPLETE_GROUP');assert.equal(value(g.find(x=>value(x,'node')==='6690'),'coverage'),'MISSING_EVIDENCE_REVIEW');});
 test('diameter lookup warnings do not suppress valid independently sourced XYZ or spatial correspondence',async()=>{const t=psnmMacro(),f={diameter:macroMock.diameter.text+'\n\t150'},pre=await run(t,f);good(pre);assert.ok(rows(pre,'nodeMaster').every(r=>r.review.includes('INCOMPLETE_JOIN_KEYS')));const r=await run(bind(t,pre),f);good(r);assert.equal(r.outputs.alignedNodes.data.registration.accepted,true);const q=rows(r,'spatialPairs').find(x=>value(x,'psName')==='PS-12231/DATUM');assert.equal(value(q,'spatialStatus'),'SPATIAL_CANDIDATE_REVIEW');assert.equal(value(q,'node_node'),'22140');assert.ok(q.review.includes('INCOMPLETE_JOIN_KEYS'));assert.ok(rows(r,'spatialCandidates')[0].review.includes('INCOMPLETE_JOIN_KEYS'));assert.equal(r.status,'REVIEW');});
+test('reference-group aggregation excludes unrelated model-only rows without losing output custody; unjoined reference member holds its group',async()=>{
+ const t=psMappingMacro(),model=macroMock.model.text+'\r\nPS-999.1,200,"ASIM-1885-PL-8""-S8810109-PP-01",Pipe Rest XRT01,25mm,No';
+ let r=await run(t,{model});good(r);
+ assert.equal(rows(r,'componentPairs').length,4);
+ const sel=r.outputs.referenceParticipants.data;
+ assert.equal(sel.rows.length,3);assert.equal(sel.selection.excluded.length,1);
+ assert.equal(r.outputs.componentPairs.data.rows.find(x=>x.id===sel.selection.excluded[0]).cells.identity.value,'A_ONLY');
+ assert.equal(rows(r,'groupEvidence').length,2);
+ assert.equal(value(rows(r,'groupEvidence').find(x=>value(x,'node')==='5790'),'coverage'),'EXTRA_EVIDENCE_REVIEW');
+ assert.equal(value(rows(r,'groupEvidence').find(x=>value(x,'node')==='6690'),'coverage'),'MISSING_EVIDENCE_REVIEW');
+ const reference=macroMock.reference.text+'\r\n"ASIM-1885-PL-8""-S8810109-01",5790,PS-999.2,8,"REST(1kN)",Yes';
+ r=await run(t,{model,reference});good(r);
+ assert.equal(r.outputs.referenceParticipants.data.rows.length,4);
+ assert.equal(rows(r,'groupEvidence').length,2);
+ assert.equal(value(rows(r,'groupEvidence').find(x=>value(x,'node')==='5790'),'coverage'),'REVIEW_INCOMPLETE_GROUP');
+ assert.equal(value(rows(r,'groupEvidence').find(x=>value(x,'node')==='6690'),'coverage'),'MISSING_EVIDENCE_REVIEW');
+});
