@@ -1,5 +1,6 @@
 // Field-driven correspondence candidates, never engineering or writer authority.
 import {objectPair} from './core.mjs';
+import {dynamicRecipeKey} from './dynamic-recipe.mjs';
 const unitScale={mm:[1n,0],m:[1n,3],in:[254n,-1],ft:[3048n,-1],unitless:[1n,0]};
 const MAX_HITS=20,MAX_COMPARISONS=1000000;
 function decimal(token){
@@ -98,16 +99,35 @@ export function dynamicCandidates(a,b,rule,recipe,prior=[]){
   else if(usedA.has(row.source)||usedB.has(target))row.status='EXISTING_MAPPING_CONFLICT';
   else if(targetCounts.get(target)>1)row.status='AMBIGUOUS_TARGET_REUSE';
  }
- return {schema:'CIIWorkSpace.DynamicConnector/1',aSha:a.sha,bSha:b.sha,rule:rule.id,recipe:structuredClone(recipe),rows,invalidTarget,authority:'CANDIDATE_EVIDENCE_ONLY'};
+ return {schema:'CIIWorkSpace.DynamicConnector/1',aSha:a.sha,bSha:b.sha,rule:rule.id,ruleScope:[rule.source,rule.target,rule.cardinality],recipe:structuredClone(recipe),recipeKey:dynamicRecipeKey(recipe),rows,invalidTarget,authority:'CANDIDATE_EVIDENCE_ONLY'};
 }
-export function approveDynamic(a,b,rule,result,sources,prior=[]){
- if(result?.aSha!==a.sha||result?.bSha!==b.sha||result?.rule!==rule.id)throw Error('Candidate revision changed; recompute');
+// Compare the displayed evidence, not just a source key. Occupancy is checked
+// separately against current reviewed pairs (a removed pair can be reviewed again).
+function rowEvidence(row){
+ const hit=row?.hits?.[0];
+ if(row?.status==='USER_EXCLUDED'||row?.baseStatus!=='CANDIDATE_REVIEW'||row.hitCount!==1||row.hits.length!==1||!hit)return null;
+ return JSON.stringify([row.source,row.raw,row.key,hit.target,hit.raw,hit.key,hit.distance,hit.squaredExact,hit.highConfidence]);
+}
+export function approveDynamic(a,b,rule,result,selections,prior=[]){
+ if(result?.aSha!==a.sha||result?.bSha!==b.sha||result?.rule!==rule.id||JSON.stringify(result?.ruleScope)!==JSON.stringify([rule.source,rule.target,rule.cardinality]))throw Error('Candidate revision changed; recompute');
+ if(result.schema!=='CIIWorkSpace.DynamicConnector/1'||result.authority!=='CANDIDATE_EVIDENCE_ONLY'||result.recipeKey!==dynamicRecipeKey(result.recipe??{}))
+  throw Error('Only unique, current candidates may be confirmed; recipe or receipt changed; recompute');
  // Re-evaluate current recipe and occupancy against actual documents.
- const fresh=dynamicCandidates(a,b,rule,result.recipe,prior),bySource=new Map(fresh.rows.map(r=>[r.source,r])),seen=new Set(),out=[...prior];
- for(const k of sources){
-  const row=bySource.get(k);if(!row||row.status!=='CANDIDATE_REVIEW'||seen.has(k))throw Error('Only unique, conflict-free candidates may be confirmed');
-  seen.add(k);const hit=row.hits[0],p=objectPair(a,b,rule,k,hit.target,out);
-  out.push({...p,dynamicEvidence:{recipe:fresh.recipe,sourceRaw:row.raw,targetRaw:hit.raw,sourceKey:row.key,targetKey:hit.key,distance:hit.distance,squaredExact:hit.squaredExact,highConfidence:hit.highConfidence,aSha:a.sha,bSha:b.sha}});
+ const fresh=dynamicCandidates(a,b,rule,result.recipe,prior),bySource=new Map(fresh.rows.map(r=>[r.source,r])),displayed=new Map(),seen=new Set(),out=[...prior];
+ for(const row of result.rows??[]){
+  if(displayed.has(row.source))throw Error('Duplicate displayed candidate; recompute');
+  displayed.set(row.source,row);
+ }
+ for(const selection of selections){
+  // Source-key callers remain supported, but must still present the original displayed evidence.
+  const k=typeof selection==='string'?selection:selection?.source;
+  const row=bySource.get(k),shown=displayed.get(k);
+  if(!row||row.status!=='CANDIDATE_REVIEW'||seen.has(k))throw Error('Only unique, conflict-free candidates may be confirmed');
+  const hit=row.hits[0];
+  if(!rowEvidence(shown)||rowEvidence(shown)!==rowEvidence(row)||typeof selection!=='string'&&selection?.target!==hit.target)
+   throw Error('Displayed candidate changed; review the current source and target before confirming');
+  seen.add(k);const p=objectPair(a,b,rule,k,hit.target,out);
+  out.push({...p,dynamicEvidence:{recipe:fresh.recipe,recipeKey:fresh.recipeKey,sourceRaw:row.raw,targetRaw:hit.raw,sourceKey:row.key,targetKey:hit.key,distance:hit.distance,squaredExact:hit.squaredExact,highConfidence:hit.highConfidence,aSha:a.sha,bSha:b.sha}});
  }
  return out;
 }
