@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {graphSource,buildEvidenceGraph,GRAPH_PROFILE} from '../ports/uxml-workflows/graph.mjs';
+import {openRelationshipSession,RELATIONSHIP_SCHEMA} from '../ports/uxml-workflows/relationships.mjs';
+const n=Number(process.argv[2]??1000);assert.ok(n>0&&n<=50000);
+const s=await graphSource('Tag,Role\n'+Array.from({length:n},(_,i)=>'PS-'+i+',Pipe\nPS-'+i+',Steel').join('\n'),{id:'S',name:'scale.csv',format:'table'});
+const roles=['Pipe','Steel'].map(id=>({id,source:'S',type:id,groupBy:[],filter:[{column:2,equals:id}],fields:[{id:'tag',kind:'text',column:1}]}));
+const g=await buildEvidenceGraph([s],{schema:GRAPH_PROFILE,roles}),side={paths:['tag'],separator:'',pattern:'',group:0,trim:true,ignoreCase:false};
+const t=performance.now(),session=await openRelationshipSession(g.text,{schema:RELATIONSHIP_SCHEMA,sourceRole:'Pipe',targetRole:'Steel',kind:'SAME_TAG',cardinality:'1:1',joins:[{mode:'string',A:side,B:side}]});const elapsed=performance.now()-t,p=session.page({offsetA:n-1,offsetB:n-1,limit:1});
+assert.equal(p.inventory.candidates,n);assert.equal(p.inventory.source,n);assert.equal(p.inventory.target,n);assert.equal(p.complete,true);assert.equal(p.edges.length,1);
+const {a,b}=p.edges[0],e=session.inspect(a,b);assert.equal(e.classification,'ELIGIBLE_CANDIDATE_REVIEW');assert.equal(e.predicates[0].sourceKey,'PS-'+(n-1));
+const r=await session.decide({a,b,disposition:'REVIEWED_CANDIDATE',reason:'scale exact',expectedRunSha:p.runSha,expectedReceiptSha:p.receiptSha});assert.equal(r.decisions.length,1);
+console.log(JSON.stringify({pairs:n,objects:g.objects.length,bytes:Buffer.byteLength(g.text),graphSha:g.sha,receiptSha:r.receiptSha,ms:Math.round(elapsed),rssMB:Math.round(process.memoryUsage().rss/1024**2)}));
