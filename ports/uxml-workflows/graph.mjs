@@ -42,7 +42,7 @@ export async function inspectGraphInput(bytes,format,sheet,delimiter='auto',stor
  if(format==='xlsx')return workbookTable(bytes,sheet,layout,{previewOnLayoutError});
  if(format==='json'){const p=parseStagedJson(dec.decode(bytes));return {jsonRoot:p.bundle?'SupportSteelRelationshipBundle.v1':'Staged model JSON',bundle:p.bundle}}
  if(format==='table'){
-  const p=parseDelimited(dec.decode(bytes),delimiter,{includeRecordLines:true}),all=p.rows.map((cells,i)=>({ordinal:i+1,cells}));
+  const p=parseDelimited(dec.decode(bytes),delimiter,{includeRecordLines:true,allowLeadingBlankRecords:delimiter==='tsv-literal'&&layout?.headerRow>1}),all=p.rows.map((cells,i)=>({ordinal:i+1,cells}));
   try{const {header,body,selection}=chooseTableRows(all,layout,'table');
    if(layout&&!header.cells.some(c=>c.trim()))throw Error('Declared header record is empty');
    return {columns:header.cells,rows:body,diagnostics:[],recordLines:p.recordLines,layoutPreview:tableLayoutPreview(all,selection,p.recordLines)};

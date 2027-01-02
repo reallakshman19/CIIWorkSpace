@@ -56,3 +56,24 @@ test('G13 invalid default workbook layout can be previewed for recovery but neve
  const v=await inspectGraphInput(b,'xlsx','ASIM','auto',undefined,undefined,{previewOnLayoutError:true});assert.match(v.layoutError,/row 1/);assert.equal(v.columns,undefined);assert.deepEqual(v.layoutPreview.rows.map(r=>r.ordinal),[3,5]);
  const g=await buildEvidenceGraph([await xsource(b,{headerRow:3,dataStartRow:5})],profile());assert.equal(rec(g).length,1);assert.equal(rec(g)[0].witness.record,5);
 });
+test('G13-IR-F01 explicit later literal TSV header admits blank leading CRLF/LF/BOM records with original bytes and line witnesses',async()=>{
+ for(const {raw,headerRow,dataStartRow} of [
+  {raw:'\r\nTag\tNote\r\n0001\t8" pipe\r\n',headerRow:2,dataStartRow:3},
+  {raw:'\n\nTag\tNote\n0001\t8" pipe\n',headerRow:3,dataStartRow:4},
+  {raw:'\uFEFF\r\n\r\nTag\tNote\r\n0001\t8" pipe\r\n',headerRow:3,dataStartRow:4}
+ ]){
+  const layout={headerRow,dataStartRow};
+  // The historical/default ingress still denies a leading blank header.
+  await assert.rejects(inspectGraphInput(raw,'table',undefined,'tsv-literal'),/Missing table header/);
+  const s=await source(raw,layout,'tsv-literal'),t=await inspectGraphInput(raw,'table',undefined,'tsv-literal',undefined,layout);
+  assert.deepEqual(t.columns,['Tag','Note']);assert.deepEqual(t.rows,[{ordinal:dataStartRow,cells:['0001','8" pipe']}]);assert.equal(t.layoutPreview.selection.excludedRecords,headerRow-1);
+  const g=await buildEvidenceGraph([s],profile());assert.deepEqual(decodeSource(s.bytesBase64),new TextEncoder().encode(raw));assert.equal(g.sources[0].sha,s.sha);assert.equal(rec(g).length,1);assert.equal(rec(g)[0].witness.record,dataStartRow);assert.equal(physicalRecordLocation(g,rec(g)[0].witness).physicalLine,dataStartRow);assert.equal(physicalRecordLocation(g,rec(g)[0].witness).physicalEndLine,dataStartRow);assert.equal((await readEvidenceGraph(g.text)).text,g.text);
+ }
+});
+test('G13-IR-F01 genuinely blank explicitly selected header and missing header are denied, only opt-in later selection bypasses the parser precondition',async()=>{
+ const raw='\n\nTag\tNote\n0001\t8" pipe';
+ for(const layout of [{headerRow:2,dataStartRow:3},{headerRow:9,dataStartRow:10}]){
+  const s=await source(raw,layout,'tsv-literal');await assert.rejects(buildEvidenceGraph([s],profile()),/header record is empty|does not exist/);const v=await inspectGraphInput(raw,'table',undefined,'tsv-literal',undefined,layout,{previewOnLayoutError:true});assert.ok(v.layoutError);assert.equal(v.columns,undefined);assert.ok(v.layoutPreview.rows.length);
+ }
+ const legacy=await source(raw,{headerRow:1,dataStartRow:2},'tsv-literal');assert.equal(legacy.tableLayout,undefined);await assert.rejects(buildEvidenceGraph([legacy],profile()),/Missing table header/);
+});
