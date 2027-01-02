@@ -1,0 +1,156 @@
+name: Export pinned Chromium test toolchain (qualification only)
+on:
+  push:
+    branches: [test/r2-pinned-browser-toolchain]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: '${{ runner.temp }}/r2-browser'
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.62.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Verify pinned browser and create bounded pieces
+        run: |
+          node -e "const {chromium}=require('playwright');(async()=>{const b=await chromium.launch({headless:true,args:['--no-sandbox']});console.log(b.version());await b.close()})()"
+          mkdir -p parts
+          tar -C "$PLAYWRIGHT_BROWSERS_PATH" -czf parts/chromium-shell.tgz .
+          sha256sum parts/chromium-shell.tgz > parts/SHA256SUM
+          split -b 12000000 -d -a 2 parts/chromium-shell.tgz parts/piece-
+          ls -lh parts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-sha256
+          path: parts/SHA256SUM
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-piece-00
+          path: parts/piece-00
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-piece-01
+          path: parts/piece-01
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-piece-02
+          path: parts/piece-02
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-piece-03
+          path: parts/piece-03
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-piece-04
+          path: parts/piece-04
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-piece-05
+          path: parts/piece-05
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-piece-06
+          path: parts/piece-06
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-piece-07
+          path: parts/piece-07
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-piece-08
+          path: parts/piece-08
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-piece-09
+          path: parts/piece-09
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-piece-10
+          path: parts/piece-10
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-piece-11
+          path: parts/piece-11
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-piece-12
+          path: parts/piece-12
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-piece-13
+          path: parts/piece-13
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-piece-14
+          path: parts/piece-14
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-piece-15
+          path: parts/piece-15
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-piece-16
+          path: parts/piece-16
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-piece-17
+          path: parts/piece-17
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
