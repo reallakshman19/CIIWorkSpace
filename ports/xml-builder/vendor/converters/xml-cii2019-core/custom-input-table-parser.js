@@ -30,14 +30,22 @@ function canonical(header){
   for(const [name, aliases] of Object.entries(ALIAS)) if(aliases.some(a=>key(a)===h)) return name;
   return h.replace(/[^a-z0-9]+(.)/g,(_,c)=>c.toUpperCase()).replace(/[^a-zA-Z0-9]/g,'');
 }
+// Shared explicit header resolution also retains a header-only draft's
+// declared optional fields; never infer a different schema from zero rows.
+export function customInputTableHeaders(text,{defaultHeaders=[]}={}){
+ const firstLine=String(text||'').split(/\r?\n/).find(l=>l.trim());
+ if(!firstLine)return {headers:defaultHeaders.map(h=>key(h)==='type'&&defaultHeaders.includes('restraintType')?'restraintType':canonical(h)),hasHeader:false};
+ const first=split(firstLine).map(s=>s.trim()),recognized=first.map(canonical);
+ const hasHeader=recognized.includes('branchName')&&(recognized.includes('nodeNumber')||recognized.filter((c,i)=>Object.hasOwn(ALIAS,c)&&i>0).length>=2);
+ const headers=(hasHeader?first:defaultHeaders).map(h=>key(h)==='type'&&defaultHeaders.includes('restraintType')?'restraintType':canonical(h));
+ if(new Set(headers).size!==headers.length)throw Error('Duplicate or ambiguous table headings');
+ return {headers,hasHeader};
+}
 export function parseCustomInputTable(text,{defaultHeaders=[]}={}){
   if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(String(text||'')))throw Error('Illegal XML control character in source table');
   const lines=String(text||'').split(/\r?\n/).filter(l=>l.trim());
   if(!lines.length) return [];
-  const first=split(lines[0]).map(s=>s.trim());
-  const recognized=first.map(canonical);const hasHeader=recognized.includes('branchName')&&(recognized.includes('nodeNumber')||recognized.filter((c,i)=>Object.hasOwn(ALIAS,c)&&i>0).length>=2);
-  const headers=(hasHeader?first:defaultHeaders).map(h=>key(h)==='type'&&defaultHeaders.includes('restraintType')?'restraintType':canonical(h));
-  if(new Set(headers).size!==headers.length)throw Error('Duplicate or ambiguous table headings');
+  const {headers,hasHeader}=customInputTableHeaders(text,{defaultHeaders});
   const data=hasHeader?lines.slice(1):lines;
   return data.map((line, rowIndex)=>{
     const cells=split(line); if(cells.length>headers.length)throw Error('Row '+(rowIndex+1)+' has more cells than headings'); const row={_rowIndex:rowIndex};

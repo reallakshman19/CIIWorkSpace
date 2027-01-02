@@ -35,3 +35,14 @@ test('packed XYZ and CSV literal source values reconcile; stale action denied',(
  assert.equal(p.before.coordinateRows,tables.coordinateRows);assert.ok(!sequentialEditIsCurrent({...tables,weightRows:tables.weightRows+'\n'},p));
  assert.equal(buildXmlBuilder(p.after).canvasModel.rows[1].sourceXYZ[0],200600);
 });
+
+test('header-only source retains explicit optional columns and exact undo',()=>{
+ const header='BranchName\tNodeNumber\tComponentType\tRigid\tEndpoint\tWeight\tComponentRefNo\tBendRadius';
+ const tables={...SAMPLE,weightRows:header};
+ const fields=stationSourceRows(tables,branch,'110').find(g=>g.table==='weightRows').fields;
+ assert.ok(fields.includes('bendRadius'));
+ const p=previewSequentialEdit(tables,{branch,node:'110',table:'weightRows',action:'add',values:{componentType:'PIPE',rigid:'0',endpoint:'2',weight:'0',componentRefNo:'',bendRadius:'150'}});
+ assert.match(p.after.weightRows,/bendRadius/);
+ assert.equal(stationSourceRows(p.after,branch,'110').find(g=>g.table==='weightRows').rows[0].bendRadius,'150');
+ assert.equal(p.before.weightRows,header);
+});

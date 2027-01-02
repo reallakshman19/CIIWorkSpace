@@ -2,7 +2,7 @@
 // before-after review model. Source table text is authoritative; no independent
 // mutable geometry, no inferred coordinates or unreviewed native writer.
 import {TABLES,createBuilderModel} from './builder.mjs';
-import {parseCustomInputTable} from './vendor/converters/xml-cii2019-core/custom-input-table-parser.js';
+import {parseCustomInputTable,customInputTableHeaders} from './vendor/converters/xml-cii2019-core/custom-input-table-parser.js';
 const trim=v=>String(v??'').trim();
 const station=(r,b,n)=>trim(r.branchName)===b&&/^\d+$/.test(trim(r.nodeNumber))&&String(Number(r.nodeNumber))===n;
 const parse=(raw,k)=>parseCustomInputTable(raw,{defaultHeaders:TABLES[k].headers});
@@ -22,7 +22,7 @@ function rewrite(raw,k,rows,fields){
 export function stationSourceRows(tables,branch,node){
  return Object.entries(TABLES).map(([table,spec])=>{
   const rows=parse(tables[table],table);
-  const fields=rows.length?keys(rows[0]):spec.headers;
+  const fields=customInputTableHeaders(tables[table],{defaultHeaders:spec.headers}).headers;
   return {table,label:spec.label,fields:fields.filter(f=>f!=='branchName'&&f!=='nodeNumber'),rows:rows.filter(r=>station(r,branch,node)).map(clean)};
  });
 }
@@ -33,7 +33,7 @@ export function previewSequentialEdit(tables,command){
  const matches=coordinates.filter(r=>station(r,branch,node));
  if(matches.length!==1)throw Error('Choose one exact source branch/station');
  const rows=parse(tables[table],table),indices=rows.flatMap((r,i)=>station(r,branch,node)?[i]:[]);
- let fields=rows.length?keys(rows[0]):TABLES[table].headers.slice(),next=rows.map(clean);
+ const fields=customInputTableHeaders(tables[table],{defaultHeaders:TABLES[table].headers}).headers,next=rows.map(clean);
  const values=command.values||{};
  if(Object.keys(values).some(f=>!fields.includes(f)||f==='nodeNumber'||f==='branchName'))throw Error('Only declared source fields can be changed');
  if(action==='insert'){
@@ -71,7 +71,7 @@ export function previewSequentialEdit(tables,command){
  const route=model.branches.find(b=>b.branchName===branch)?.nodes||[];
  const p=n=>n.sourcePosition.map(Number);
  const edges=route.slice(1).map((n,i)=>({from:route[i].nodeNumber,to:n.nodeNumber,lengthMm:Math.hypot(...p(n).map((v,j)=>v-p(route[i])[j]))}));
- if(table==='coordinateRows'&&edges.some(e=>e.lengthMm===0&&[node,command.newNode].some(id=>id===e.from||id===e.to)))throw Error('Edit creates a zero-length member');
+ if(table==='coordinateRows'&&edges.some(e=>e.lengthMm===0&&[node,command.newNode].some(id=>id===e.from||id===e.to)))throw Error('Edit creates a zero-length or unrepresentable separation at current geometry precision');
  return {command:structuredClone(command),before,after,changes:{old:indices.map(i=>clean(rows[i])),new:next.filter(r=>station(r,branch,action==='insert'?trim(command.newNode):node)),route:edges.filter(e=>[node,command.newNode].some(id=>id===e.from||id===e.to))},authority:'DRAFT_ONLY'};
 }
 export function sequentialEditIsCurrent(tables,preview){return !!preview&&Object.keys(TABLES).every(k=>tables[k]===preview.before[k]);}

@@ -68,6 +68,20 @@ let browser;try{
  await pane('review').click();assert.equal(await dl(xb.locator('[data-xb-dl="xml"]')),sample.xmlText);
  // Separate original draft save still round-trips byte-exact after undo.
  const draftPending=page.waitForEvent('download');await q('source').click();const draft=await draftPending,path=await draft.path();assert.deepEqual(JSON.parse(await fs.readFile(path,'utf8')).tables,RICH_SAMPLE);
+ // Header-only component source retains optional declared fields in the
+ // visual add-row form, with no silent fallback to default headings.
+ const headerOnly={schema:'CiiWorkbench.XmlBuilderDraft.v1',drop:false,threshold:'6',radiusDefault:'1.5',tables:{...RICH_SAMPLE,weightRows:'BranchName\tNodeNumber\tComponentType\tRigid\tEndpoint\tWeight\tComponentRefNo\tBendRadius'}};
+ await q('load-draft').setInputFiles({name:'header-only.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(headerOnly))});
+ await page.waitForFunction(()=>document.querySelector('[data-xb-status]').textContent.includes('Draft restored'));
+ await q('build').click();await page.waitForFunction(()=>document.querySelector('[data-xb-count]')?.textContent.includes('18 unique nodes'));await pane('sketch').click();
+ await q('nodes').locator('[data-xb-node="110"]').click();await q('sketch-table').selectOption('weightRows');
+ await xb.locator('[data-xb-sketch-field="bendRadius"]').waitFor();await xb.locator('[data-xb-sketch-field="componentType"]').fill('PIPE');
+ await xb.locator('[data-xb-sketch-field="rigid"]').fill('0');await xb.locator('[data-xb-sketch-field="endpoint"]').fill('2');await xb.locator('[data-xb-sketch-field="weight"]').fill('0');await xb.locator('[data-xb-sketch-field="bendRadius"]').fill('150');
+ await q('sketch-propose').click();await q('sketch-apply').click();
+ await page.waitForFunction(()=>document.querySelector('[data-xb-inspector]').textContent.includes('150'));
+ await pane('review').click();const changedDraft=JSON.parse(await dl(q('source')));assert.match(changedDraft.tables.weightRows,/bendRadius/);
+ await pane('sketch').click();await q('sketch-undo').click();await page.waitForFunction(()=>document.querySelector('[data-xb-status]').textContent.includes('Build complete'));
+ assert.equal(JSON.parse(await dl(q('source'))).tables.weightRows,headerOnly.tables.weightRows);
  await q('fitting').click();await q('build').click();await page.waitForFunction(()=>document.querySelector('[data-xb-count]')?.textContent.includes('24 unique nodes'));await pane('review').click();assert.equal(await q('uxml').isDisabled(),true);assert.equal(await xb.locator('[data-xb-dl="inputxml"]').isDisabled(),true);assert.equal(await dl(xb.locator('[data-xb-dl="xml"]')),buildXmlBuilder(FITTING_REVIEW_SAMPLE).xmlText);
  assert.match(await q('results').innerText(),/PSI\/UXML: HOLD/);await xb.locator('[data-issue-ref="530"]').first().click();await pane('canvas').click();await page.waitForFunction(()=>document.querySelector('[data-xb-inspector]').textContent.includes('530'));
  await q('load-draft').setInputFiles(path);await page.waitForFunction(()=>document.querySelector('[data-xb-status]').textContent.includes('Draft restored'));assert.equal(await xb.locator('[data-xb-dl="xml"]').isDisabled(),true);
