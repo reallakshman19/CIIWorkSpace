@@ -6,8 +6,10 @@ import {typedDecimal,REPORT_UNITS,dimension} from '../workflow-templates/typed-r
 import {workbookTable} from './xlsx.mjs';
 import {jsonFields} from '../uxml-review/json-fields.mjs';
 import {navisFields,navisOccurrences} from './navis.mjs';
-import {clashFields,clashOccurrences} from './clash.mjs';
+import {clashFields,clashOccurrences,finalizeClashRows} from './clash.mjs';
 import {parseStagedJson,stagedFields,stagedRole,stagedOccurrences} from './staged.mjs';
+import {COMPACT_STORAGE,COMPACT_XML_BYTES,compactClashXml,compactIndex} from './compact-xml.mjs';
+export const COMPACT_GRAPH_SCHEMA='uxml-evidence-graph-v2';
 export const GRAPH_SCHEMA='uxml-evidence-graph-v1', GRAPH_PROFILE='CIIWorkSpace.EvidenceGraphProfile/1';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}), MAX=128*1024*1024;
 const objectLimit=200000, fieldLimit=64, roleLimit=16;
@@ -16,19 +18,22 @@ const xmlJson=v=>xmlAttribute(stableJson(v).replace(/[\ufffe\uffff]/g,c=>'\\u'+c
 const item=v=>'<Item data="'+xmlJson(v)+'"/>';
 const graphItem=v=>'<Item>'+stableJson(v).replace(/[\ufffe\uffff]/g,c=>'\\u'+c.charCodeAt(0).toString(16)).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')+'</Item>';
 const idOf=(...parts)=>stableJson(parts); // unambiguous scope and occurrence tuple
-export async function graphSource(bytes,{id,name,format,sheet,delimiter='auto'}){
+export async function graphSource(bytes,{id,name,format,sheet,delimiter='auto',storage}){
  identifier(id);if(!str(name)||!['table','xml','xlsx','json'].includes(format))throw Error('Invalid graph source');
  if(typeof bytes==='string')bytes=enc.encode(bytes);
- if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>16*1024*1024)throw Error('Graph source size limit');
+ if(storage!==undefined&&(format!=='xml'||storage!==COMPACT_STORAGE))throw Error('Invalid compact source storage');
+ if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>(storage===COMPACT_STORAGE?COMPACT_XML_BYTES:16*1024*1024))throw Error('Graph source size limit');
  if(format==='xlsx'&&!str(sheet))throw Error('Specify exact worksheet name');
  if(format!=='xlsx'&&sheet!==undefined)throw Error('Worksheet applies to XLSX only');
  if(format!=='table'&&delimiter!=='auto')throw Error('Delimiter applies to tables only');
  if(format==='table'&&!['auto',',','\t',';','tsv-literal'].includes(delimiter))throw Error('Unsupported table parsing declaration');
- return immutable({id,name,format,...(sheet===undefined?{}:{sheet}),delimiter,sha:await hashBytes(bytes),bytesBase64:encodeSource(bytes)});
+ return immutable({id,name,format,...(sheet===undefined?{}:{sheet}),delimiter,...(storage?{storage}:{}),sha:await hashBytes(bytes),bytesBase64:encodeSource(bytes)});
 }
-export async function inspectGraphInput(bytes,format,sheet,delimiter='auto'){
+export async function inspectGraphInput(bytes,format,sheet,delimiter='auto',storage){
  if(typeof bytes==='string')bytes=enc.encode(bytes);
- if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>16*1024*1024)throw Error('Graph source size limit');
+ if(storage!==undefined&&(format!=='xml'||storage!==COMPACT_STORAGE))throw Error('Invalid compact source storage');
+ if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>(storage===COMPACT_STORAGE?COMPACT_XML_BYTES:16*1024*1024))throw Error('Graph source size limit');
+ if(storage===COMPACT_STORAGE){const p=compactClashXml(dec.decode(bytes),{inspectOnly:true});return {root:p.root.name,namespace:p.root.uri,xmlUnits:p.root.attributes.units??null,xmlKind:'clash',rawElementCount:p.count,rowCount:p.rows.length,storage}}
  if(format==='xlsx')return workbookTable(bytes,sheet);
  if(format==='json'){const p=parseStagedJson(dec.decode(bytes));return {jsonRoot:p.bundle?'SupportSteelRelationshipBundle.v1':'Staged model JSON',bundle:p.bundle}}
  if(format==='table'){const p=parseDelimited(dec.decode(bytes),delimiter);return {columns:p.rows[0],rows:p.rows.slice(1).map((cells,i)=>({ordinal:i+2,cells})),diagnostics:[]}}
@@ -43,6 +48,7 @@ function checkedProfile(value,sources){
   exactKeys(role,['id','source','type','fields','groupBy','filter','frame','xmlPath','adapter','navisUnit','partition','stagedUnit','worldGeometry','clashUnit'],'role');
   identifier(role.id);identifier(role.source);identifier(role.type);if(seen.has(role.id)||!bySource.has(role.source))throw Error('Duplicate or unknown graph role/source');seen.add(role.id);
   const src=bySource.get(role.source),isXml=src.format==='xml',isJson=src.format==='json',navis=role.adapter==='navis-tags',staged=role.adapter==='staged-model',clash=role.adapter==='clash-observations';
+  if(src.storage===COMPACT_STORAGE&&!clash)throw Error('Compact clash storage supports only declared clash observation roles');
   if(role.adapter!==undefined&&!navis&&!staged&&!clash||role.clashUnit!==undefined&&!clash||role.navisUnit!==undefined&&!navis||isJson!==staged||!staged&&(role.partition!==undefined||role.stagedUnit!==undefined||role.worldGeometry!==undefined))throw Error('Unknown evidence adapter');
   if(navis&&(!isXml||role.type!=='Annotation'||role.xmlPath!==undefined||role.navisUnit!==undefined&&dimension(role.navisUnit)!=='length'||stableJson(role.fields)!==stableJson(navisFields(role.navisUnit,role.frame))))throw Error('Invalid Navis adapter profile');
   if(clash&&(!isXml||role.type!=='ClashObservation'||role.xmlPath!==undefined||role.clashUnit!==undefined&&dimension(role.clashUnit)!=='length'||stableJson(role.fields)!==stableJson(clashFields(role.clashUnit,role.frame))))throw Error('Invalid legacy clash observation profile');
@@ -101,10 +107,10 @@ function xmlValue(n,sel){
 }
 export async function buildEvidenceGraph(inputSources,inputProfile){
  if(!Array.isArray(inputSources)||!inputSources.length||inputSources.length>8)throw Error('Graph source count limit');
- const sources=[],parsed=new Map();let total=0;
- for(const s of inputSources){exactKeys(s,['id','name','format','sheet','delimiter','sha','bytesBase64'],'graph source');const bytes=decodeSource(s.bytesBase64);if((total+=bytes.length)>64*1024*1024)throw Error('Combined source size limit');const verified=await graphSource(bytes,s);
+ const sources=[],parsed=new Map(),rawIndexes=[];let total=0;
+ for(const s of inputSources){exactKeys(s,['id','name','format','sheet','delimiter','sha','bytesBase64','storage'],'graph source');const bytes=decodeSource(s.bytesBase64,s.storage===COMPACT_STORAGE?COMPACT_XML_BYTES:16*1024*1024);if((total+=bytes.length)>64*1024*1024)throw Error('Combined source size limit');const verified=await graphSource(bytes,s);
   if(stableJson(verified)!==stableJson(s)||parsed.has(s.id))throw Error('Source digest or identity mismatch');
-  sources.push(verified);parsed.set(s.id,s.format==='xml'?parseStrictXml(dec.decode(bytes)):s.format==='json'?parseStagedJson(dec.decode(bytes)):await inspectGraphInput(bytes,s.format,s.sheet,s.delimiter));
+  sources.push(verified);if(s.storage===COMPACT_STORAGE){const p=compactClashXml(dec.decode(bytes));rawIndexes.push({source:s.id,...await compactIndex(p)});parsed.set(s.id,p);}else parsed.set(s.id,s.format==='xml'?parseStrictXml(dec.decode(bytes)):s.format==='json'?parseStagedJson(dec.decode(bytes)):await inspectGraphInput(bytes,s.format,s.sheet,s.delimiter));
  }
  const profile=checkedProfile(inputProfile,sources),objects=[],edges=[],diagnostics=[];
  const add=(o)=>{if(objects.length>=objectLimit)throw Error('Evidence graph object limit');objects.push({...o,authority:AUTHORITY});if(o.parentId!==null)edges.push({kind:'CONTAINS',from:o.parentId,to:o.id,authority:'SOURCE_HIERARCHY',witnessObject:o.id})};
@@ -112,7 +118,9 @@ export async function buildEvidenceGraph(inputSources,inputProfile){
   const src=sources.find(s=>s.id===role.source),raw=parsed.get(role.source),rootId=idOf(src.id,role.id,'root'),rootWitness={source:src.id,sha:src.sha};
   add({id:rootId,parentId:null,role:role.id,type:'Role',label:role.id,witness:rootWitness,fields:{},geometry:null});
   if(src.format==='xml'){
-   const stack=[{n:raw,parent:rootId,path:[],occ:[]}];
+   const compact=src.storage===COMPACT_STORAGE;
+   if(compact){const scope=(n,parent)=>add({id:idOf(src.id,role.id,'xml',n.start),parentId:parent,role:role.id,type:n.name,label:n.attributes.name??n.name,witness:{...rootWitness,start:n.start,end:n.end,sourceKind:'COMPACT_RAW_SCOPE'},raw:{attributes:n.attributes},fields:{},geometry:null});for(const t of raw.scopes)scope(t,t.parentStart===null?rootId:idOf(src.id,role.id,'xml',t.parentStart));}
+   const stack=compact?[]:[{n:raw,parent:rootId,path:[],occ:[]}];
    while(stack.length){const {n,parent,path,occ}=stack.pop(),next=[...path,[n.uri,n.name.split(':').at(-1)]],p=[...occ,n.start],id=idOf(src.id,role.id,'xml',n.start);
     const witness={...rootWitness,path:next,occurrence:p,start:n.start,end:n.end};
     if(next.length>64)throw Error('Evidence XML depth limit');
@@ -124,7 +132,7 @@ export async function buildEvidenceGraph(inputSources,inputProfile){
     for(let i=n.children.length-1;i>=0;i--)stack.push({n:n.children[i],parent:id,path:next,occ:p});
    }
    if(role.adapter==='clash-observations'){
-    const data=clashOccurrences(raw,role);for(const d of data.diagnostics)diagnostics.push({...d,source:src.id,role:role.id});
+    const data=compact?finalizeClashRows(raw.rows,raw.root,role):clashOccurrences(raw,role);for(const d of data.diagnostics)diagnostics.push({...d,source:src.id,role:role.id});
     for(const n of data.occurrences){const id=idOf(src.id,role.id,'clash-observation',n.node.start),witness={...rootWitness,start:n.node.start,end:n.node.end,clashGuid:n.values.clashGuid??null,sourceKind:'LEGACY_CLASH_OBSERVATION'};
      const fields=Object.fromEntries(role.fields.map(f=>[f.id,fieldValue(f,n.values[f.id],['x','y','z'].includes(f.id)&&n.position?{start:n.position.start,end:n.position.end}:{start:n.node.start,end:n.node.end})]));
      if(!n.geometryAllowed)for(const a of ['x','y','z'])fields[a]={...fields[a],normalized:null,state:'CLASH_UNIT_UNRESOLVED'};
@@ -181,16 +189,17 @@ export async function buildEvidenceGraph(inputSources,inputProfile){
  const stagedObjects=objects.filter(o=>o.witness.jsonPath&&Array.isArray(o.witness.ancestorPaths)),occByPath=new Map();
  for(const o of stagedObjects){const k=idOf(o.witness.source,o.witness.jsonPath);if(!occByPath.has(k))occByPath.set(k,[]);occByPath.get(k).push(o)}
  for(const o of stagedObjects){for(const p of [...o.witness.ancestorPaths].reverse()){const parent=occByPath.get(idOf(o.witness.source,p));if(!parent?.length)continue;for(const other of parent)edges.push({kind:'CONTAINS',from:other.id,to:o.id,authority:o.witness.sourceKind==='IMPORTED_REPORT_OBSERVATION'?'IMPORTED_REPORT_HIERARCHY':'SOURCE_HIERARCHY',witnessObject:o.id});break}}
- const header={schema:GRAPH_SCHEMA,authority:AUTHORITY,analysisRelease:'BLOCKED',profile,profileSha:await hashBytes(stableJson(profile)),sourceCount:sources.length,objectCount:objects.length,edgeCount:edges.length};
- const text='<?xml version="1.0" encoding="UTF-8"?>\n<UXML schemaVersion="'+GRAPH_SCHEMA+'" profile="UXML-EVIDENCE-GRAPH">\n<Header data="'+xmlJson(header)+'"/>\n<GraphSources>'+sources.map(item).join('')+'</GraphSources>\n<GraphObjects>\n'+objects.map(graphItem).join('\n')+'\n</GraphObjects>\n<GraphRelations>\n'+edges.map(graphItem).join('\n')+'\n</GraphRelations>\n<GraphDiagnostics>\n'+diagnostics.map(graphItem).join('\n')+'\n</GraphDiagnostics>\n</UXML>\n';
+ const schema=rawIndexes.length?COMPACT_GRAPH_SCHEMA:GRAPH_SCHEMA;
+ const header={schema,authority:AUTHORITY,analysisRelease:'BLOCKED',profile,profileSha:await hashBytes(stableJson(profile)),sourceCount:sources.length,objectCount:objects.length,edgeCount:edges.length,...(rawIndexes.length?{rawIndexes:rawIndexes.map(({source,count,sha,nameSha,offsets,stride})=>({source,count,sha,nameSha,offsets,stride}))}:{})};
+ const text='<?xml version="1.0" encoding="UTF-8"?>\n<UXML schemaVersion="'+schema+'" profile="UXML-EVIDENCE-GRAPH">\n<Header data="'+xmlJson(header)+'"/>\n<GraphSources>'+sources.map(item).join('')+'</GraphSources>\n<GraphObjects>\n'+objects.map(graphItem).join('\n')+'\n</GraphObjects>\n<GraphRelations>\n'+edges.map(graphItem).join('\n')+'\n</GraphRelations>\n<GraphDiagnostics>\n'+diagnostics.map(graphItem).join('\n')+'\n</GraphDiagnostics>\n</UXML>\n';
  if(enc.encode(text).length>MAX)throw Error('Evidence UXML size limit');
- return immutable({schema:GRAPH_SCHEMA,authority:AUTHORITY,header,sources,objects,edges,diagnostics,text,sha:await hashBytes(text)});
+ return immutable({schema,authority:AUTHORITY,header,sources,objects,edges,diagnostics,text,sha:await hashBytes(text),...(rawIndexes.length?{rawIndexes}:{})});
 }
 export async function readEvidenceGraph(text){
  if(typeof text!=='string'||enc.encode(text).length>MAX)throw Error('Evidence UXML size limit');
  let end=-1;for(let i=0;i<4;i++){end=text.indexOf('\n',end+1);if(end<0)throw Error('Invalid graph envelope')}
  const root=parseStrictXml(text.slice(0,end+1)+'</UXML>');
- if(root.name!=='UXML'||root.uri!==''||root.attributes.schemaVersion!==GRAPH_SCHEMA||root.attributes.profile!=='UXML-EVIDENCE-GRAPH'||root.children.length!==2)throw Error('Expected evidence graph UXML');
+ if(root.name!=='UXML'||root.uri!==''||![GRAPH_SCHEMA,COMPACT_GRAPH_SCHEMA].includes(root.attributes.schemaVersion)||root.attributes.profile!=='UXML-EVIDENCE-GRAPH'||root.children.length!==2)throw Error('Expected evidence graph UXML');
  const [h,s]=root.children;if(h.name!=='Header'||s.name!=='GraphSources')throw Error('Malformed graph envelope');
  const read=n=>JSON.parse(n.attributes.data);
  const rebuilt=await buildEvidenceGraph(s.children.map(read),read(h).profile);

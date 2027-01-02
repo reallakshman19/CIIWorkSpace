@@ -48,6 +48,30 @@ try{
  const literalSource=literal.sources.find(s=>s.name==='engineering.tsv');assert.equal(literalSource.delimiter,'tsv-literal');assert.ok(literal.objects.some(o=>o.witness.source===literalSource.id&&o.raw?.cells?.[1]==='8" LINE'));
  await third.locator('[data-action="delimiter"]').selectOption('auto');await page.waitForFunction(()=>document.querySelector('[data-gw="status"]')?.textContent.includes('Unexpected quote'));
  assert.equal(await g('save').isDisabled(),true);assert.equal(await g('result').isHidden(),true);
+ // Compact XML is opt-in for small clash files and automatic above the
+ // existing 16 MiB limit. All raw elements remain navigable by source ranges.
+ await g('sample').click();
+ await g('add').click();const compact=panel.locator('[data-source]').last();
+ const clash='<exchange units="m"><batchtest><clashtests><clashtest name="T"><clashresults><clashresult guid="G1" name="C1" status="active" distance="0"><clashpoint><pos3f x="1" y="2" z="3"/></clashpoint><clashobjects><clashobject><pathlink><node>PS-1</node></pathlink></clashobject><clashobject><pathlink><node>PS-2</node></pathlink></clashobject></clashobjects></clashresult></clashresults></clashtest></clashtests></batchtest></exchange>';
+ await compact.locator('[data-action="file"]').setInputFiles({name:'clash.xml',mimeType:'application/xml',buffer:Buffer.from(clash)});
+ await page.waitForFunction(()=>document.querySelector('[data-gw="status"]')?.textContent.includes('XML hierarchy ready'));
+ await compact.locator('[data-action="storage"]').selectOption('compact-clash-v1');
+ await page.waitForFunction(()=>document.querySelector('[data-gw="status"]')?.textContent.includes('Compact clash XML ready'));
+ await g('build').click();await g('result').waitFor({state:'visible'});assert.match(await g('counts').innerText(),/indexed raw XML elements/);
+ await g('rawHierarchy').locator('summary').click();await g('rawNodes').locator('button').first().click();assert.match(await g('rawDetail').innerText(),/UTF-16 code units/);assert.match(await g('rawDetail').innerText(),/<exchange units="m">/);
+ const cdl=page.waitForEvent('download');await g('save').click();const ctext=await fs.readFile(await(await cdl).path(),'utf8');const cg=await readEvidenceGraph(ctext);assert.equal(cg.schema,'uxml-evidence-graph-v2');assert.equal(cg.objects.filter(o=>o.type==='ClashObservation').length,1);
+ await g('reopen').setInputFiles({name:'compact.uxml',mimeType:'application/xml',buffer:Buffer.from(ctext)});await page.waitForFunction(()=>document.querySelector('[data-gw="status"]')?.textContent.includes('Reproduced exact evidence'));
+ assert.match(await g('counts').innerText(),/indexed raw XML elements/);
+ // A 17 MiB synthetic XML file exercises the actual file-size admission, not
+ // a protected plant input. The larger actual sources run in private CLI.
+ await g('sample').click();await g('add').click();const large=panel.locator('[data-source]').last();
+ const largeXml=clash.replace('<batchtest>','<padding>'+'x'.repeat(17*1024*1024)+'</padding><batchtest>');
+ await large.locator('[data-action="file"]').setInputFiles({name:'large-clash.xml',mimeType:'application/xml',buffer:Buffer.from(largeXml)});
+ await page.waitForFunction(()=>document.querySelector('[data-gw="status"]')?.textContent.includes('Compact clash XML ready'),null,{timeout:120000});
+ assert.equal(await large.locator('[data-action="storage"]').inputValue(),'compact-clash-v1');
+ await g('build').click();await g('result').waitFor({state:'visible',timeout:120000});assert.match(await g('counts').innerText(),/indexed raw XML elements/);
+ await g('rawHierarchy').locator('summary').click();await g('rawNodes').locator('button').nth(1).click();assert.match(await g('rawDetail').innerText(),/"truncated": true/);
+ await large.locator('[data-action="storage"]').selectOption('');await page.waitForFunction(()=>document.querySelector('[data-gw="status"]')?.textContent.includes('Graph source size limit'));assert.equal(await g('save').isDisabled(),true);
  assert.deepEqual(errors,[]);
- console.log(JSON.stringify({status:'PASS',checks:['single file sample','3 declared XYZ','artifact exact round trip','stale output invalidation','same-source multiple roles','multi-source XML and CSV','tab state retention','explicit literal TSV recovery without reupload; proof invalidated on dialect change','no page errors']}));
+ console.log(JSON.stringify({status:'PASS',checks:['single file sample','3 declared XYZ','artifact exact round trip','stale output invalidation','same-source multiple roles','multi-source XML and CSV','tab state retention','explicit literal TSV recovery without reupload; proof invalidated on dialect change','compact source storage, raw-index inspection, exact reopen and 17 MiB input admission; prior outputs invalidated on storage change','no page errors']}));
 }finally{if(browser)await browser.close();server.kill()}
