@@ -1,0 +1,15 @@
+import {pathToFileURL} from 'node:url';
+import {writeFileSync} from 'node:fs';
+const root=process.argv[2],N=Number(process.argv[3]??5000);
+const {graphSource,buildEvidenceGraph,readEvidenceGraph,GRAPH_PROFILE,inspectGraphInput}=await import(pathToFileURL(root+'/ports/uxml-workflows/graph.mjs'));
+const {clashRole}=await import(pathToFileURL(root+'/ports/uxml-workflows/clash.mjs'));
+const {COMPACT_STORAGE}=await import(pathToFileURL(root+'/ports/uxml-workflows/compact-xml.mjs'));
+const {runGraphReport,familyAuditTemplate}=await import(pathToFileURL(root+'/ports/uxml-workflows/operators.mjs'));
+const text='<?xml version="1.0"?><exchange xmlns="urn:clash" units="m"><batchtest><clashtests><clashtest name="Test"><clashresults>'+Array.from({length:N},(_,i)=>`<clashresult guid="clash-${i}" name="Clash ${i}" status="active" distance="0.002"><clashpoint><pos3f x="1e-3" y="-2" z="3"/></clashpoint><clashobjects><clashobject><pathlink><node>/A/B1</node><node>PS-${i}.1</node></pathlink></clashobject><clashobject><pathlink><node>/A/B2</node><node>PS-${i}.2</node></pathlink></clashobject></clashobjects><extra>${'<metadata x="value"><property>source evidence</property></metadata>'.repeat(18)}</extra></clashresult>`).join('')+'</clashresults></clashtest></clashtests></batchtest></exchange>';
+const bytes=new TextEncoder().encode(text), profile={schema:GRAPH_PROFILE,roles:[clashRole('C','Clash',{unit:'m',frame:'Grid'})]};
+let then=performance.now(); const info=await inspectGraphInput(bytes,'xml',undefined,'auto',COMPACT_STORAGE);const inspect=performance.now()-then;
+then=performance.now();const g=await buildEvidenceGraph([await graphSource(bytes,{id:'C',name:'synthetic.xml',format:'xml',storage:COMPACT_STORAGE})],profile);const build=performance.now()-then;
+then=performance.now();const reopened=await readEvidenceGraph(g.text);const reopen=performance.now()-then;if(reopened.text!==g.text)throw Error('reopen mismatch');
+then=performance.now();const run=await runGraphReport(g.text,familyAuditTemplate(),{onStage:s=>{if(s.elapsedMs)console.log(s.id,s.status,s.elapsedMs.toFixed(2))}});const report=performance.now()-then;
+const results={N,bytes:bytes.length,raw:info.rawElementCount,inspect,build,reopen,report,graphSha:g.sha,indexSha:g.rawIndexes[0].sha,stageShas:run.stages.map(s=>s.outputSha),runSha:run.runSha,output: Object.fromEntries(Object.entries(run.outputs).map(([name,a])=>[name,{sha:a.sha,rows:a.data.rows,hash:a.data.sha}])),status:run.status};
+console.log(JSON.stringify(results,null,2));if(process.argv[4])writeFileSync(process.argv[4],JSON.stringify(results,null,2));

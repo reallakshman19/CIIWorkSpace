@@ -8,6 +8,7 @@ import {readClashRow} from './clash.mjs';
 export const COMPACT_STORAGE='compact-clash-v1', COMPACT_XML_BYTES=32*1024*1024;
 const MAX_ELEMENTS=1_000_000,MAX_ROWS=50000,MAX_DEPTH=64,MAX_ROW_ELEMENTS=10000,MAX_ROW_TEXT=2*1024*1024,MAX_NAMES=4096;
 const sentinel=0xffffffff,local=n=>n.name.split(':').at(-1);
+const clashPath=['exchange','batchtest','clashtests','clashtest','clashresults','clashresult'];
 const attrs=t=>{const a=Object.create(null);for(const [k,v] of Object.entries(t.attributes))a[k]=v.value;return a};
 export function compactClashXml(text,{inspectOnly=false}={}){
  if(typeof text!=='string'||!text.length)throw Error('XML_EMPTY');
@@ -20,16 +21,18 @@ export function compactClashXml(text,{inspectOnly=false}={}){
  parser.on('opentagstart',()=>{start=text.lastIndexOf('<',parser.position-1)});
  parser.on('opentag',t=>{
   const end=parser.position;if(start<0||text[start]!=='<'||text[end-1]!=='>'||stack.length>=MAX_DEPTH||count>=MAX_ELEMENTS)throw Error('Compact XML offset/depth/element budget');
-  const fullName=stableJson([t.uri,t.name]);let ni=nameIds.get(fullName);
-  if(ni===undefined){if(names.length>=MAX_NAMES)throw Error('Compact XML name budget');ni=names.length;names.push([t.uri,t.name]);nameIds.set(fullName,ni)}
+  let nsNames=nameIds.get(t.uri);if(!nsNames){nsNames=new Map();nameIds.set(t.uri,nsNames)}let ni=nsNames.get(t.name);
+  if(ni===undefined){if(names.length>=MAX_NAMES)throw Error('Compact XML name budget');ni=names.length;names.push([t.uri,t.name]);nsNames.set(t.name,ni)}
   grow();const index=count++,parent=stack.at(-1);storage[index*4]=parent?.index??sentinel;storage[index*4+1]=start;storage[index*4+2]=0;storage[index*4+3]=ni;
-  const frame={index,name:t.name,uri:t.uri,start,end:0,depth:stack.length,node:null,test:null,scope:null};
+  const frame={index,name:t.name,uri:t.uri,start,end:0,depth:stack.length,node:null,test:null,scope:null,prefix:0};
   if(!stack.length){if(root)throw Error('XML_MULTIPLE_ROOTS');root={name:t.name,uri:t.uri,attributes:attrs(t),start,end:0}}
-  const ns=root.uri,chain=[...stack,frame],same=chain.every(n=>n.uri===ns);
-  function path(expected){return same&&chain.length===expected.length&&chain.every((n,i)=>local(n)===expected[i])}
-  if(path(['exchange','viewpoints']))viewpoints=true;
-  if([['exchange'],['exchange','batchtest'],['exchange','batchtest','clashtests'],['exchange','batchtest','clashtests','clashtest']].some(path)){frame.scope={name:t.name,uri:t.uri,attributes:attrs(t),start,end:0,index,parentStart:parent?.scope?.start??null};scopes.push(frame.scope);if(path(['exchange','batchtest','clashtests','clashtest'])){frame.test=frame.scope;tests.push(frame.test)}}
-  if(path(['exchange','batchtest','clashtests','clashtest','clashresults','clashresult'])){
+  // Exact root-to-element path prefix. A foreign or unexpected ancestor
+  // permanently disqualifies its descendants, without rescanning the stack.
+  const ns=root.uri,n=local(frame),prior=parent?.prefix??0;
+  if(t.uri===ns&&(!parent||prior>0)&&clashPath[prior]===n)frame.prefix=prior+1;
+  if(prior===1&&t.uri===ns&&n==='viewpoints')viewpoints=true;
+  if(frame.prefix>=1&&frame.prefix<=4){frame.scope={name:t.name,uri:t.uri,attributes:attrs(t),start,end:0,index,parentStart:parent?.scope?.start??null};scopes.push(frame.scope);if(frame.prefix===4){frame.test=frame.scope;tests.push(frame.test)}}
+  if(frame.prefix===6){
    if(rows.length>=MAX_ROWS)throw Error('Compact clash observation budget');
    active={index,test:stack[3].test};rowElements=0;rowText=0;
   }

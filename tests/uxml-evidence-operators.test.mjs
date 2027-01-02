@@ -36,3 +36,34 @@ test('recipe DAG validation and unknown filters remain diagnostic rather than in
  const r=await runGraphReport(g.text,t);assert.equal(r.outputs.extract.data.rows.length,2);assert.ok(r.outputs.extract.data.rows[1].review.includes('FILTER_NOT_EVALUATED'));
  await assert.rejects(runGraphReport(g.text,{...t,steps:[{...t.steps[0],inputs:['report']},t.steps[1]]}),/incompatible|cycle/i);
 });
+test('run-scoped graph reuse preserves all stage and report bytes and rejects mismatched or stale graph authority',async()=>{
+ const {makeArtifact}=await import('../core/workflow/contracts.mjs');
+ const {executeWorkflow}=await import('../core/workflow/runner.mjs');
+ const {graphRegistry}=await import('../ports/uxml-workflows/operators.mjs');
+ const g=await make('one,Pipe,F,A\ntwo,Pipe,F,B',['Pipe']);
+ const t=extractTemplate('Pipe',[col('tag')]);
+ const input=await makeArtifact('evidence.uxml',{text:g.text,sha:g.sha});
+ const fresh=await executeWorkflow(t,{graph:input},graphRegistry);
+ const scoped=await runGraphReport(g.text,t);
+ assert.equal(scoped.runSha,fresh.runSha);
+ assert.deepEqual(scoped.outputs,fresh.outputs);
+ assert.deepEqual(scoped.stages.map(({elapsedMs,...s})=>s),fresh.stages.map(({elapsedMs,...s})=>s));
+ const changed=await make('changed,Pipe,F,A',['Pipe']);
+ const next=await runGraphReport(changed.text,t);
+ assert.notEqual(next.runSha,scoped.runSha);assert.match(next.outputs.report.data.csv,/changed/);
+ const forged=await makeArtifact('evidence.uxml',{text:changed.text,sha:g.sha});
+ const denied=await executeWorkflow(t,{graph:forged},graphRegistry);
+ assert.equal(denied.status,'FAIL');assert.equal(Object.keys(denied.outputs).length,0);
+ await assert.rejects(()=>runGraphReport(g.text.replace('REPORT_ONLY','ENGINEERING_GO'),t),/exact source\/profile/);
+});
+test('worker download projection retains exact canonical bytes and metadata, omits intermediate tables',async()=>{
+ const {reportDownloadView}=await import('../ports/uxml-workflows/report-transfer.mjs');
+ const g=await make('=SUM(1+1),Pipe,F,é\n002,Pipe,F,B',['Pipe']);
+ const t=extractTemplate('Pipe',[col('tag')]);t.outputs=['extract','report'];
+ const r=await runGraphReport(g.text,t),view=structuredClone(reportDownloadView(r)),a=r.outputs.report,b=view.outputs.report;
+ assert.deepEqual(Object.keys(view.outputs),['report']);assert.equal(view.runSha,r.runSha);assert.equal(a.sha,b.sha);
+ assert.equal(await b.data.csv.text(),a.data.csv);assert.equal(await b.data.uxml.text(),a.data.uxml);
+ assert.equal(await hashBytes(new Uint8Array(await b.data.xlsx.arrayBuffer())),a.data.sha.xlsx);
+ assert.deepEqual(b.data.header,a.data.header);assert.deepEqual(b.data.sha,a.data.sha);
+ assert.equal(r.outputs.report.data.csv,a.data.csv);
+});

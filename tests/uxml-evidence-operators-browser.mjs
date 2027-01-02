@@ -10,6 +10,11 @@ try{const [chunk]=await once(server.stdout,'data'),url=String(chunk).match(/http
  const csv=await download('csv'),xlsx=await download('xlsx'),uxml=await download('uxml'),receipt=JSON.parse((await download('receipt')).toString('utf8'));
  assert.equal(await hashBytes(csv),receipt.outputSha.csv);assert.equal(await hashBytes(xlsx),receipt.outputSha.xlsx);assert.equal(await hashBytes(uxml),receipt.outputSha.uxml);const table=await inspectGraphInput(xlsx,'xlsx','Report');assert.equal(table.rows.length,3);assert.ok(table.rows[0].cells.includes('PS-1.1'));
  await r('kind').selectOption('pivot');await p.locator('[data-gr-field="group"]').selectOption('field1');await p.locator('[data-gr-field="category"]').selectOption('field3');await p.locator('[data-gr-field="categories"]').fill('GUIDE\nREST\nSTOP');await r('preset').click();await r('run').click();await page.waitForFunction(()=>document.querySelector('[data-gr="status"]')?.textContent.includes('2 report rows'));assert.match(await r('preview').innerText(),/totalDistinct/);
+ // Cancel and immediately start a different recipe. Only the current
+ // worker may enable downloads or replace the preview.
+ await r('run').click();await r('cancel').click();assert.equal(await r('csv').isDisabled(),true);
+ await r('kind').selectOption('extract');await r('run').click();await page.waitForFunction(()=>document.querySelector('[data-gr="status"]')?.textContent.includes('3 report rows'));
+ const current=JSON.parse((await download('receipt')).toString('utf8'));assert.equal(await hashBytes(await download('uxml')),current.outputSha.uxml);assert.equal(current.runSha,receipt.runSha);
  await r('recipe').fill('{}');assert.equal(await r('csv').isDisabled(),true);assert.equal(await r('xlsx').isDisabled(),true);assert.deepEqual(errors,[]);
- console.log(JSON.stringify({status:'PASS',checks:['unary workflow via one source','CSV/XLSX/evidence UXML output exact hash','reopened XLSX three rows','distinct pivot two families','stale report invalidation']}));
+ console.log(JSON.stringify({status:'PASS',checks:['unary workflow via one source','CSV/XLSX/evidence UXML output exact hash','reopened XLSX three rows','distinct pivot two families','cancel/restart exact receipt and stale report invalidation']}));
 }finally{if(browser)await browser.close();server.kill()}
