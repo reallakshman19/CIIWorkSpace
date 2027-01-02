@@ -35,6 +35,19 @@ try{
  await page.locator('[data-tab="uxml-compare"]').click();await page.locator('.native-port[data-port="uxml-compare"]').waitFor({state:'visible'});
  await page.locator('[data-tab="uxml-transfer"]').click();await page.locator('.native-port[data-port="uxml-transfer"]').waitFor({state:'visible'});
  await page.locator('[data-tab="uxml-workflows"]').click();assert.equal(await g('save').isDisabled(),false);
+ // Actual-format engineering TSV: strict auto parse refuses unquoted inch
+ // quotes; the raw bytes remain attached while the user selects literal TSV.
+ await g('add').click();const third=panel.locator('[data-source]').last();
+ await third.locator('[data-action="file"]').setInputFiles({name:'engineering.tsv',mimeType:'text/tab-separated-values',buffer:Buffer.from('Tag\tLine\n001\t8" LINE\n002\t6" LINE')});
+ await page.waitForFunction(()=>document.querySelector('[data-gw="status"]')?.textContent.includes('Unexpected quote'));
+ assert.equal(await g('save').isDisabled(),true);
+ await third.locator('[data-action="delimiter"]').selectOption('tsv-literal');
+ await page.waitForFunction(()=>document.querySelector('[data-gw="status"]')?.textContent.includes('2 records'));
+ await g('build').click();await g('result').waitFor({state:'visible'});
+ const literalDl=page.waitForEvent('download');await g('save').click();const literal=await readEvidenceGraph(await fs.readFile(await(await literalDl).path(),'utf8'));
+ const literalSource=literal.sources.find(s=>s.name==='engineering.tsv');assert.equal(literalSource.delimiter,'tsv-literal');assert.ok(literal.objects.some(o=>o.witness.source===literalSource.id&&o.raw?.cells?.[1]==='8" LINE'));
+ await third.locator('[data-action="delimiter"]').selectOption('auto');await page.waitForFunction(()=>document.querySelector('[data-gw="status"]')?.textContent.includes('Unexpected quote'));
+ assert.equal(await g('save').isDisabled(),true);assert.equal(await g('result').isHidden(),true);
  assert.deepEqual(errors,[]);
- console.log(JSON.stringify({status:'PASS',checks:['single file sample','3 declared XYZ','artifact exact round trip','stale output invalidation','same-source multiple roles','multi-source XML and CSV','tab state retention','no page errors']}));
+ console.log(JSON.stringify({status:'PASS',checks:['single file sample','3 declared XYZ','artifact exact round trip','stale output invalidation','same-source multiple roles','multi-source XML and CSV','tab state retention','explicit literal TSV recovery without reupload; proof invalidated on dialect change','no page errors']}));
 }finally{if(browser)await browser.close();server.kill()}

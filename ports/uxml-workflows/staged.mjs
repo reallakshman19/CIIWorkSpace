@@ -64,6 +64,7 @@ export function stagedOccurrences(parsed,role){
   const type=str(v.type)?.toUpperCase(),attr=record(v.attributes)?v.attributes:{},identity=str(attr.NAME)??str(v.name),owner=str(attr.OWNER),isCarrier=['PIPE','BRANCH'].includes(type),isSteelGroup=type==='STEEL_GROUP'||type==='GROUP'&&/^\/?SL-/i.test(identity??'')&&/STRUCTURAL\s+STEEL/i.test(str(attr.DESCRIPTION)??''),isSupport=['ATTA','SUPPORT'].includes(type)&&!!familyRoot(identity),isSteelMember=['SCTN','GENSEC','PANEL','FRMWORK'].includes(type)&&!!steel;
   const region=isCarrier?{id:identity,path}:branch,steelRegion=isSteelGroup?{id:identity,path}:steel;
   const match=role.partition==='carrier'?isCarrier:role.partition==='support'?isSupport:role.partition==='steelGroup'?isSteelGroup:isSteelMember;
+  if(role.partition==='support'&&type==='SUPPORT'&&!isSupport)diagnostics.push({code:'SUPPORT_FAMILY_ID_UNDECLARED',path,identity:identity??null,sourceType:type,reason:'Explicit support record outside declared PS/SL family profile; retained in source, not an inferred member'});
   if(match){const scope=role.partition==='steelMember'?steel?.id:role.partition==='steelGroup'?(steel?.id??(!owner?.trim()?identity:undefined)):region?.id;
    const scopeState=owner?.trim()&&scope&&owner!==scope?'SCOPE_CONFLICT':scope?.trim()?'SOURCE_HIERARCHY_SCOPE':'SCOPE_UNRESOLVED';
    if(scopeState==='SCOPE_CONFLICT')diagnostics.push({code:'STAGED_OWNER_SCOPE_CONFLICT',path,owner,scope});

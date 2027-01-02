@@ -80,3 +80,15 @@ test('exact header guard, unverified role filters and unsupported schema do not 
  const g=await buildEvidenceGraph([x],profile([role('R','S',{filter:[{column:2,equals:'3'}]})]));
  assert.equal(rec(g).length,0);assert.ok(g.diagnostics.some(d=>d.code==='UNRESOLVED_ROLE_FILTER'));
 });
+test('explicit literal TSV preserves engineering inch quotes, raw cells and exact reopen without changing strict CSV interpretation',async()=>{
+ const raw='ID\tLine\tNote\r\n001\t8" LINE\t=1+1\r\n002\t6" LINE\t"raw quote"\r\n';
+ await assert.rejects(inspectGraphInput(raw,'table',undefined,'\t'),/Unexpected quote/);
+ const s=await graphSource(raw,{id:'S',name:'engineering.tsv',format:'table',delimiter:'tsv-literal'});
+ const t=await inspectGraphInput(raw,'table',undefined,'tsv-literal');
+ assert.deepEqual(t.rows.map(r=>r.cells),[['001','8" LINE','=1+1'],['002','6" LINE','"raw quote"']]);
+ const g=await buildEvidenceGraph([s],profile([role('R','S',{fields:[{id:'tag',kind:'text',column:1},{id:'line',kind:'text',column:2},{id:'note',kind:'text',column:3}]})]));
+ assert.equal(g.sources[0].delimiter,'tsv-literal');assert.equal(g.sources[0].sha,s.sha);assert.deepEqual(rec(g).map(o=>o.raw.cells),t.rows.map(r=>r.cells));
+ assert.equal((await readEvidenceGraph(g.text)).sha,g.sha);
+ await assert.rejects(graphSource(raw,{id:'S',name:'engineering.tsv',format:'table',delimiter:'invalid'}),/Unsupported table parsing/);
+ const quoted=await inspectGraphInput('ID\tLine\n001\t"8"" LINE"','table',undefined,'\t');assert.equal(quoted.rows[0].cells[1],'8" LINE');
+});

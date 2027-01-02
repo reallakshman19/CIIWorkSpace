@@ -23,6 +23,7 @@ export async function graphSource(bytes,{id,name,format,sheet,delimiter='auto'})
  if(format==='xlsx'&&!str(sheet))throw Error('Specify exact worksheet name');
  if(format!=='xlsx'&&sheet!==undefined)throw Error('Worksheet applies to XLSX only');
  if(format!=='table'&&delimiter!=='auto')throw Error('Delimiter applies to tables only');
+ if(format==='table'&&!['auto',',','\t',';','tsv-literal'].includes(delimiter))throw Error('Unsupported table parsing declaration');
  return immutable({id,name,format,...(sheet===undefined?{}:{sheet}),delimiter,sha:await hashBytes(bytes),bytesBase64:encodeSource(bytes)});
 }
 export async function inspectGraphInput(bytes,format,sheet,delimiter='auto'){
