@@ -43,3 +43,11 @@ test('duplicate JSON keys, contradictory owner and malformed source bounds do no
  const data=[carrier('/P/B1',[support('/PS-1','/P/B2',{POS:point(0,0,0),STRUCTURE_REF:'/SL-1',BOUNDS:box(1,0,0,0,1,1)})]),steel('/SL-1',[])];
  const g=await graph(data);const o=g.objects.find(o=>o.type==='SupportMember');assert.equal(o.geometry,null);assert.equal(o.shape,undefined);assert.ok(analyzeSupportSteel(g).rows.some(x=>x.status==='SCOPE_CONFLICT_REVIEW'));
 });
+test('explicit support names outside PS/SL role survive as source-located review diagnostics without fabricated family or geometry',async()=>{
+ const input=[{type:'BRANCH',attributes:{NAME:'/P/B1'},children:[{type:'SUPPORT',attributes:{NAME:'/PS-21.1',OWNER:'/P/B1',POS:{x:1,y:2,z:3}}},{type:'SUPPORT',attributes:{NAME:'/NONSTANDARD-100',OWNER:'/P/B1',POS:{x:4,y:5,z:6}}},{type:'ATTA',attributes:{NAME:'not-a-support'}}]}];
+ const s=await graphSource(JSON.stringify(input),{id:'S',name:'stage.json',format:'json'});
+ const g=await buildEvidenceGraph([s],{schema:GRAPH_PROFILE,roles:stagedPartitions(false).map((p,i)=>stagedRole('S','R'+i,p))});
+ assert.equal(g.objects.filter(o=>o.type==='SupportMember').length,1);
+ const d=g.diagnostics.filter(d=>d.code==='SUPPORT_FAMILY_ID_UNDECLARED');assert.equal(d.length,1);assert.equal(d[0].identity,'/NONSTANDARD-100');assert.equal(d[0].path,'/root/0/children/1');assert.equal(g.sources[0].sha,s.sha);assert.equal((await readEvidenceGraph(g.text)).sha,g.sha);
+ const r=analyzeSupportSteel(g);assert.ok(r.rows.every(x=>x.target===null));assert.equal(r.rows.length,1);
+});
