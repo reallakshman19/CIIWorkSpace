@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {graphSource,buildEvidenceGraph,readEvidenceGraph,inspectGraphInput,GRAPH_PROFILE} from '../ports/uxml-workflows/graph.mjs';
+import {graphSource,buildEvidenceGraph,readEvidenceGraph,inspectGraphInput,physicalRecordLocation,GRAPH_PROFILE} from '../ports/uxml-workflows/graph.mjs';
 import {zip,encode} from '../vendor/converters/tabs/model-converters/history/archive.js';
 import {convertRoute} from '../ports/converters/core.mjs';
 import {discover} from '../ports/uxml-review/core.mjs';
@@ -91,4 +91,26 @@ test('explicit literal TSV preserves engineering inch quotes, raw cells and exac
  assert.equal((await readEvidenceGraph(g.text)).sha,g.sha);
  await assert.rejects(graphSource(raw,{id:'S',name:'engineering.tsv',format:'table',delimiter:'invalid'}),/Unsupported table parsing/);
  const quoted=await inspectGraphInput('ID\tLine\n001\t"8"" LINE"','table',undefined,'\t');assert.equal(quoted.rows[0].cells[1],'8" LINE');
+});
+
+
+test('physical record lines derive from verified source and declared dialect; canonical v1 stays exact',async()=>{
+ const source=await graphSource('ID,Note\r\nA,"first\r\nsecond"\r\nB,"third"\r\n',{id:'S',name:'line.csv',format:'table',delimiter:','});
+ const g=await buildEvidenceGraph([source],profile([role()]));
+ assert.equal(g.sha,'ef47ef6b1c07c9e7f995ff41290171e8194984ad7ed454f1827df55941088d9f');
+ assert.deepEqual(rec(g).map(o=>[physicalRecordLocation(g,o.witness).physicalLine,physicalRecordLocation(g,o.witness).physicalEndLine]),[[2,3],[4,4]]);
+ const reopened=await readEvidenceGraph(g.text);assert.equal(reopened.text,g.text);
+ assert.deepEqual(reopened.tableRecordLines,g.tableRecordLines);
+ assert.equal(physicalRecordLocation(g,{...rec(g)[1].witness,sha:'bad'}),null);
+ assert.equal(physicalRecordLocation(g,{...rec(g)[1].witness,record:10000}),null);
+ for(const [delimiter,raw,expected] of [
+  ['auto','ID;Note\rA;"x\ry"\rB;z',[[2,3],[4,4]]],
+  ['\t','ID\tNote\nA\t"x\ny\nz"\nB\tq',[[2,4],[5,5]]],
+  ['tsv-literal','ID\tNote\r\nA\t8"\rB\t"q"\n',[[2,2],[3,3]]],
+  [',','\ufeffID,Note\nA,"quote ""a""\r\nb",\nB,z',[[2,3],[4,4]]]
+ ]){
+  const src=await graphSource(raw,{id:'S',name:'other.csv',format:'table',delimiter});
+  const result=await buildEvidenceGraph([src],profile([role()]));
+  assert.deepEqual(rec(result).map(o=>{const x=physicalRecordLocation(result,o.witness);return [x.physicalLine,x.physicalEndLine]}),expected);
+ }
 });
