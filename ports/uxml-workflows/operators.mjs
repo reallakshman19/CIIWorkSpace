@@ -3,6 +3,7 @@
 import {AUTHORITY,TEMPLATE_SCHEMA,exactKeys,identifier,stableJson,hashBytes,makeArtifact,immutable} from '../../core/workflow/contracts.mjs';
 import {operatorRegistry,executeWorkflow,validateTemplate} from '../../core/workflow/runner.mjs';
 import {readEvidenceGraph} from './graph.mjs';
+import {roleMembership} from './membership.mjs';
 import {auditFamilies} from './family-audit.mjs';
 import {analyzeSupportSteel} from './support-steel.mjs';
 import {openRelationshipSession,isLiveRelationshipSession} from './relationships.mjs';
@@ -22,7 +23,7 @@ const result=t=>({status:t.diagnostics.length||t.rows.some(r=>r.review.length)?'
 const op=(id,inputs,output,validate,run)=>({id,version:V,inputs,output,validate,run});
 const fields=(t,ids)=>{check(t.schema===M&&t.authority===AUTHORITY,'Invalid graph table');const map=new Map(t.fields.map(f=>[f.id,f]));return ids.map(id=>{const f=map.get(id);check(f,'Unknown table field '+id);return f})};
 function ids(v,min=1,max=64){check(Array.isArray(v)&&v.length>=min&&v.length<=max&&new Set(v).size===v.length,'Invalid field list');v.forEach(x=>identifier(x))}
-function select(g,role,type){const r=g.header.profile.roles.find(x=>x.id===role);check(r,'Unknown graph role');return g.objects.filter(o=>o.role===role&&o.type===(type??r.type)&&o.raw)}
+function select(g,role,type){const r=g.header.profile.roles.find(x=>x.id===role);check(r,'Unknown graph role');return g.objects.filter(o=>roleMembership(o,r)&&(type===undefined||o.type===type))}
 const wFor=(g,o,f)=>[{graphSha:g.sha,objectId:o.id,source:o.witness,...(f?{field:f,witness:o.fields[f]?.witness??null}:{})}];
 async function graph(v){const g=await readEvidenceGraph(v.text);check(v.sha===g.sha,'Graph input digest mismatch');return g}
 function selection(p){identifier(p.role);if(p.type!==undefined)check(typeof p.type==='string'&&p.type.length<=512,'Invalid selected object type')}
@@ -117,18 +118,20 @@ export async function navisReviewedReport(graphText,session,config){
  const g=await readEvidenceGraph(graphText),snap=session.candidateSnapshot(),receipt=session.receipt();check(snap.graphSha===g.sha&&receipt.runSha===snap.runSha&&receipt.graphSha===g.sha,'Stale graph relationship receipt');
  const source=g.header.profile.roles.find(r=>r.id===snap.recipe.sourceRole),target=g.header.profile.roles.find(r=>r.id===snap.recipe.targetRole);check(source?.adapter==='navis-tags'&&target?.adapter!=='navis-tags','Choose Navis Annotation as source and support role as target');
  for(const k of ['supportId','pipe','existingNote'])if(config[k])check(target.fields.some(f=>f.id===config[k]),'Explicit target field not declared');
- const by=new Map(g.objects.map(o=>[o.id,o])),byTarget=new Map(),accepted=new Map();for(const e of snap.edges){if(!byTarget.has(e.b))byTarget.set(e.b,[]);byTarget.get(e.b).push(e)}
- for(const d of receipt.decisions)if(d.disposition==='REVIEWED_CANDIDATE'||d.disposition==='MANUAL_REPORT_ONLY'){if(!accepted.has(d.b))accepted.set(d.b,[]);accepted.get(d.b).push(d)}
+ const by=new Map(g.objects.map(o=>[o.id,o])),byTarget=new Map(),bySource=new Map(),accepted=new Map(),acceptedSource=new Map();const add=(m,k,v)=>{if(!m.has(k))m.set(k,[]);m.get(k).push(v)};for(const e of snap.edges){add(byTarget,e.b,e);add(bySource,e.a,e)}
+ for(const d of receipt.decisions)if(d.disposition==='REVIEWED_CANDIDATE'||d.disposition==='MANUAL_REPORT_ONLY'){add(accepted,d.b,d);add(acceptedSource,d.a,d)}
  const cols=['supportId','pipe','existingNote','SupportISONOTE','proposedNote','confidence','basis','viewGuid','tagId','commentId','alternate','targetObject'].map(k=>field(k));
  const rows=[];for(const id of snap.targetIds){const o=by.get(id),w=wFor(g,o),candidates=byTarget.get(id)??[],decisions=accepted.get(id)??[],d=decisions.length===1?decisions[0]:null,tag=d?by.get(d.a):null,note=tag?.fields.rawNote;
   const targetV=k=>{const f=config[k]&&o.fields[config[k]];return f?.state==='PRESENT'?present(f.raw,wFor(g,o,config[k])):unknown('TARGET_FIELD_UNRESOLVED',w)};
-  const qualified=snap.complete&&candidates.length===1&&d?.disposition==='REVIEWED_CANDIDATE'&&d.classification==='ELIGIBLE_CANDIDATE_REVIEW'&&candidates[0].a===d.a&&note?.state==='PRESENT'&&o.fields[config.supportId]?.state==='PRESENT';
+  const sourceUnique=!!d&&bySource.get(d.a)?.length===1&&acceptedSource.get(d.a)?.length===1;
+  const qualified=snap.complete&&sourceUnique&&candidates.length===1&&d?.disposition==='REVIEWED_CANDIDATE'&&d.classification==='ELIGIBLE_CANDIDATE_REVIEW'&&candidates[0].a===d.a&&note?.state==='PRESENT'&&tag.fields.noteStatus?.raw==='COMMENT_RESOLVED'&&o.fields[config.supportId]?.state==='PRESENT';
   const tw=tag?wFor(g,tag,'rawNote'):[],tagV=k=>tag?.fields[k]?.state==='PRESENT'?present(tag.fields[k].raw,wFor(g,tag,k)):unknown('NO_REVIEWED_TAG',w);
-  const status=qualified?'REVIEWED_REPORT_ASSOCIATION':candidates.length>1?'AMBIGUOUS_TAGS_REVIEW':!snap.complete?'INCOMPLETE_SEARCH':d?'MANUAL_OR_UNRESOLVED_REVIEW':'NO_REVIEWED_ASSOCIATION';
+  const status=qualified?'REVIEWED_REPORT_ASSOCIATION':candidates.length>1?'AMBIGUOUS_TAGS_REVIEW':d&&!sourceUnique?'AMBIGUOUS_SUPPORTS_REVIEW':!snap.complete?'INCOMPLETE_SEARCH':d?'MANUAL_OR_UNRESOLVED_REVIEW':'NO_REVIEWED_ASSOCIATION';
   rows.push(row('assoc'+(rows.length+1),{supportId:targetV('supportId'),pipe:targetV('pipe'),existingNote:targetV('existingNote'),SupportISONOTE:qualified?present(note.raw,tw):unknown(status,w),proposedNote:note?.state==='PRESENT'?present(note.raw,tw):unknown(status,w),confidence:present(status,w),basis:present((d?d.reason+' · ':'')+'Report association; no native restraint edits',w),viewGuid:tagV('viewGuid'),tagId:tagV('tagId'),commentId:tagV('commentId'),alternate:present(stableJson(candidates.map(e=>({annotation:e.a,classification:e.classification}))),w),targetObject:present(id,w)},qualified?[]:[status],[id,...(tag?[tag.id]:[])]));
  }
  const t=table(cols,rows,[],'ONE_TARGET_SUPPORT_OCCURRENCE'),p={columns:cols.map(c=>c.id),labels:['Name of the element','PIPE','ISOMETRIC NOTES','Support ISONOTE','Proposed Note','confidence','Basis','Navis View GUID','Navis Tag ID','Navis Comment ID','Alternate Match','Target Object']};
  const reportResult=await report.run([t],p);
+ check(session.receipt().receiptSha===receipt.receiptSha,'Stale reviewed note report; review changed during generation');
  return {report:reportResult.data,receipt:{schema:'CIIWorkSpace.NavisReviewedReport/1',authority:AUTHORITY,graphSha:g.sha,relationshipRunSha:snap.runSha,relationshipReceiptSha:receipt.receiptSha,registration:receipt.registration??null,reviewRevision:receipt.revision,outputSha:reportResult.data.sha,config}};
 }
 const supportSteelCols=['supportFamilyId','supportMemberId','steelMemberId','scope','relationKind','relationshipStatus','evidenceClass','contactEvidenceStatus','distanceMm','basis','path','alternate','sourceObject','targetObject'];
@@ -152,7 +155,7 @@ const familyAudit=op('family.audit',[G],'family.audit',p=>{exactKeys(p,['toleran
 const familyDetails=op('family.details',['family.audit'],T,p=>exactKeys(p,[],'family detail'),async([a])=>{
  check(a.schema==='CIIWorkSpace.PSFamilyAudit/1'&&a.authority===AUTHORITY,'Invalid family audit result');
  const fs=familyDetailCols.map(id=>['candidateCount','observationCount'].includes(id)?field(id,'decimal','unitless'):field(id));
- const rows=a.details.map((r,i)=>{const w=refs(unique([r.id,...r.path.map(p=>p.id),...r.candidateIds,...r.observationIds,...r.matchedMembers]).map(id=>a.witnesses[id]).filter(Boolean)),v=x=>x===null||x===undefined?unknown('UNRESOLVED',w):present(x,w);
+ const rows=a.details.map((r,i)=>{const w=refs(unique([r.id,...r.path.map(p=>p.id),...r.candidateIds,...r.observationIds,...r.matchedMembers,...(r.alternateMembers??[])]).map(id=>a.witnesses[id]).filter(Boolean)),v=x=>x===null||x===undefined?unknown('UNRESOLVED',w):present(x,w);
  return row('f'+(i+1),{grain:v(r.grain),familyRoot:v(r.family),exactMember:v(r.identity),scope:v(r.scope),source:v(r.source),objectType:v(r.objectType),auditStatus:v(r.status),registerStatus:v(r.registerStatus),candidateCount:v(String(r.candidateIds.length)),observationCount:v(String(r.observationIds.length)),notes:v(r.notes.join(' | ')),witnessedPath:v(stableJson(r.path)),rawObservation:v(r.rawObservation?stableJson(r.rawObservation):null),objectId:v(r.id)},r.notes,[r.id,...r.path.map(x=>x.id)]);});
  return result(table(fs,rows,a.diagnostics,'FAMILY_AUDIT_EVIDENCE_OCCURRENCE'));
 });

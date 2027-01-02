@@ -1,9 +1,10 @@
 // Source-evidence relationship candidates, not a calculation of support capacity,
 // physical load path/contact, or native restraint assignment.
 import {typedDecimal} from '../workflow-templates/typed-report.mjs';
+import {exactLength,exactOverlap} from './exact-length.mjs';
+import {freshScoped,logicalObjects,sourceField as value} from './membership.mjs';
 import {immutable,stableJson} from '../../core/workflow/contracts.mjs';
-const value=(o,k)=>o.fields[k]?.state==='PRESENT'?o.fields[k].raw:null;
-const eligibleShape=o=>o.shape?.consistent&&o.shape.bounds&&o.fields.scopeState?.raw!=='SCOPE_CONFLICT'&&!o.raw?.importedReport;
+const eligibleShape=o=>freshScoped(o)&&o.shape?.consistent&&o.shape.bounds;
 const compatible=(a,b)=>a.shape.frame===b.shape.frame;
 const boundDistance=(a,b)=>Math.hypot(...[0,1,2].map(i=>Math.max(0,a.min[i]-b.max[i],b.min[i]-a.max[i])));
 const key=(...a)=>stableJson(a);
@@ -14,8 +15,8 @@ const edgePath=(o,kind,authority)=>({id:o.id,kind,authority});
 function tree(items){if(!items.length)return null;const ordered=items.map(o=>(o.shape.bounds.min[0]+o.shape.bounds.max[0])/2).sort((a,b)=>a-b),mid=ordered[ordered.length>>1],left=[],right=[],cross=[];for(const o of items){const b=o.shape.bounds;if(b.max[0]<mid)left.push(o);else if(b.min[0]>mid)right.push(o);else cross.push(o)}return {mid,cross,left:tree(left),right:tree(right)}}
 function query(t,lo,hi,fn){if(!t)return true;for(const o of t.cross){if(!fn(o))return false}return (lo>t.mid||query(t.left,lo,hi,fn))&&(hi<t.mid||query(t.right,lo,hi,fn))}
 export function analyzeSupportSteel(g,{toleranceMm='25',normalizeIds=false}={}){
- if(!typedDecimal(toleranceMm)||!Number.isFinite(Number(toleranceMm))||Number(toleranceMm)<0||typeof normalizeIds!=='boolean')throw Error('Explicit nonnegative mm tolerance and identity normalization required');
- const t=Number(toleranceMm),objects=g.objects.filter(o=>o.raw),by=new Map(objects.map(o=>[o.id,o])),support=objects.filter(o=>o.type==='SupportMember'),steel=objects.filter(o=>['SteelGroup','SteelMember'].includes(o.type)),legacy=objects.filter(o=>o.type==='LegacyObservation'),containers=new Map(),unresolved=[],rows=[],diagnostics=[],chains=new Map(),terminals=new Map();let budget=1000000,complete=true,searchPad=1e-9;
+ if(!typedDecimal(toleranceMm)||!Number.isFinite(Number(toleranceMm))||exactLength(toleranceMm,'mm').n<0n||Number(toleranceMm)===0&&exactLength(toleranceMm,'mm').n!==0n||typeof normalizeIds!=='boolean')throw Error('Explicit nonnegative mm tolerance and identity normalization required');
+ const t=Number(toleranceMm),objects=logicalObjects(g),by=new Map(objects.map(o=>[o.id,o])),support=objects.filter(o=>o.type==='SupportMember'),steel=objects.filter(o=>['SteelGroup','SteelMember'].includes(o.type)),legacy=objects.filter(o=>o.type==='LegacyObservation'),containers=new Map(),unresolved=[],rows=[],diagnostics=[],chains=new Map(),terminals=new Map();let budget=1000000,complete=true,searchPad=1e-9;
  for(const o of objects)if(o.shape?.bounds)for(const v of [...o.shape.bounds.min,...o.shape.bounds.max])searchPad=Math.max(searchPad,Math.abs(v)*Number.EPSILON*64);
  const norm=v=>v===null?null:normalizeIds?v.trim().replace(/^\//,'').toUpperCase():v.trim();
  for(const e of g.edges)if(e.kind==='CONTAINS'&&by.get(e.from)?.type==='Carrier'&&by.get(e.to)?.type==='SupportMember'){if(!containers.has(e.to))containers.set(e.to,[]);containers.get(e.to).push(by.get(e.from))}
@@ -25,14 +26,14 @@ export function analyzeSupportSteel(g,{toleranceMm='25',normalizeIds=false}={}){
  const pathTo=o=>{const parents=containers.get(o.id)??[];return parents.length===1&&value(o,'scopeState')==='SOURCE_HIERARCHY_SCOPE'?[srcPath(parents[0]),edgePath(o,'CONTAINS','SOURCE_HIERARCHY')]:[srcPath(o)]};
  function emit(a,b,kind,status,basis,path,distance=null,alternates=[]){if(rows.length>=100000){complete=false;return false}rows.push({source:a?.id??null,target:b?.id??null,kind,status,basis,path,distanceMm:distance,alternates,authority:'REPORT_CANDIDATE_ONLY'});return true}
  function add(map,id,v){if(!map.has(id))map.set(id,[]);map.get(id).push(v)}
- function distance(a,b){const d=boundDistance(a.shape.bounds,b.shape.bounds),m=Math.max(1e-9,...[...a.shape.bounds.min,...a.shape.bounds.max,...b.shape.bounds.min,...b.shape.bounds.max].map(x=>Math.abs(x)*Number.EPSILON*64));return d<=t+m?{d,boundary:Math.abs(d-t)<=m&&t!==0}:null}
+ function distance(a,b){const d=boundDistance(a.shape.bounds,b.shape.bounds),m=Math.max(1e-9,...[...a.shape.bounds.min,...a.shape.bounds.max,...b.shape.bounds.min,...b.shape.bounds.max].map(x=>Math.abs(x)*Number.EPSILON*64));if(t===0&&exactOverlap(a.shape.bounds,b.shape.bounds))return {d:0,boundary:false};return d<=t+m?{d,boundary:t===0||Math.abs(d-t)<=m}:null}
  for(const o of support){
   let boundsCandidate=false;
   const refs=[value(o,'steelRef'),value(o,'structureRef')].map(norm).filter(Boolean),keys=[...new Set(refs)],candidates=[...new Map(keys.flatMap(k=>identity.get(k)??[]).map(s=>[s.id,s])).values()];
   const scopeConflict=value(o,'scopeState')==='SCOPE_CONFLICT';
   if(keys.length){
-   if(candidates.length===1&&keys.length===1&&!scopeConflict){const b=candidates[0];emit(o,b,'EXPLICIT_REFERENCE','DECLARED_REFERENCE_CANDIDATE','Exact source reference; not contact or a verified physical load path',[...pathTo(o),edgePath(b,'EXPLICIT_REFERENCE','DECLARED_REFERENCE_CANDIDATE')]);add(terminals,o.id,{target:b,kind:'EXPLICIT_REFERENCE',authority:'DECLARED_REFERENCE_CANDIDATE'})}
-   else{emit(o,null,'EXPLICIT_REFERENCE',scopeConflict?'SCOPE_CONFLICT_REVIEW':candidates.length?'AMBIGUOUS_REFERENCE_REVIEW':'UNRESOLVED_REFERENCE','No unique source reference association, review retained',pathTo(o),null,candidates.map(s=>s.id));unresolved.push(o.id)}
+   if(candidates.length===1&&keys.length===1&&freshScoped(o)&&freshScoped(candidates[0])){const b=candidates[0];emit(o,b,'EXPLICIT_REFERENCE','DECLARED_REFERENCE_CANDIDATE','Exact source reference; not contact or a verified physical load path',[...pathTo(o),edgePath(b,'EXPLICIT_REFERENCE','DECLARED_REFERENCE_CANDIDATE')]);add(terminals,o.id,{target:b,kind:'EXPLICIT_REFERENCE',authority:'DECLARED_REFERENCE_CANDIDATE'})}
+   else{emit(o,null,'EXPLICIT_REFERENCE',scopeConflict||candidates.some(s=>value(s,'scopeState')==='SCOPE_CONFLICT')?'SCOPE_CONFLICT_REVIEW':!freshScoped(o)||candidates.some(s=>!freshScoped(s))?'REFERENCE_SCOPE_OR_SOURCE_REVIEW':candidates.length?'AMBIGUOUS_REFERENCE_REVIEW':'UNRESOLVED_REFERENCE','No unique source reference association, review retained',pathTo(o),null,candidates.map(s=>s.id));unresolved.push(o.id)}
   }
   if(eligibleShape(o)&&!scopeConflict){const b=o.shape.bounds,hits=[];const ok=query(frameTrees.get(o.shape.frame),b.min[0]-t-searchPad,b.max[0]+t+searchPad,s=>{if(--budget<0)return false;if(!compatible(o,s)||s.shape.bounds.max[0]<b.min[0]-t-searchPad||s.shape.bounds.min[0]>b.max[0]+t+searchPad)return true;const d=distance(o,s);if(d)hits.push({s,...d});return true});if(!ok)complete=false;
    for(const {s,d,boundary} of hits){boundsCandidate=true;const kind='STRUCTURAL_TERMINAL_CANDIDATE',status=boundary?'TOLERANCE_BOUNDARY_REVIEW':hits.length>1?'MULTIPLE_TERMINAL_CANDIDATES':'WORLD_BOUNDS_PROXIMITY_CANDIDATE';emit(o,s,kind,status,'Declared world boxes; steel has true axis endpoints. Bounding boxes are not contact surfaces.',[...pathTo(o),edgePath(s,kind,'CANDIDATE_EVIDENCE_ONLY')],d,hits.map(h=>h.s.id));if(!boundary)add(terminals,o.id,{target:s,kind,authority:'CANDIDATE_EVIDENCE_ONLY'})}

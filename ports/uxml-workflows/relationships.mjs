@@ -1,6 +1,7 @@
 // Typed, report-only relationship graph. Reuses the existing complete indexed
 // AND join kernel, exact decimal metric and pair inspector; no model writer.
 import {readEvidenceGraph} from './graph.mjs';
+import {roleMembership} from './membership.mjs';
 import {exactKeys,identifier,immutable,jsonCopy,stableJson,hashBytes} from '../../core/workflow/contracts.mjs';
 import {fitProperRigidAnchors} from '../../vendor/method-c/cii-workspace-method-c-rigid-fit.js';
 import {dimension,typedDecimal} from '../workflow-templates/typed-report.mjs';
@@ -21,7 +22,7 @@ function mmToken(token,unit){
 function model(graph,role,registration=null){
  const objects=new Map(),fields=new Map(role.fields.map(f=>[f.id,f])),ragged=new Set(graph.diagnostics.filter(d=>d.code==='ROW_WIDTH_MISMATCH').map(d=>d.id));
  for(const a of ['x','y','z'])fields.set('coord:'+a,{id:'coord:'+a,kind:'numeric',unit:'mm'});
- for(const o of graph.objects){if(o.role!==role.id||o.type!==role.type||!o.raw)continue;
+ for(const o of graph.objects){if(!roleMembership(o,role))continue;
   const fs=new Map();
   for(const f of role.fields){const v=o.fields[f.id];if(!ragged.has(o.id)&&v?.state==='PRESENT')fs.set(f.id,{type:'string',lexeme:v.raw.trim(),value:v.raw,arrayPath:false})}
   let displayGeometry=o.geometry;
@@ -35,7 +36,7 @@ function registrationFor(g,a,b,config){
  exactKeys(config,['mode','pairs','toleranceMm','sameAxes'],'registration');
  const tol=Number(config.toleranceMm),pairs=config.pairs;
  if(!a.frame||!b.frame||a.frame===b.frame||!['translation','rigid'].includes(config.mode)||!typedDecimal(config.toleranceMm)||!Number.isFinite(tol)||tol<=0||!Array.isArray(pairs)||pairs.length>32||(config.mode==='translation'?(pairs.length!==1||config.sameAxes!==true):pairs.length<3))throw Error('Require different explicit frames, valid tolerance, one translation anchor with parallel axes declared or 3–32 rigid anchors');
- const by=new Map(g.objects.map(o=>[o.id,o])),as=new Set(),bs=new Set(),points=pairs.map(p=>{exactKeys(p,['a','b'],'anchor pair');const x=by.get(p.a),y=by.get(p.b);if(x?.role!==a.id||y?.role!==b.id||x.geometry?.frame!==a.frame||y.geometry?.frame!==b.frame||as.has(p.a)||bs.has(p.b))throw Error('Invalid or duplicate declared anchor point');as.add(p.a);bs.add(p.b);return {source:{xyz:x.geometry.xyz},target:{xyz:y.geometry.xyz}}});
+ const by=new Map(g.objects.map(o=>[o.id,o])),as=new Set(),bs=new Set(),points=pairs.map(p=>{exactKeys(p,['a','b'],'anchor pair');const x=by.get(p.a),y=by.get(p.b);if(!roleMembership(x,a)||!roleMembership(y,b)||x.geometry?.frame!==a.frame||y.geometry?.frame!==b.frame||as.has(p.a)||bs.has(p.b))throw Error('Invalid or duplicate declared anchor point');as.add(p.a);bs.add(p.b);return {source:{xyz:x.geometry.xyz},target:{xyz:y.geometry.xyz}}});
  const fit=config.mode==='rigid'?fitProperRigidAnchors(points):{rotation:[[1,0,0],[0,1,0],[0,0,1]],translation:points[0].target.xyz.map((v,i)=>v-points[0].source.xyz[i]),residualsMm:[0],rmsResidualMm:0,maxResidualMm:0};
  if(!fit||!Number.isFinite(fit.maxResidualMm)||fit.maxResidualMm>tol)throw Error('Registration noncollinearity/residual review failed');
  fit.rotation=fit.rotation.map(row=>row.map(v=>v===0?0:v));fit.translation=fit.translation.map(v=>v===0?0:v);

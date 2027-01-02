@@ -1,6 +1,7 @@
 // Navis review markup adapter. Reads the public exchange/view/comment/rltag
 // envelope; never borrows match logic or converts remarks into restraint laws.
 import {dimension} from '../workflow-templates/typed-report.mjs';
+import {identityToken,identityKey} from './membership.mjs';
 const local=n=>n.name.split(':').at(-1),kids=(n,k,ns)=>n.children.filter(x=>local(x)===k&&x.uri===ns);
 const textField=id=>({id,kind:'text',selector:'navis:'+id});
 export function navisFields(unit,frame){
@@ -26,15 +27,15 @@ export function navisOccurrences(root,role){
  if(!geometryUnitValid)diagnostics.push({code:'NAVIS_LENGTH_UNIT_UNRESOLVED',declared:unit??null,sourceUnit:rootUnit??null});
  const viewRoots=kids(root,'viewpoints',ns);if(viewRoots.length!==1)throw Error('Navis exchange must contain one viewpoints section');
  const views=[],stack=[viewRoots[0]];while(stack.length){const n=stack.pop();if(n.uri!==ns)continue;if(local(n)==='view'){views.push(n);continue}if(['viewpoints','viewfolder','folder'].includes(local(n)))for(let i=n.children.length-1;i>=0;i--)stack.push(n.children[i])}
- const guids=new Map();for(const v of views){const g=v.attributes.guid;if(g)guids.set(g,(guids.get(g)??0)+1)}
+ const guids=new Map();for(const v of views){const g=identityKey(v.attributes.guid);if(g)guids.set(g,(guids.get(g)??0)+1)}
  for(const view of views){
   const guid=view.attributes.guid,name=view.attributes.name,commentGroups=kids(view,'comments',ns),redlineGroups=kids(view,'redlines',ns),comments=commentGroups.flatMap(n=>kids(n,'comment',ns)),tags=redlineGroups.flatMap(n=>kids(n,'rltag',ns)),commentIndex=new Map(),tagCounts=new Map();
-  for(const c of comments){const id=c.attributes.id;if(!id)continue;if(!commentIndex.has(id))commentIndex.set(id,[]);commentIndex.get(id).push(c)}
-  for(const t of tags){const id=t.attributes.id;if(id)tagCounts.set(id,(tagCounts.get(id)??0)+1)}
+  for(const c of comments){const id=identityKey(c.attributes.id);if(!id)continue;if(!commentIndex.has(id))commentIndex.set(id,[]);commentIndex.get(id).push(c)}
+  for(const t of tags){const id=identityKey(t.attributes.id);if(id)tagCounts.set(id,(tagCounts.get(id)??0)+1)}
   for(const tag of tags){
-   const tagId=tag.attributes.id,commentId=tag.attributes.commentid,cs=commentIndex.get(commentId)??[],c=cs.length===1?cs[0]:null,bodies=c?kids(c,'body',ns):[],body=bodies.length===1?safeScalar(bodies[0]):undefined;
-   const identity=!!guid&&guids.get(guid)===1&&!!tagId&&tagCounts.get(tagId)===1&&!!commentId&&commentGroups.length===1&&redlineGroups.length===1;
-   const status=!identity?'AMBIGUOUS_TAG_IDENTITY':cs.length!==1?'COMMENT_UNRESOLVED':typeof body!=='string'||!body.trim()?'COMMENT_BODY_UNRESOLVED':'COMMENT_RESOLVED';
+   const tagId=tag.attributes.id,commentId=tag.attributes.commentid,cs=commentIndex.get(identityKey(commentId))??[],c=identityToken(commentId)&&cs.length===1&&identityToken(cs[0].attributes.id)?cs[0]:null,bodies=c?kids(c,'body',ns):[],body=bodies.length===1?safeScalar(bodies[0]):undefined;
+   const identity=identityToken(guid)&&guids.get(guid)===1&&identityToken(tagId)&&tagCounts.get(tagId)===1&&identityToken(commentId)&&commentGroups.length===1&&redlineGroups.length===1;
+   const status=!identity?'AMBIGUOUS_TAG_IDENTITY':!c?'COMMENT_UNRESOLVED':typeof body!=='string'||!body.trim()?'COMMENT_BODY_UNRESOLVED':'COMMENT_RESOLVED';
    const hints=typeof body==='string'?[...new Set(body.match(/\b(?:PS|SL)-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*\b/gi)??[])]:[];
    const pos3d=kids(tag,'pos3d',ns),points=pos3d.length===1?kids(pos3d[0],'pos3f',ns):[],point=points.length===1?points[0]:null;
    const values={viewGuid:guid,viewName:name,tagId,commentId,rawNote:body,supportHint:hints.length===1?hints[0]:undefined,noteStatus:status,...(point?{x:point.attributes.x,y:point.attributes.y,z:point.attributes.z}:{})};
@@ -42,7 +43,7 @@ export function navisOccurrences(root,role){
    if(status!=='COMMENT_RESOLVED')diagnostics.push({code:status,tagStart:tag.start,viewGuid:guid??null,tagId:tagId??null,commentId:commentId??null});
    if(hints.length>1)diagnostics.push({code:'MULTIPLE_SUPPORT_TEXT_HINTS',tagStart:tag.start,hints});
    if(!point)diagnostics.push({code:'NAVIS_NO_DIRECT_XYZ',tagStart:tag.start}); // bounds are not a point
-   out.push({view,tag,comment:c,bodyNode:bodies.length===1?bodies[0]:null,values,witnesses,geometryAllowed:geometryUnitValid&&identity,status,tokens:noteTokens(body)});
+   out.push({view,tag,comment:c,bodyNode:bodies.length===1?bodies[0]:null,values,witnesses,geometryAllowed:geometryUnitValid&&identity&&!!c,status,tokens:noteTokens(body)});
   }
  }
  return {occurrences:out,diagnostics};

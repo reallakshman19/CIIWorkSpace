@@ -1,6 +1,7 @@
 // Source-shape adapter for staged model JSON and legacy relationship evidence.
 // No source utility geometry or association algorithm is ported.
 import {jsonFields} from '../uxml-review/json-fields.mjs';
+import {exactLength,compareLength} from './exact-length.mjs';
 import {dimension,REPORT_UNITS,typedDecimal} from '../workflow-templates/typed-report.mjs';
 const BUNDLE='SupportSteelRelationshipBundle.v1';
 const record=x=>x&&typeof x==='object'&&!Array.isArray(x);
@@ -23,11 +24,12 @@ const triplet=(p,base)=>['x','y','z'].map(a=>token(p,at(base,a)));
 function metric(raw,unit){if(!dimension(unit)||raw.some(x=>!typedDecimal(x)))return null;const values=raw.map(x=>Number(x)*REPORT_UNITS[unit].factor);return values.every((x,i)=>Number.isFinite(x)&&Math.abs(x)<=Number.MAX_SAFE_INTEGER&&!(x===0&&/[1-9]/.test(raw[i].split(/[eE]/)[0])))?values.map(x=>x===0?0:x):null}
 function shape(parsed,path,role){
  if(!role.worldGeometry||!role.frame||dimension(role.stagedUnit)!=='length')return null;
- const unit=role.stagedUnit,min=metric(triplet(parsed,path+'/attributes/BOUNDS/min'),unit),max=metric(triplet(parsed,path+'/attributes/BOUNDS/max'),unit),a=metric(triplet(parsed,path+'/attributes/AXIS_START'),unit),b=metric(triplet(parsed,path+'/attributes/AXIS_END'),unit);
- const bounds=min&&max&&min.every((v,i)=>v<=max[i])?{min,max,witness:[path+'/attributes/BOUNDS/min',path+'/attributes/BOUNDS/max']}:null;
+ const unit=role.stagedUnit,rawMin=triplet(parsed,path+'/attributes/BOUNDS/min'),rawMax=triplet(parsed,path+'/attributes/BOUNDS/max'),rawA=triplet(parsed,path+'/attributes/AXIS_START'),rawB=triplet(parsed,path+'/attributes/AXIS_END'),min=metric(rawMin,unit),max=metric(rawMax,unit),a=metric(rawA,unit),b=metric(rawB,unit);
+ const cmp=(x,y)=>compareLength(exactLength(x,unit),exactLength(y,unit));
+ const bounds=min&&max&&rawMin.every((v,i)=>cmp(v,rawMax[i])<=0)?{min,max,exact:{unit,min:rawMin,max:rawMax},witness:[path+'/attributes/BOUNDS/min',path+'/attributes/BOUNDS/max']}:null;
  const segment=a&&b&&a.some((v,i)=>v!==b[i])?{a,b,witness:[path+'/attributes/AXIS_START',path+'/attributes/AXIS_END']}:null;
  if(!bounds&&!segment)return null;
- const consistent=!bounds||!segment||[a,b].every(p=>p.every((v,i)=>v>=min[i]&&v<=max[i]));
+ const consistent=!bounds||!segment||[rawA,rawB].every(p=>p.every((v,i)=>cmp(v,rawMin[i])>=0&&cmp(v,rawMax[i])<=0));
  return {frame:role.frame,unit:'mm',bounds,segment,consistent,authority:'DECLARED_WORLD_SHAPE_EVIDENCE_ONLY'};
 }
 export function stagedOccurrences(parsed,role){
@@ -62,7 +64,8 @@ export function stagedOccurrences(parsed,role){
   const type=str(v.type)?.toUpperCase(),attr=record(v.attributes)?v.attributes:{},identity=str(attr.NAME)??str(v.name),owner=str(attr.OWNER),isCarrier=['PIPE','BRANCH'].includes(type),isSteelGroup=type==='STEEL_GROUP'||type==='GROUP'&&/^\/?SL-/i.test(identity??'')&&/STRUCTURAL\s+STEEL/i.test(str(attr.DESCRIPTION)??''),isSupport=['ATTA','SUPPORT'].includes(type)&&!!familyRoot(identity),isSteelMember=['SCTN','GENSEC','PANEL','FRMWORK'].includes(type)&&!!steel;
   const region=isCarrier?{id:identity,path}:branch,steelRegion=isSteelGroup?{id:identity,path}:steel;
   const match=role.partition==='carrier'?isCarrier:role.partition==='support'?isSupport:role.partition==='steelGroup'?isSteelGroup:isSteelMember;
-  if(match){const scope=region?.id??(role.partition==='steelMember'?steel?.id:undefined),scopeState=owner&&scope&&owner!==scope?'SCOPE_CONFLICT':scope?'SOURCE_HIERARCHY_SCOPE':'SCOPE_UNRESOLVED';
+  if(match){const scope=role.partition==='steelMember'?steel?.id:role.partition==='steelGroup'?(steel?.id??(!owner?.trim()?identity:undefined)):region?.id;
+   const scopeState=owner?.trim()&&scope&&owner!==scope?'SCOPE_CONFLICT':scope?.trim()?'SOURCE_HIERARCHY_SCOPE':'SCOPE_UNRESOLVED';
    if(scopeState==='SCOPE_CONFLICT')diagnostics.push({code:'STAGED_OWNER_SCOPE_CONFLICT',path,owner,scope});
    push(path,v,ancestors,{identity,sourceType:type,label:str(v.name),owner,scope,scopeState,familyRoot:familyRoot(identity),steelRef:str(attr.STEEL_REF),structureRef:str(attr.STRUCTURE_REF),supportType:str(attr.CMPSUPTYPE),description:str(attr.DTXR)??str(attr.DESCRIPTION)},path+'/attributes/POS');
   }
