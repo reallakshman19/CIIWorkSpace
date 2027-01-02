@@ -131,5 +131,6 @@ export function mountRelationships(root,graph,host,onObject){
  $('receipt').onclick=()=>guard(async()=>host.download('relationship-review.json',JSON.stringify(await call('receipt'),null,2),'application/json'));
  recipeDraft=[initialRule()];renderRules();anchorChoices();draw();
  function showPath(path){if(!Array.isArray(path)||!path.length||path.length>9||path.some(x=>!byId.has(x.id)))return;reportedPath=path;focus=path[0].id;view='path';$('projection').value='';zoom=1;pan=[0,0];draw();onObject(byId.get(focus));svg.scrollIntoView({block:'nearest'})}
- return {focusObject,showPath,destroy(){invalidateNavis();stop();root.replaceChildren()}};
+ function clearReportPath(){reportedPath=[];if(view==='path'){view='hierarchy';focus=graph.objects[0]?.id;zoom=1;pan=[0,0];draw();if(focus)onObject(byId.get(focus))}}
+ return {focusObject,showPath,clearReportPath,destroy(){invalidateNavis();stop();root.replaceChildren()}};
 }

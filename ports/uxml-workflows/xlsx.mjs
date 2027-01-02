@@ -1,5 +1,6 @@
 // Browser-local OOXML tabular ingress. No formula evaluation or external links.
 import {parseStrictXml} from '../../core/strict-xml.mjs';
+import {declaredTableLayout,chooseTableRows,tableLayoutPreview,unresolvedLayoutPreview} from './table-layout.mjs';
 const S='http://schemas.openxmlformats.org/spreadsheetml/2006/main', R='http://schemas.openxmlformats.org/package/2006/relationships', O='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const dec=new TextDecoder('utf-8',{fatal:true}), local=n=>n.name.split(':').at(-1);
 const kids=(n,name,uri=S)=>n.children.filter(x=>local(x)===name&&x.uri===uri);
@@ -27,7 +28,8 @@ async function unzip(bytes){
  }
  if(pos!==end)throw Error('Workbook directory count mismatch');return files;
 }
-export async function workbookTable(bytes,sheetName){
+export async function workbookTable(bytes,sheetName,tableLayout,{previewOnLayoutError=false}={}){
+ const layout=declaredTableLayout(tableLayout);
  const files=await unzip(bytes);
  const xml=path=>{const value=files.get(path);if(!value)throw Error('Workbook part missing: '+path);return parseStrictXml(dec.decode(value))};
  const w=xml('xl/workbook.xml'),rels=xml('xl/_rels/workbook.xml.rels');
@@ -60,8 +62,11 @@ export async function workbookTable(bytes,sheetName){
   }
   rows.push({ordinal,cells,cellStatus});if((total+=cells.length)>2000000)throw Error('Workbook cell limit');
  }
- if(!rows.length||rows[0].ordinal!==1||!max)throw Error('Worksheet must have header in row 1');
- if(Object.keys(rows[0].cellStatus).length)throw Error('Worksheet header contains an unevaluated formula or error');const width=rows[0].cells.length;if(!width)throw Error('Empty worksheet header');
- const normalize=a=>Array.from({length:Math.max(width,a.length)},(_,i)=>a[i]??'');
- return {sheets:names,columns:normalize(rows[0].cells),rows:rows.slice(1).map(r=>({ordinal:r.ordinal,cells:normalize(r.cells),cellStatus:r.cellStatus})),diagnostics};
+ try{
+  if(!rows.length||!max)throw Error('Worksheet must have header in row 1');
+  const {header,body,selection}=chooseTableRows(rows,layout,'xlsx');
+  if(Object.keys(header.cellStatus).length)throw Error('Worksheet header contains an unevaluated formula or error');const width=header.cells.length;if(!width||layout&&!header.cells.some(c=>c?.trim()))throw Error('Empty worksheet header');
+  const normalize=a=>Array.from({length:Math.max(width,a.length)},(_,i)=>a[i]??'');
+  return {sheets:names,columns:normalize(header.cells),rows:body.map(r=>({ordinal:r.ordinal,cells:normalize(r.cells),cellStatus:r.cellStatus})),diagnostics,layoutPreview:tableLayoutPreview(rows,selection)};
+ }catch(e){if(!previewOnLayoutError)throw e;return {sheets:names,layoutError:e.message,layoutPreview:unresolvedLayoutPreview(rows,layout)}}
 }
