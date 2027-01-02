@@ -25,10 +25,13 @@ const fields=(t,ids)=>{check(t.schema===M&&t.authority===AUTHORITY,'Invalid grap
 function ids(v,min=1,max=64){check(Array.isArray(v)&&v.length>=min&&v.length<=max&&new Set(v).size===v.length,'Invalid field list');v.forEach(x=>identifier(x))}
 function select(g,role,type){const r=g.header.profile.roles.find(x=>x.id===role);check(r,'Unknown graph role');return g.objects.filter(o=>roleMembership(o,r)&&(type===undefined||o.type===type))}
 const wFor=(g,o,f)=>[{graphSha:g.sha,objectId:o.id,source:o.witness,...(f?{field:f,witness:o.fields[f]?.witness??null}:{})}];
-async function graph(v){const g=await readEvidenceGraph(v.text);check(v.sha===g.sha,'Graph input digest mismatch');return g}
+// Only runGraphReport can supply this private, per-invocation verified graph.
+// Externally supplied artifacts and direct operator invocations still reconstruct.
+const verifiedReportGraph=Symbol('verified report graph');
+async function graph(v,ctx){const cached=ctx?.[verifiedReportGraph],g=cached&&v.text===cached.text?cached:await readEvidenceGraph(v.text);check(v.sha===g.sha,'Graph input digest mismatch');return g}
 function selection(p){identifier(p.role);if(p.type!==undefined)check(typeof p.type==='string'&&p.type.length<=512,'Invalid selected object type')}
-const extract=op('graph.extract',[G],T,p=>{exactKeys(p,['role','type','columns','where'],'extract');selection(p);check(Array.isArray(p.columns)&&p.columns.length<=64,'Invalid extraction fields');ids(p.columns.map(c=>c.out),0);for(const c of p.columns){exactKeys(c,['out','field','layer'],'column');identifier(c.field);check(['raw','normalized'].includes(c.layer),'Declare raw or normalized')};if(p.where!==undefined){check(Array.isArray(p.where)&&p.where.length<=8,'Invalid filter');for(const x of p.where){exactKeys(x,['field','mode','value'],'filter');identifier(x.field);check(['exact','regex'].includes(x.mode)&&typeof x.value==='string'&&x.value.length<=200,'Invalid filter');if(x.mode==='regex')new RegExp(x.value)}}},async([input],p)=>{
- const g=await graph(input),role=g.header.profile.roles.find(r=>r.id===p.role);check(role,'Unknown role');const fm=new Map(role.fields.map(f=>[f.id,f]));
+const extract=op('graph.extract',[G],T,p=>{exactKeys(p,['role','type','columns','where'],'extract');selection(p);check(Array.isArray(p.columns)&&p.columns.length<=64,'Invalid extraction fields');ids(p.columns.map(c=>c.out),0);for(const c of p.columns){exactKeys(c,['out','field','layer'],'column');identifier(c.field);check(['raw','normalized'].includes(c.layer),'Declare raw or normalized')};if(p.where!==undefined){check(Array.isArray(p.where)&&p.where.length<=8,'Invalid filter');for(const x of p.where){exactKeys(x,['field','mode','value'],'filter');identifier(x.field);check(['exact','regex'].includes(x.mode)&&typeof x.value==='string'&&x.value.length<=200,'Invalid filter');if(x.mode==='regex')new RegExp(x.value)}}},async([input],p,ctx)=>{
+ const g=await graph(input,ctx),role=g.header.profile.roles.find(r=>r.id===p.role);check(role,'Unknown role');const fm=new Map(role.fields.map(f=>[f.id,f]));
  const base=[field('objectId'),field('sourceId'),field('objectType'),field('label')];
  const cols=p.columns.map(c=>{const f=fm.get(c.field);check(f,'Unknown graph field '+c.field);return field(c.out,f.kind==='numeric'?'decimal':'text',f.unit)});
  ids([...base,...cols].map(f=>f.id),1,68);for(const x of p.where??[])check(fm.has(x.field),'Unknown filter field');
@@ -60,8 +63,8 @@ const pivot=op('graph.pivot',[T],T,p=>{exactKeys(p,['keys','category','categorie
 });
 async function snap(g,recipe){return (await openRelationshipSession(g.text,recipe)).candidateSnapshot()}
 const relColumns=[field('sourceObject'),field('targetObject'),field('relationKind'),field('classification')];
-const relation=op('graph.relation',[G],T,p=>{exactKeys(p,['recipe'],'relation');check(p.recipe&&typeof p.recipe==='object','Relationship recipe required')},async([input],p)=>{
- const g=await graph(input),s=await snap(g,p.recipe),by=new Map(g.objects.map(o=>[o.id,o])),src=new Set(),tgt=new Set(),out=[];
+const relation=op('graph.relation',[G],T,p=>{exactKeys(p,['recipe'],'relation');check(p.recipe&&typeof p.recipe==='object','Relationship recipe required')},async([input],p,ctx)=>{
+ const g=await graph(input,ctx),s=await snap(g,p.recipe),by=new Map(g.objects.map(o=>[o.id,o])),src=new Set(),tgt=new Set(),out=[];
  if(s.edges.length>MAX)throw Error('Relationship export row limit; narrow roles');
  const add=(a,b,c)=>{const x=a?by.get(a):null,y=b?by.get(b):null,w=refs([...(x?wFor(g,x):[]),...(y?wFor(g,y):[])]);out.push(row('r'+(out.length+1),{sourceObject:a?present(a,w):unknown('NO_SOURCE_IN_EVIDENCE',w),targetObject:b?present(b,w):unknown('NO_TARGET_IN_EVIDENCE',w),relationKind:present(s.recipe.kind,w),classification:present(c,w)},[c],[a,b].filter(Boolean)))};
  for(const e of s.edges){src.add(e.a);tgt.add(e.b);add(e.a,e.b,e.classification)}
@@ -69,8 +72,8 @@ const relation=op('graph.relation',[G],T,p=>{exactKeys(p,['recipe'],'relation');
  for(const b of s.targetIds)if(!tgt.has(b))add(null,b,!s.complete||invalidB.has(b)||uncertainB.has(b)?'TARGET_REVIEW':'TARGET_ONLY_EVIDENCE');
  check(out.length<=MAX,'Relation row limit');return result(table(relColumns,out,s.complete?[]:[{code:'CANDIDATE_SEARCH_INCOMPLETE'}],'CANDIDATE_PAIR_OR_UNASSOCIATED_OCCURRENCE'));
 });
-const traversal=op('graph.traverse',[G],T,p=>{exactKeys(p,['sourceRole','targetRole','sourceType','targetType','direction','depth','kinds','relationships'],'traverse');identifier(p.sourceRole);identifier(p.targetRole);check(['forward','reverse','both'].includes(p.direction)&&Number.isInteger(p.depth)&&p.depth>=1&&p.depth<=8,'Bounded direction/depth required');ids(p.kinds,1,8);check(Array.isArray(p.relationships)&&p.relationships.length<=6,'Relationship count limit')},async([input],p)=>{
- const g=await graph(input),nodes=new Map(g.objects.map(o=>[o.id,o])),starts=select(g,p.sourceRole,p.sourceType),targets=new Set(select(g,p.targetRole,p.targetType).map(o=>o.id)),adj=new Map(),diagnostics=[],out=[];let complete=true,budget=1000000;
+const traversal=op('graph.traverse',[G],T,p=>{exactKeys(p,['sourceRole','targetRole','sourceType','targetType','direction','depth','kinds','relationships'],'traverse');identifier(p.sourceRole);identifier(p.targetRole);check(['forward','reverse','both'].includes(p.direction)&&Number.isInteger(p.depth)&&p.depth>=1&&p.depth<=8,'Bounded direction/depth required');ids(p.kinds,1,8);check(Array.isArray(p.relationships)&&p.relationships.length<=6,'Relationship count limit')},async([input],p,ctx)=>{
+ const g=await graph(input,ctx),nodes=new Map(g.objects.map(o=>[o.id,o])),starts=select(g,p.sourceRole,p.sourceType),targets=new Set(select(g,p.targetRole,p.targetType).map(o=>o.id)),adj=new Map(),diagnostics=[],out=[];let complete=true,budget=1000000;
  const add=(a,b,kind,authority)=>{if(!p.kinds.includes(kind))return;const link=(x,y)=>{if(!adj.has(x))adj.set(x,[]);adj.get(x).push({to:y,kind,authority})};if(p.direction!=='reverse')link(a,b);if(p.direction!=='forward')link(b,a)};
  for(const e of g.edges)add(e.from,e.to,e.kind,e.authority);
  for(const recipe of p.relationships){const s=await snap(g,recipe);if(!s.complete||s.sourceStatus.some(([,status])=>['INCOMPLETE_JOIN_EVIDENCE','INVALID_JOIN_KEY','CANDIDATE_DENSITY_REVIEW'].includes(status))||s.invalidTargets.length)complete=false;for(const e of s.edges)add(e.a,e.b,e.kind,e.authority)}
@@ -103,8 +106,8 @@ const report=op('graph.report',[T],'evidence.report',p=>{exactKeys(p,['columns',
 });
 const navisCols=['viewGuid','viewName','tagId','commentId','supportHint','rawNote','SupportISONOTE','confidence','basis','x','y','z'];
 const navisLabels=['Navis View GUID','Navis View Name','Navis Tag ID','Navis Comment ID','Support Text Hint','Raw Comment','Support ISONOTE','confidence','Basis','X','Y','Z'];
-const navisExtract=op('navis.extract',[G],T,p=>{exactKeys(p,['role'],'Navis role');identifier(p.role)},async([input],p)=>{
- const g=await graph(input),r=g.header.profile.roles.find(r=>r.id===p.role);check(r?.adapter==='navis-tags','Choose a declared Navis Annotation role');
+const navisExtract=op('navis.extract',[G],T,p=>{exactKeys(p,['role'],'Navis role');identifier(p.role)},async([input],p,ctx)=>{
+ const g=await graph(input,ctx),r=g.header.profile.roles.find(r=>r.id===p.role);check(r?.adapter==='navis-tags','Choose a declared Navis Annotation role');
  const cols=navisCols.map(k=>{const f=r.fields.find(f=>f.id===k);return field(k,f?.kind==='numeric'?'decimal':'text',f?.unit)});
  const out=[];for(const o of select(g,p.role,'Annotation')){const w=wFor(g,o),cells={},raw=o.fields.rawNote,ready=raw?.state==='PRESENT'&&o.fields.noteStatus?.raw==='COMMENT_RESOLVED';
   for(const k of ['viewGuid','viewName','tagId','commentId','supportHint','rawNote','x','y','z']){const v=o.fields[k];cells[k]=v?.state==='PRESENT'?present(v.raw,wFor(g,o,k)):k==='rawNote'&&o.raw.commentBody!==null?present(o.raw.commentBody,wFor(g,o,k)):unknown(v?.state??'UNAVAILABLE',wFor(g,o,k))}
@@ -136,8 +139,8 @@ export async function navisReviewedReport(graphText,session,config){
 }
 const supportSteelCols=['supportFamilyId','supportMemberId','steelMemberId','scope','relationKind','relationshipStatus','evidenceClass','contactEvidenceStatus','distanceMm','basis','path','alternate','sourceObject','targetObject'];
 const supportSteelLabels=['Support Family','Exact Support Member','Exact Steel/Member','Source Branch Scope','Relationship Kind','Relationship Status','Evidence Class','Contact Evidence Status','Distance mm (bounds)','Basis','Witnessed Path','Alternatives','Source Object','Target Object'];
-const supportSteel=op('steel.relationships',[G],T,p=>{exactKeys(p,['toleranceMm','normalizeIds'],'Support Steel parameters');check(typedDecimal(p.toleranceMm)&&Number(p.toleranceMm)>=0&&typeof p.normalizeIds==='boolean','Explicit nonnegative tolerance and normalization')},async([input],p)=>{
- const g=await graph(input),analysis=analyzeSupportSteel(g,p),by=new Map(g.objects.map(o=>[o.id,o])),get=(o,k)=>o?.fields[k]?.state==='PRESENT'?o.fields[k].raw:null;
+const supportSteel=op('steel.relationships',[G],T,p=>{exactKeys(p,['toleranceMm','normalizeIds'],'Support Steel parameters');check(typedDecimal(p.toleranceMm)&&Number(p.toleranceMm)>=0&&typeof p.normalizeIds==='boolean','Explicit nonnegative tolerance and normalization')},async([input],p,ctx)=>{
+ const g=await graph(input,ctx),analysis=analyzeSupportSteel(g,p),by=new Map(g.objects.map(o=>[o.id,o])),get=(o,k)=>o?.fields[k]?.state==='PRESENT'?o.fields[k].raw:null;
  const f=supportSteelCols.map(k=>k==='distanceMm'?field(k,'decimal','mm'):field(k));
  const rows=analysis.rows.map((r,i)=>{const a=by.get(r.source),b=by.get(r.target),w=refs(r.path.flatMap(n=>by.has(n.id)?wFor(g,by.get(n.id)):[])),cell=(v,reason='NOT_EVALUATED')=>v===null||v===undefined?unknown(reason,w):present(v,w);
   return row('s'+(i+1),{supportFamilyId:cell(get(a,'familyRoot')),supportMemberId:cell(get(a,'identity')),steelMemberId:cell(b?get(b,'identity'):get(a,'structureRef')??get(a,'steelRef')),scope:cell(get(a,'scope')),relationKind:cell(r.kind),relationshipStatus:cell(r.status),evidenceClass:cell(r.kind==='LEGACY_OBSERVATION'?'IMPORTED_REPORT_ONLY':r.kind==='EXPLICIT_REFERENCE'?'DECLARED_REFERENCE_EVIDENCE':'CANDIDATE_EVIDENCE_ONLY'),contactEvidenceStatus:cell('PHYSICAL_CONTACT_NOT_EVALUATED'),distanceMm:cell(r.distanceMm===null?null:String(r.distanceMm)),basis:cell(r.basis),path:cell(stableJson(r.path)),alternate:cell(stableJson(r.alternates)),sourceObject:cell(r.source),targetObject:cell(r.target)},[r.status],r.path.map(x=>x.id));
@@ -149,8 +152,8 @@ const familyDetailCols=['grain','familyRoot','exactMember','scope','source','obj
 const familyDetailLabels=['Record Grain','Family Root','Exact Member / Observation','Exact Branch Scope','Source','Object Type','Audit Status','Register Status','Distinct Structural Candidates','Scoped Observation Count','Evidence / Exceptions','Witnessed Path','Raw Clash Observation','Object ID'];
 const familySummaryCols=['grain','familyRoot','scope','source','memberOccurrences','distinctExactMembers','duplicateRows','reviewRows','structuralCandidateOccurrences','linkedObservationOccurrences','familyScopes','registerOccurrences','observationOccurrences','notes'];
 const familySummaryLabels=['Summary Grain','Family Root','Exact Branch Scope','Source','Member Occurrences','Distinct Exact Members','Duplicate Rows','Review Rows','Members With Structural Candidates','Distinct Scoped Observation Links','Family Scopes (root metadata)','Register Occurrences','Observation Occurrences','Evidence / Exceptions'];
-const familyAudit=op('family.audit',[G],'family.audit',p=>{exactKeys(p,['toleranceMm','normalizeIds','register'],'family audit');check(typedDecimal(p.toleranceMm)&&Number(p.toleranceMm)>=0&&typeof p.normalizeIds==='boolean','Declare tolerance and normalization');if(p.register!==null&&p.register!==undefined){exactKeys(p.register,['role','identityField','scopeField'],'register mapping');identifier(p.register.role);identifier(p.register.identityField);if(p.register.scopeField)identifier(p.register.scopeField)}},async([input],p)=>{
- const g=await graph(input),audit=auditFamilies(g,p);return {status:'REVIEW',data:{...audit,witnesses:Object.fromEntries(g.objects.filter(o=>o.raw).map(o=>[o.id,wFor(g,o)[0]]))},diagnostics:audit.diagnostics};
+const familyAudit=op('family.audit',[G],'family.audit',p=>{exactKeys(p,['toleranceMm','normalizeIds','register'],'family audit');check(typedDecimal(p.toleranceMm)&&Number(p.toleranceMm)>=0&&typeof p.normalizeIds==='boolean','Declare tolerance and normalization');if(p.register!==null&&p.register!==undefined){exactKeys(p.register,['role','identityField','scopeField'],'register mapping');identifier(p.register.role);identifier(p.register.identityField);if(p.register.scopeField)identifier(p.register.scopeField)}},async([input],p,ctx)=>{
+ const g=await graph(input,ctx),audit=auditFamilies(g,p);return {status:'REVIEW',data:{...audit,witnesses:Object.fromEntries(g.objects.filter(o=>o.raw).map(o=>[o.id,wFor(g,o)[0]]))},diagnostics:audit.diagnostics};
 });
 const familyDetails=op('family.details',['family.audit'],T,p=>exactKeys(p,[],'family detail'),async([a])=>{
  check(a.schema==='CIIWorkSpace.PSFamilyAudit/1'&&a.authority===AUTHORITY,'Invalid family audit result');
@@ -173,5 +176,8 @@ export function extractTemplate(graphRole,columns,{auditRequired=[],uniqueKeys=[
 }
 export async function runGraphReport(text,template,opts={}){
  const g=await readEvidenceGraph(text),checked=validateTemplate(template,graphRegistry);check(checked.inputs.length===1&&checked.inputs[0].id==='graph'&&checked.inputs[0].kind===G,'One source-backed graph input required');
- const artifact=await makeArtifact(G,{text:g.text,sha:g.sha});return executeWorkflow(checked,{graph:artifact},graphRegistry,opts);
+ const artifact=await makeArtifact(G,{text:g.text,sha:g.sha});
+ // Scope reuse to this execution; no shared cache or caller-provided trust token.
+ const registry=new Map(graphRegistry);for(const [id,op] of graphRegistry)if(op.inputs.includes(G))registry.set(id,Object.freeze({...op,run:(inputs,params,ctx)=>op.run(inputs,params,{...ctx,[verifiedReportGraph]:g})}));
+ return executeWorkflow(checked,{graph:artifact},registry,opts);
 }

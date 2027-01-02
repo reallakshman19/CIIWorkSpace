@@ -40,3 +40,16 @@ test('large compact source admits previously held size while retaining every raw
  await assert.rejects(()=>build(text),/Graph source size limit/);const inspected=await inspectGraphInput(encode.encode(text),'xml',undefined,'auto',COMPACT_STORAGE);assert.equal(inspected.rowCount,1);
  const g=await build(text,COMPACT_STORAGE);assert.equal(logicalObjects(g).length,1);assert.equal(g.rawIndexes[0].count,inspected.rawElementCount);assert.equal((await readEvidenceGraph(g.text)).sha,g.sha);
 });
+test('compact path prefix never revives below foreign or lookalike ancestors and exact raw index preserves expanded-name identities',async()=>{
+ const foreign='<f:batchtest xmlns:f="urn:other"><clashtests><clashtest><clashresults>'+row('foreign-ancestor')+'</clashresults></clashtest></clashtests></f:batchtest>';
+ const wrong='<wrapper><batchtest><clashtests><clashtest><clashresults>'+row('wrapped-ancestor')+'</clashresults></clashtest></clashtests></batchtest></wrapper>';
+ const text=xml([row('proper')]).replace('</exchange>',foreign+wrong+'<same xmlns="urn:other"><same xmlns="urn:clash"/><f:same xmlns:f="urn:other"/></same></exchange>');
+ const g=await build(text,COMPACT_STORAGE),full=await build(text);
+ assert.deepEqual(logicalObjects(g),logicalObjects(full));assert.equal(logicalObjects(g).length,1);
+ const idx=g.rawIndexes[0],view=decodeCompactIndex(idx),expected=[];
+ const walk=(n,parent=null,path=[])=>{const ordinal=expected.length,next=[...path,[n.uri,n.name]];expected.push({ordinal,parent,name:[n.uri,n.name],path:next,start:n.start,end:n.end});for(const c of n.children)walk(c,ordinal,next)};
+ walk(parseStrictXml(text));assert.equal(idx.count,expected.length);
+ for(let i=0;i<idx.count;i++)assert.deepEqual(rawOccurrence(idx,view,i),expected[i]);
+ // A root child in the canonical namespace is prohibited even if empty.
+ await assert.rejects(()=>build(text.replace('</exchange>','<viewpoints/></exchange>'),COMPACT_STORAGE),/unambiguous/);
+});
