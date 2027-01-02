@@ -8,7 +8,7 @@ jobs:
   browser:
     runs-on: ubuntu-latest
     env:
-      PLAYWRIGHT_BROWSERS_PATH: '${{ runner.temp }}/r2-browser'
+      PLAYWRIGHT_BROWSERS_PATH: /tmp/r2-browser
     steps:
       - uses: actions/setup-node@v4
         with:
