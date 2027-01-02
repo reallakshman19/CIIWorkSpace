@@ -4,6 +4,7 @@ import {AUTHORITY,exactKeys,identifier,immutable,jsonCopy,stableJson,hashBytes} 
 import {parseDelimited,encodeSource,decodeSource} from '../workflow-templates/table-source.mjs';
 import {typedDecimal,REPORT_UNITS,dimension} from '../workflow-templates/typed-report.mjs';
 import {workbookTable} from './xlsx.mjs';
+import {declaredTableLayout,chooseTableRows,tableLayoutPreview,unresolvedLayoutPreview} from './table-layout.mjs';
 import {jsonFields} from '../uxml-review/json-fields.mjs';
 import {navisFields,navisOccurrences} from './navis.mjs';
 import {clashFields,clashOccurrences,finalizeClashRows} from './clash.mjs';
@@ -18,7 +19,7 @@ const xmlJson=v=>xmlAttribute(stableJson(v).replace(/[\ufffe\uffff]/g,c=>'\\u'+c
 const item=v=>'<Item data="'+xmlJson(v)+'"/>';
 const graphItem=v=>'<Item>'+stableJson(v).replace(/[\ufffe\uffff]/g,c=>'\\u'+c.charCodeAt(0).toString(16)).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')+'</Item>';
 const idOf=(...parts)=>stableJson(parts); // unambiguous scope and occurrence tuple
-export async function graphSource(bytes,{id,name,format,sheet,delimiter='auto',storage}){
+export async function graphSource(bytes,{id,name,format,sheet,delimiter='auto',storage,tableLayout}){
  identifier(id);if(!str(name)||!['table','xml','xlsx','json'].includes(format))throw Error('Invalid graph source');
  if(typeof bytes==='string')bytes=enc.encode(bytes);
  if(storage!==undefined&&(format!=='xml'||storage!==COMPACT_STORAGE))throw Error('Invalid compact source storage');
@@ -26,17 +27,27 @@ export async function graphSource(bytes,{id,name,format,sheet,delimiter='auto',s
  if(format==='xlsx'&&!str(sheet))throw Error('Specify exact worksheet name');
  if(format!=='xlsx'&&sheet!==undefined)throw Error('Worksheet applies to XLSX only');
  if(format!=='table'&&delimiter!=='auto')throw Error('Delimiter applies to tables only');
+ if(tableLayout!==undefined&&!['table','xlsx'].includes(format))throw Error('Table layout applies only to delimited tables and worksheets');
+ const layout=declaredTableLayout(tableLayout);
  if(format==='table'&&!['auto',',','\t',';','tsv-literal'].includes(delimiter))throw Error('Unsupported table parsing declaration');
- return immutable({id,name,format,...(sheet===undefined?{}:{sheet}),delimiter,...(storage?{storage}:{}),sha:await hashBytes(bytes),bytesBase64:encodeSource(bytes)});
+ return immutable({id,name,format,...(sheet===undefined?{}:{sheet}),delimiter,...(storage?{storage}:{}),...(layout?{tableLayout:layout}:{}),sha:await hashBytes(bytes),bytesBase64:encodeSource(bytes)});
 }
-export async function inspectGraphInput(bytes,format,sheet,delimiter='auto',storage){
+export async function inspectGraphInput(bytes,format,sheet,delimiter='auto',storage,tableLayout,{previewOnLayoutError=false}={}){
  if(typeof bytes==='string')bytes=enc.encode(bytes);
  if(storage!==undefined&&(format!=='xml'||storage!==COMPACT_STORAGE))throw Error('Invalid compact source storage');
  if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>(storage===COMPACT_STORAGE?COMPACT_XML_BYTES:16*1024*1024))throw Error('Graph source size limit');
+ if(tableLayout!==undefined&&!['table','xlsx'].includes(format))throw Error('Table layout applies only to delimited tables and worksheets');
+ const layout=declaredTableLayout(tableLayout);
  if(storage===COMPACT_STORAGE){const p=compactClashXml(dec.decode(bytes),{inspectOnly:true});return {root:p.root.name,namespace:p.root.uri,xmlUnits:p.root.attributes.units??null,xmlKind:'clash',rawElementCount:p.count,rowCount:p.rows.length,storage}}
- if(format==='xlsx')return workbookTable(bytes,sheet);
+ if(format==='xlsx')return workbookTable(bytes,sheet,layout,{previewOnLayoutError});
  if(format==='json'){const p=parseStagedJson(dec.decode(bytes));return {jsonRoot:p.bundle?'SupportSteelRelationshipBundle.v1':'Staged model JSON',bundle:p.bundle}}
- if(format==='table'){const p=parseDelimited(dec.decode(bytes),delimiter,{includeRecordLines:true});return {columns:p.rows[0],rows:p.rows.slice(1).map((cells,i)=>({ordinal:i+2,cells})),diagnostics:[],recordLines:p.recordLines}}
+ if(format==='table'){
+  const p=parseDelimited(dec.decode(bytes),delimiter,{includeRecordLines:true}),all=p.rows.map((cells,i)=>({ordinal:i+1,cells}));
+  try{const {header,body,selection}=chooseTableRows(all,layout,'table');
+   if(layout&&!header.cells.some(c=>c.trim()))throw Error('Declared header record is empty');
+   return {columns:header.cells,rows:body,diagnostics:[],recordLines:p.recordLines,layoutPreview:tableLayoutPreview(all,selection,p.recordLines)};
+  }catch(e){if(!previewOnLayoutError)throw e;return {layoutError:e.message,layoutPreview:unresolvedLayoutPreview(all,layout,p.recordLines)}}
+ }
  if(format==='xml'){const root=parseStrictXml(dec.decode(bytes));const kinds=root.children.filter(n=>n.uri===root.uri).map(n=>n.name.split(':').at(-1));return {root:root.name,namespace:root.uri,xmlUnits:root.attributes.units??null,xmlKind:root.name.split(':').at(-1)==='exchange'&&kinds.includes('viewpoints')&&!kinds.includes('batchtest')?'navis':root.name.split(':').at(-1)==='exchange'&&kinds.includes('batchtest')&&!kinds.includes('viewpoints')?'clash':'generic'}};
  throw Error('Unknown graph source format');
 }
@@ -108,9 +119,9 @@ function xmlValue(n,sel){
 export async function buildEvidenceGraph(inputSources,inputProfile){
  if(!Array.isArray(inputSources)||!inputSources.length||inputSources.length>8)throw Error('Graph source count limit');
  const sources=[],parsed=new Map(),rawIndexes=[];let total=0;
- for(const s of inputSources){exactKeys(s,['id','name','format','sheet','delimiter','sha','bytesBase64','storage'],'graph source');const bytes=decodeSource(s.bytesBase64,s.storage===COMPACT_STORAGE?COMPACT_XML_BYTES:16*1024*1024);if((total+=bytes.length)>64*1024*1024)throw Error('Combined source size limit');const verified=await graphSource(bytes,s);
+ for(const s of inputSources){exactKeys(s,['id','name','format','sheet','delimiter','sha','bytesBase64','storage','tableLayout'],'graph source');const bytes=decodeSource(s.bytesBase64,s.storage===COMPACT_STORAGE?COMPACT_XML_BYTES:16*1024*1024);if((total+=bytes.length)>64*1024*1024)throw Error('Combined source size limit');const verified=await graphSource(bytes,s);
   if(stableJson(verified)!==stableJson(s)||parsed.has(s.id))throw Error('Source digest or identity mismatch');
-  sources.push(verified);if(s.storage===COMPACT_STORAGE){const p=compactClashXml(dec.decode(bytes));rawIndexes.push({source:s.id,...await compactIndex(p)});parsed.set(s.id,p);}else parsed.set(s.id,s.format==='xml'?parseStrictXml(dec.decode(bytes)):s.format==='json'?parseStagedJson(dec.decode(bytes)):await inspectGraphInput(bytes,s.format,s.sheet,s.delimiter));
+  sources.push(verified);if(s.storage===COMPACT_STORAGE){const p=compactClashXml(dec.decode(bytes));rawIndexes.push({source:s.id,...await compactIndex(p)});parsed.set(s.id,p);}else parsed.set(s.id,s.format==='xml'?parseStrictXml(dec.decode(bytes)):s.format==='json'?parseStagedJson(dec.decode(bytes)):await inspectGraphInput(bytes,s.format,s.sheet,s.delimiter,s.storage,s.tableLayout));
  }
  // Runtime-only line provenance is reconstructed from verified source bytes using the selected dialect.
  // Do not alter the v1/v2 canonical witnesses, serialization, or artifact hashes.
@@ -169,6 +180,7 @@ export async function buildEvidenceGraph(inputSources,inputProfile){
    }
   }else{
    const {columns,rows}=raw,groups=new Set();
+   if(src.tableLayout)diagnostics.push({code:'DECLARED_TABLE_LAYOUT',source:src.id,role:role.id,coordinate:src.format==='xlsx'?'WORKSHEET_ROW':'LOGICAL_RECORD',...raw.layoutPreview.selection,...(src.format==='table'?{headerPhysicalLine:raw.recordLines[src.tableLayout.headerRow-1]?.[0],headerPhysicalEndLine:raw.recordLines[src.tableLayout.headerRow-1]?.[1]}:{sheet:src.sheet})});
    if(role.fields.some(f=>f.column>columns.length)||role.filter?.some(f=>f.column>columns.length))throw Error('Profile column not in source header');
    for(const f of role.fields)if(f.header!==undefined&&f.header!==columns[f.column-1])throw Error('Exact header changed for field '+f.id+'; review column binding');
    for(const d of raw.diagnostics)diagnostics.push({...d,source:src.id,role:role.id});

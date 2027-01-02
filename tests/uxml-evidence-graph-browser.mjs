@@ -1,3 +1,4 @@
+import {zip,encode} from '../vendor/converters/tabs/model-converters/history/archive.js';
 import {createRequire} from 'node:module';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -76,6 +77,28 @@ try{
  await g('build').click();await g('result').waitFor({state:'visible',timeout:120000});assert.match(await g('counts').innerText(),/indexed raw XML elements/);
  await g('rawHierarchy').locator('summary').click();await g('rawNodes').locator('button').nth(1).click();assert.match(await g('rawDetail').innerText(),/"truncated": true/);
  await large.locator('[data-action="storage"]').selectOption('');await page.waitForFunction(()=>document.querySelector('[data-gw="status"]')?.textContent.includes('Graph source size limit'));assert.equal(await g('save').isDisabled(),true);
+ // G13: explicit header and data start preserve source bytes, physical rows,
+ // metadata previews, and invalidate all prior outputs before application.
+ await g('sample').click();const layoutSrc=panel.locator('[data-source]').first();
+ const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main',rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships',pkg='http://schemas.openxmlformats.org/package/2006/relationships';
+ const cell=(r,v)=>`<c r="${r}" t="inlineStr"><is><t>${v}</t></is></c>`;
+ const b=await zip(new Map(Object.entries({'[Content_Types].xml':'<Types/>','xl/workbook.xml':`<workbook xmlns="${ns}" xmlns:r="${rel}"><sheets><sheet name="ASIM" r:id="rId1"/></sheets></workbook>`,'xl/_rels/workbook.xml.rels':`<Relationships xmlns="${pkg}"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,'xl/worksheets/sheet1.xml':`<worksheet xmlns="${ns}"><sheetData><row r="1">${cell('A1','1')}${cell('B1','2')}</row><row r="2">${cell('A2','Tag')}${cell('B2','Note')}</row><row r="3">${cell('A3','Metadata')}</row><row r="4">${cell('A4','001')}${cell('B4','REST')}</row><row r="7">${cell('A7','002')}${cell('B7','GUIDE')}</row></sheetData></worksheet>`}).map(([k,v])=>[k,encode(v)])));
+ await layoutSrc.locator('[data-action="file"]').setInputFiles({name:'layout.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(b)});
+ await layoutSrc.locator('[data-action="sheet"]').selectOption('ASIM');await page.waitForFunction(()=>document.querySelector('[data-gw="status"]')?.textContent.includes('4 records'));
+ await g('build').click();await g('result').waitFor({state:'visible'});
+ await layoutSrc.locator('[data-action="headerRow"]').fill('2');assert.equal(await g('save').isDisabled(),true);
+ await g('build').click();assert.match(await g('status').innerText(),/Apply pending table layout/);
+ await layoutSrc.locator('[data-action="applyLayout"]').click();assert.match(await g('status').innerText(),/later data-start/);
+ await layoutSrc.locator('[data-action="dataStartRow"]').fill('4');await layoutSrc.locator('[data-action="applyLayout"]').click();await page.waitForFunction(()=>document.querySelector('[data-gw="status"]')?.textContent.includes('2 records'));
+ assert.match(await layoutSrc.innerText(),/2 excluded metadata records/);assert.match(await layoutSrc.innerText(),/HEADER/);await g('build').click();await g('result').waitFor({state:'visible'});
+ const layoutDl=page.waitForEvent('download');await g('save').click();const layoutText=await fs.readFile(await(await layoutDl).path(),'utf8'),layoutGraph=await readEvidenceGraph(layoutText);assert.deepEqual(layoutGraph.sources[0].tableLayout,{headerRow:2,dataStartRow:4});assert.deepEqual(layoutGraph.objects.filter(o=>o.raw?.cells).map(o=>[o.witness.record,o.raw.cells]),[[4,['001','REST']],[7,['002','GUIDE']]]);
+ await g('search').fill('7');await g('nodes').locator('button').last().click();assert.equal(JSON.parse(await g('detail').innerText()).sourceLocation.worksheetRow,7);
+ await g('reopen').setInputFiles({name:'layout.uxml',mimeType:'application/xml',buffer:Buffer.from(layoutText)});await page.waitForFunction(()=>document.querySelector('[data-gw="status"]')?.textContent.includes('Reproduced exact evidence'));
+ // Delimited physical spans use logical-record declaration, not visual lines.
+ await g('add').click();const dlSrc=panel.locator('[data-source]').last();
+ await dlSrc.locator('[data-action="file"]').setInputFiles({name:'layout.csv',mimeType:'text/csv',buffer:Buffer.from('Metadata,"first\nsecond"\nTag,Note\nUnits,text\n001,"one\ntwo"\n002,last')});
+ await page.waitForFunction(()=>document.querySelector('[data-gw="status"]')?.textContent.includes('4 records'));await dlSrc.locator('[data-action="headerRow"]').fill('2');await dlSrc.locator('[data-action="dataStartRow"]').fill('4');await dlSrc.locator('[data-action="applyLayout"]').click();await page.waitForFunction(()=>document.querySelector('[data-gw="status"]')?.textContent.includes('2 records'));
+ await g('build').click();await g('result').waitFor({state:'visible'});await g('search').fill('5');await g('nodes').locator('button').last().click();const located=JSON.parse(await g('detail').innerText()).sourceLocation;assert.equal(located.record,5);assert.equal(located.physicalLine,7);assert.equal(located.headerRow,2);
  assert.deepEqual(errors,[]);
- console.log(JSON.stringify({status:'PASS',checks:['single file sample','3 declared XYZ','artifact exact round trip','stale output invalidation','same-source multiple roles','multi-source XML and CSV','tab state retention','explicit literal TSV recovery without reupload; proof invalidated on dialect change','compact source storage, raw-index inspection, exact reopen and 17 MiB input admission; prior outputs invalidated on storage change','multiline CSV logical record 3 resolves physical line 4','no page errors']}));
+ console.log(JSON.stringify({status:'PASS',checks:['single file sample','3 declared XYZ','artifact exact round trip','stale output invalidation','same-source multiple roles','multi-source XML and CSV','tab state retention','explicit literal TSV recovery without reupload; proof invalidated on dialect change','compact source storage, raw-index inspection, exact reopen and 17 MiB input admission; prior outputs invalidated on storage change','multiline CSV logical record 3 resolves physical line 4','explicit worksheet and logical-record layout, metadata preview, pending/invalid input blocks stale outputs, physical rows preserved and exact reopen','no page errors']}));
 }finally{if(browser)await browser.close();server.kill()}
