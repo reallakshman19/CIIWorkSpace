@@ -36,7 +36,7 @@ export async function inspectGraphInput(bytes,format,sheet,delimiter='auto',stor
  if(storage===COMPACT_STORAGE){const p=compactClashXml(dec.decode(bytes),{inspectOnly:true});return {root:p.root.name,namespace:p.root.uri,xmlUnits:p.root.attributes.units??null,xmlKind:'clash',rawElementCount:p.count,rowCount:p.rows.length,storage}}
  if(format==='xlsx')return workbookTable(bytes,sheet);
  if(format==='json'){const p=parseStagedJson(dec.decode(bytes));return {jsonRoot:p.bundle?'SupportSteelRelationshipBundle.v1':'Staged model JSON',bundle:p.bundle}}
- if(format==='table'){const p=parseDelimited(dec.decode(bytes),delimiter);return {columns:p.rows[0],rows:p.rows.slice(1).map((cells,i)=>({ordinal:i+2,cells})),diagnostics:[]}}
+ if(format==='table'){const p=parseDelimited(dec.decode(bytes),delimiter,{includeRecordLines:true});return {columns:p.rows[0],rows:p.rows.slice(1).map((cells,i)=>({ordinal:i+2,cells})),diagnostics:[],recordLines:p.recordLines}}
  if(format==='xml'){const root=parseStrictXml(dec.decode(bytes));const kinds=root.children.filter(n=>n.uri===root.uri).map(n=>n.name.split(':').at(-1));return {root:root.name,namespace:root.uri,xmlUnits:root.attributes.units??null,xmlKind:root.name.split(':').at(-1)==='exchange'&&kinds.includes('viewpoints')&&!kinds.includes('batchtest')?'navis':root.name.split(':').at(-1)==='exchange'&&kinds.includes('batchtest')&&!kinds.includes('viewpoints')?'clash':'generic'}};
  throw Error('Unknown graph source format');
 }
@@ -112,6 +112,9 @@ export async function buildEvidenceGraph(inputSources,inputProfile){
   if(stableJson(verified)!==stableJson(s)||parsed.has(s.id))throw Error('Source digest or identity mismatch');
   sources.push(verified);if(s.storage===COMPACT_STORAGE){const p=compactClashXml(dec.decode(bytes));rawIndexes.push({source:s.id,...await compactIndex(p)});parsed.set(s.id,p);}else parsed.set(s.id,s.format==='xml'?parseStrictXml(dec.decode(bytes)):s.format==='json'?parseStagedJson(dec.decode(bytes)):await inspectGraphInput(bytes,s.format,s.sheet,s.delimiter));
  }
+ // Runtime-only line provenance is reconstructed from verified source bytes using the selected dialect.
+ // Do not alter the v1/v2 canonical witnesses, serialization, or artifact hashes.
+ const tableRecordLines=sources.filter(s=>s.format==='table').map(s=>({source:s.id,sha:s.sha,recordLines:parsed.get(s.id).recordLines}));
  const profile=checkedProfile(inputProfile,sources),objects=[],edges=[],diagnostics=[];
  const add=(o)=>{if(objects.length>=objectLimit)throw Error('Evidence graph object limit');objects.push({...o,authority:AUTHORITY});if(o.parentId!==null)edges.push({kind:'CONTAINS',from:o.parentId,to:o.id,authority:'SOURCE_HIERARCHY',witnessObject:o.id})};
  for(const role of profile.roles){
@@ -193,7 +196,14 @@ export async function buildEvidenceGraph(inputSources,inputProfile){
  const header={schema,authority:AUTHORITY,analysisRelease:'BLOCKED',profile,profileSha:await hashBytes(stableJson(profile)),sourceCount:sources.length,objectCount:objects.length,edgeCount:edges.length,...(rawIndexes.length?{rawIndexes:rawIndexes.map(({source,count,sha,nameSha,offsets,stride})=>({source,count,sha,nameSha,offsets,stride}))}:{})};
  const text='<?xml version="1.0" encoding="UTF-8"?>\n<UXML schemaVersion="'+schema+'" profile="UXML-EVIDENCE-GRAPH">\n<Header data="'+xmlJson(header)+'"/>\n<GraphSources>'+sources.map(item).join('')+'</GraphSources>\n<GraphObjects>\n'+objects.map(graphItem).join('\n')+'\n</GraphObjects>\n<GraphRelations>\n'+edges.map(graphItem).join('\n')+'\n</GraphRelations>\n<GraphDiagnostics>\n'+diagnostics.map(graphItem).join('\n')+'\n</GraphDiagnostics>\n</UXML>\n';
  if(enc.encode(text).length>MAX)throw Error('Evidence UXML size limit');
- return immutable({schema,authority:AUTHORITY,header,sources,objects,edges,diagnostics,text,sha:await hashBytes(text),...(rawIndexes.length?{rawIndexes}:{})});
+ return immutable({schema,authority:AUTHORITY,header,sources,objects,edges,diagnostics,text,sha:await hashBytes(text),...(rawIndexes.length?{rawIndexes}:{}),...(tableRecordLines.length?{tableRecordLines}:{})});
+}
+// A physical line span belongs to its verified source and logical record. XLSX uses worksheet row witnesses instead.
+export function physicalRecordLocation(graph,witness){
+ if(!Number.isSafeInteger(witness?.record)||witness.record<1)return null;
+ const source=graph.tableRecordLines?.find(s=>s.source===witness.source&&s.sha===witness.sha);
+ const span=source?.recordLines[witness.record-1];
+ return span?{record:witness.record,physicalLine:span[0],physicalEndLine:span[1],source:witness.source,sha:witness.sha}:null;
 }
 export async function readEvidenceGraph(text){
  if(typeof text!=='string'||enc.encode(text).length>MAX)throw Error('Evidence UXML size limit');
