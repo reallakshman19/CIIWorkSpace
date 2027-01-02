@@ -82,6 +82,17 @@ let browser;try{
  await pane('review').click();const changedDraft=JSON.parse(await dl(q('source')));assert.match(changedDraft.tables.weightRows,/bendRadius/);
  await pane('sketch').click();await q('sketch-undo').click();await page.waitForFunction(()=>document.querySelector('[data-xb-status]').textContent.includes('Build complete'));
  assert.equal(JSON.parse(await dl(q('source'))).tables.weightRows,headerOnly.tables.weightRows);
+ // The exact padded-ID falsifier: both adjacent edges must be checked before Apply.
+ const insertDraft={...headerOnly,tables:{branchRows:'BranchName\tNodeNumber\tBoreMm\tWallThickness\tOutsideDiameter\n/B1\t100\t100\t6\t114.3',coordinateRows:'BranchName\tNodeNumber\tX\tY\tZ\n/B1\t100\t0\t0\t0\n/B1\t110\t500\t0\t0\n/B1\t120\t1000\t0\t0',weightRows:'',restraintRows:'',dtxrRows:''}};
+ await q('load-draft').setInputFiles({name:'insertion.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(insertDraft))});
+ await page.waitForFunction(()=>document.querySelector('[data-xb-status]').textContent.includes('Draft restored'));
+ await q('build').click();await page.waitForFunction(()=>document.querySelector('[data-xb-count]').textContent.includes('3 unique nodes'));await pane('sketch').click();
+ await q('nodes').locator('[data-xb-node="100"]').click();await q('sketch-operation').selectOption('insert');
+ await q('sketch-new').fill(' 8 ');await xb.locator('[data-xb-sketch-field="y"]').fill('0');await xb.locator('[data-xb-sketch-field="z"]').fill('0');
+ for(const x of ['0','500']){await xb.locator('[data-xb-sketch-field="x"]').fill(x);await q('sketch-propose').click();assert.match(await q('status').innerText(),/zero-length/);assert.equal(await q('sketch-apply').count(),0);}
+ await xb.locator('[data-xb-sketch-field="x"]').fill('250');await q('sketch-propose').click();await q('sketch-apply').waitFor();
+ const insertion=JSON.parse(await q('sketch-preview').locator('pre').innerText());assert.deepEqual(insertion.route,[{from:'100',to:'8',lengthMm:250},{from:'8',to:'110',lengthMm:250}]);
+ await q('sketch-cancel').click();assert.deepEqual(JSON.parse(await dl(q('source'))).tables,insertDraft.tables);
  await q('fitting').click();await q('build').click();await page.waitForFunction(()=>document.querySelector('[data-xb-count]')?.textContent.includes('24 unique nodes'));await pane('review').click();assert.equal(await q('uxml').isDisabled(),true);assert.equal(await xb.locator('[data-xb-dl="inputxml"]').isDisabled(),true);assert.equal(await dl(xb.locator('[data-xb-dl="xml"]')),buildXmlBuilder(FITTING_REVIEW_SAMPLE).xmlText);
  assert.match(await q('results').innerText(),/PSI\/UXML: HOLD/);await xb.locator('[data-issue-ref="530"]').first().click();await pane('canvas').click();await page.waitForFunction(()=>document.querySelector('[data-xb-inspector]').textContent.includes('530'));
  await q('load-draft').setInputFiles(path);await page.waitForFunction(()=>document.querySelector('[data-xb-status]').textContent.includes('Draft restored'));assert.equal(await xb.locator('[data-xb-dl="xml"]').isDisabled(),true);

@@ -46,3 +46,17 @@ test('header-only source retains explicit optional columns and exact undo',()=>{
  assert.equal(stationSourceRows(p.after,branch,'110').find(g=>g.table==='weightRows').rows[0].bendRadius,'150');
  assert.equal(p.before.weightRows,header);
 });
+
+test('canonical insertion identity guards both adjacent edges and previews their exact lengths',()=>{
+ const tables={...SAMPLE,coordinateRows:'BranchName\tNodeNumber\tX\tY\tZ\n'+[100,110,120].map((n,i)=>[branch,n,200000+i*500,-1098000,101000].join('\t')).join('\n'),weightRows:'',restraintRows:'',dtxrRows:''};
+ const insert=(newNode,x)=>previewSequentialEdit(tables,{branch,node:'100',table:'coordinateRows',action:'insert',newNode,values:{x:String(x),y:'-1098000',z:'101000'}});
+ for(const id of ['8',' 8 ','\t8\t']){
+  assert.throws(()=>insert(id,200000),/zero-length/);
+  assert.throws(()=>insert(id,200500),/zero-length/);
+  const p=insert(id,200250);
+  assert.equal(p.command.newNode,'8');
+  assert.deepEqual(p.changes.route,[{from:'100',to:'8',lengthMm:250},{from:'8',to:'110',lengthMm:250}]);
+  assert.equal(p.after.coordinateRows,insert('8',200250).after.coordinateRows);
+  assert.equal(p.before.coordinateRows,tables.coordinateRows);
+ }
+});

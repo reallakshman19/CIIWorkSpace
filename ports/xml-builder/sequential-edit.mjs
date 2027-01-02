@@ -28,6 +28,8 @@ export function stationSourceRows(tables,branch,node){
 }
 export function previewSequentialEdit(tables,command){
  const {branch,node,table,action='update',occurrence=0}=command;
+ // Canonical identity is shared by insertion, the adjacent-edge guard, preview and receipt.
+ const newNode=action==='insert'?trim(command.newNode):undefined;
  if(!Object.hasOwn(TABLES,table)||!['update','add','remove','insert'].includes(action))throw Error('Unsupported sketch command');
  const coordinates=parse(tables.coordinateRows,'coordinateRows');
  const matches=coordinates.filter(r=>station(r,branch,node));
@@ -38,7 +40,7 @@ export function previewSequentialEdit(tables,command){
  if(Object.keys(values).some(f=>!fields.includes(f)||f==='nodeNumber'||f==='branchName'))throw Error('Only declared source fields can be changed');
  if(action==='insert'){
   if(table!=='coordinateRows')throw Error('Insert must be a coordinate station');
-  const id=trim(command.newNode);
+  const id=newNode;
   if(!/^[1-9]\d*$/.test(id)||!Number.isSafeInteger(Number(id))||coordinates.some(r=>String(Number(r.nodeNumber))===id))throw Error('Enter a new globally unique positive integer station ID');
   const route=coordinates.filter(r=>trim(r.branchName)===branch),at=route.findIndex(r=>station(r,branch,node));
   if(at<route.length-1){
@@ -71,8 +73,8 @@ export function previewSequentialEdit(tables,command){
  const route=model.branches.find(b=>b.branchName===branch)?.nodes||[];
  const p=n=>n.sourcePosition.map(Number);
  const edges=route.slice(1).map((n,i)=>({from:route[i].nodeNumber,to:n.nodeNumber,lengthMm:Math.hypot(...p(n).map((v,j)=>v-p(route[i])[j]))}));
- if(table==='coordinateRows'&&edges.some(e=>e.lengthMm===0&&[node,command.newNode].some(id=>id===e.from||id===e.to)))throw Error('Edit creates a zero-length or unrepresentable separation at current geometry precision');
- return {command:structuredClone(command),before,after,changes:{old:indices.map(i=>clean(rows[i])),new:next.filter(r=>station(r,branch,action==='insert'?trim(command.newNode):node)),route:edges.filter(e=>[node,command.newNode].some(id=>id===e.from||id===e.to))},authority:'DRAFT_ONLY'};
+ if(table==='coordinateRows'&&edges.some(e=>e.lengthMm===0&&[node,newNode].some(id=>id===e.from||id===e.to)))throw Error('Edit creates a zero-length or unrepresentable separation at current geometry precision');
+ return {command:structuredClone(action==='insert'?{...command,newNode}:command),before,after,changes:{old:indices.map(i=>clean(rows[i])),new:next.filter(r=>station(r,branch,action==='insert'?newNode:node)),route:edges.filter(e=>[node,newNode].some(id=>id===e.from||id===e.to))},authority:'DRAFT_ONLY'};
 }
 export function sequentialEditIsCurrent(tables,preview){return !!preview&&Object.keys(TABLES).every(k=>tables[k]===preview.before[k]);}
 export function sequentialUndoIsCurrent(tables,preview){return !!preview&&Object.keys(TABLES).every(k=>tables[k]===preview.after[k]);}
