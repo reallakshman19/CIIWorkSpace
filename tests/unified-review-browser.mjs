@@ -14,7 +14,8 @@ try{
  browser=await chromium.launch({headless:true,args:['--no-sandbox']});const page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true});
  const errors=[],external=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(!r.url().startsWith(url)&&!r.url().startsWith('blob:')&&!r.url().startsWith('data:'))external.push(r.url())});
  await page.goto(url);
- assert.deepEqual(await page.locator('#nav button').evaluateAll(bs=>bs.map(b=>b.dataset.tab)),['prepare','compare','uxml-compare','uxml-transfer','names','xml-builder','pipeline','converters','transfer','info']);
+ assert.deepEqual(await page.locator('#nav button').evaluateAll(bs=>bs.map(b=>b.dataset.tab)),['prepare','compare','uxml-compare','uxml-transfer','uxml-workflows','names','xml-builder','pipeline','converters','transfer','info']);
+ await page.locator('#nav [data-tab="uxml-workflows"]').click();await page.locator('.native-port[data-port="uxml-workflows"] [data-gw="add"]').waitFor();await page.locator('#nav [data-tab="prepare"]').click();
  const original=root+'/benchmarks/private/F.CII';
  async function waitValidation(){await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('Validation complete'),{},{timeout:60000});}
  await page.locator('#fileA').setInputFiles(original);await waitValidation();
@@ -51,5 +52,5 @@ try{
  await page.locator('#nav [data-tab="pipeline"]').click();await page.locator('[data-p-tab="engineering"]').click();assert.equal(await p('radius-default').inputValue(),'6');
  await page.locator('#nav [data-tab="transfer"]').click();assert.match(await page.locator('#main').innerText(),/locked/i);
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
- console.log(JSON.stringify({status:'PASS',journeys:['actual ten tabs','Prepare A/B independent defaults','real F batch preview/apply/undo byte exact','closure warning without scan','raw diagnostic comparison','Pipeline 6D scoped fallback warning','typed handoff exact byte SHA','XML Builder 1.5D proposal, raw source available and InputXML unavailable','Pipeline profile retained on tab return','Transfer locked; zero network/page errors']},null,2));
+ console.log(JSON.stringify({status:'PASS',journeys:['actual eleven tabs','Prepare A/B independent defaults','real F batch preview/apply/undo byte exact','closure warning without scan','raw diagnostic comparison','Pipeline 6D scoped fallback warning','typed handoff exact byte SHA','XML Builder 1.5D proposal, raw source available and InputXML unavailable','Pipeline profile retained on tab return','Transfer locked; zero network/page errors']},null,2));
 }finally{if(browser)await browser.close();server.kill()}
